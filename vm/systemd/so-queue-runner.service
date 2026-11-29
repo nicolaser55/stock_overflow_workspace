@@ -1,6 +1,7 @@
 # /etc/systemd/system/so-queue-runner.service (vm/systemd/so-queue-runner.service, 2026-11-19)
-# The judge on the VM: scripts/run_queue.py watch as so_runner from the runner clone. Installed by vm/setup_vm.sh but
-# NOT enabled: the Windows runner stays the judge until the switch (design section 8). needrestart never restarts it
+# The judge on the VM: scripts/run_queue.py watch as so_runner from the runner clone. Installed by vm/setup_vm.sh, which
+# keeps its enabled state; enabled on so-vm since the switch of 2026-11-29 (the Windows runner is disabled, its STOP
+# set). vm/so_deploy.py restarts it after a deploy (STOP set, no job running). needrestart never restarts it
 # (/etc/needrestart/conf.d/so.conf), so a package update cannot cut a run.
 [Unit]
 Description=Stock Overflow queue runner (judge)

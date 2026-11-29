@@ -1891,6 +1891,77 @@ def test_check_equivalence_tolerance():
            "decisions; every non-float value, NaN, type, index and dtype exact; exit 0 exact, 2 within tolerance, 1 otherwise)")
 
 
+# FUNCTION: TEST THE so-vm TOOLS OF 2026-11-29 (QUEUE AND DEPLOY PORTS, IMPORT CHECK, SETUP FIXES)
+def test_vm_tools():
+    """
+    The pure checks of vm/so_queue.py and vm/so_deploy.py, the import scan of vm/check_imports.py on a made-up tree,
+    and three lines of vm/setup_vm.sh found on 2026-11-24/29 (libgomp1, the 48-hour timeout, the runner's enabled
+    state kept). Nothing here calls git, sudo or systemctl; it runs on Windows too.
+
+    Returns:
+        None
+    """
+    # LOAD THE THREE FILES FROM vm/ (NOT A PACKAGE)
+    import importlib.util
+
+    def load_module(name_str_in):
+        spec = importlib.util.spec_from_file_location(f"so_vm_{name_str_in}", os.path.join(WORKSPACE_PATH_STR, "vm", f"{name_str_in}.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    so_queue, so_deploy, check_imports = load_module("so_queue"), load_module("so_deploy"), load_module("check_imports")
+    # THE QUEUE: ARGUMENTS AND COMMITS
+    assert so_queue.get_argument_problem_str("exp16_new_idea", "first run") == ""
+    assert "--experiment" in so_queue.get_argument_problem_str("16_new_idea", "first run")
+    assert "--note" in so_queue.get_argument_problem_str("exp16_new_idea", "  ")
+    assert "one line" in so_queue.get_argument_problem_str("exp16_new_idea", "a\nb")
+    commit_a, commit_b = "a" * 40, "b" * 40
+    assert so_queue.get_commit_problem_str(commit_a, commit_a, commit_a) == ""
+    assert "nothing is deployed" in so_queue.get_commit_problem_str(commit_a, commit_a, "")
+    assert "not origin/main" in so_queue.get_commit_problem_str(commit_a, commit_b, commit_a)
+    assert "not the deployed commit" in so_queue.get_commit_problem_str(commit_a, commit_a, commit_b)
+    # THE DEPLOY: STOP, A RUNNING JOB, THE LOCK, THEN READY
+    data_str = tempfile.mkdtemp(prefix="so_vm_deploy_")
+    queue_str = os.path.join(data_str, "store04_experiments", "queue")
+    os.makedirs(os.path.join(queue_str, "running"))
+    os.makedirs(os.path.join(data_str, "control"))
+    assert "STOP is not set" in so_deploy.get_queue_problem_str(data_str)
+    Path(data_str, "control", "STOP").write_text("")
+    Path(queue_str, "running", "20261129_x.json").write_text("{}")
+    assert "a job is running (20261129_x)" in so_deploy.get_queue_problem_str(data_str)
+    os.remove(os.path.join(queue_str, "running", "20261129_x.json"))
+    Path(queue_str, "runner.lock").write_text("1")
+    assert "runner.lock" in so_deploy.get_queue_problem_str(data_str)
+    os.remove(os.path.join(queue_str, "runner.lock"))
+    assert so_deploy.get_queue_problem_str(data_str) == ""
+    judge_dict = so_deploy.get_judge_output_dict(["NEW_JUDGE_HASH=abc", "OLD_JUDGE_HASH=abd", "JUDGE_FILE_CHANGED=scripts/x.py",
+                                                  "PROTECTED_CHANGED=vm/y.sh", "PROTECTED_CHANGED=docs/z.md", "noise"])
+    assert judge_dict["NEW_JUDGE_HASH"] == "abc" and judge_dict["OLD_JUDGE_HASH"] == "abd"
+    assert judge_dict["judge_file_list"] == ["scripts/x.py"] and judge_dict["protected_list"] == ["vm/y.sh", "docs/z.md"]
+    # THE IMPORT SCAN: THIRD-PARTY ONLY, sklearn AND scipy SUBMODULES AS WRITTEN, THE SCIPY MODULES ALWAYS
+    tree_str = tempfile.mkdtemp(prefix="so_vm_imports_")
+    for rel_str, text_str in [("so/core/a.py", "import os\nimport numpy as np\nfrom so.core import b\nfrom . import c\n"),
+                              ("scripts/run_x.py", "import run_y\nfrom sklearn.linear_model import Ridge\nimport pandas.api\n"),
+                              ("scripts/run_y.py", "import json\n"),
+                              ("experiments/exp99_x/design.py", "import lightgbm\nfrom experiments import z\n")]:
+        Path(tree_str, rel_str).parent.mkdir(parents=True, exist_ok=True)
+        Path(tree_str, rel_str).write_text(text_str, encoding="utf-8")
+    module_list = check_imports.get_third_party_module_list(tree_str)
+    assert module_list == ["lightgbm", "numpy", "pandas", "scipy", "scipy.linalg", "sklearn.linear_model"], module_list
+    assert "lightgbm" in check_imports.get_third_party_module_list(WORKSPACE_PATH_STR)
+    line_list, fail_int = check_imports.get_import_line_list(["json", "so_no_such_module_x"])
+    assert fail_int == 1 and line_list[0].startswith("OK    import json") and line_list[1].startswith("FAIL  import so_no_such_module_x")
+    # THE SETUP: libgomp1, THE TIMEOUT, NO disable OF THE RUNNER
+    setup_str = Path(WORKSPACE_PATH_STR, "vm", "setup_vm.sh").read_text(encoding="utf-8")
+    apt_line_str = next(line for line in setup_str.splitlines() if line.startswith("apt-get install -y -qq acl "))
+    assert " libgomp1 " in apt_line_str + " ", apt_line_str
+    assert "\nSO_QUEUE_JOB_TIMEOUT_HOURS=48\n" in setup_str
+    assert "disable --quiet so-queue-runner" not in setup_str and "disable so-queue-runner" not in setup_str
+    passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge lines), import scan "
+           "(third-party only, submodules of scipy/sklearn as written), setup keeps libgomp1, the 48-hour timeout and the "
+           "runner's enabled state")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -1920,4 +1991,5 @@ if __name__ == "__main__":
     test_watch_log()
     test_check_equivalence()
     test_check_equivalence_tolerance()
+    test_vm_tools()
     print("\nAll tool tests passed ✅")

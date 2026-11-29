@@ -10,12 +10,16 @@
 #
 # Run from a clone of the repository (any folder; the script finds the repository from its own path). It can be run
 # again: every step checks what is there and only adds or corrects. It ends with vm/check_vm_access.sh, which tries
-# every access as every account and exits 1 on any FAIL. Nothing here touches the Windows runner, the data copy
-# (step 4) or the judge: refs/deployed is not set and the runner service is installed but not enabled.
+# every access as every account and exits 1 on any FAIL. Nothing here touches the data copy (step 4) or the judge:
+# refs/deployed is never set here (vm/so_deploy.py sets it), and the runner service keeps its state: a first install
+# leaves it not enabled; on so-vm, where it is the judge since 2026-11-29, it stays enabled (2026-11-29: until then
+# step 12 disabled it on every run). The runner must be stopped first (step 1 refuses while it runs): STOP set, no job
+# running, then sudo systemctl stop so-queue-runner.service; start it again after the setup.
 #
 # What it does, in order:
 #    1. Checks: root, Ubuntu 26.04, host so-vm (not in CI), the runner service not running, the arguments.
-#    2. Packages: acl, nftables, tinyproxy, postfix, ssl-cert, git, curl, gnupg (apt).
+#    2. Packages: acl, nftables, tinyproxy, postfix, ssl-cert, git, curl, gnupg, libgomp1 (apt; libgomp1 is the OpenMP
+#       runtime the Linux lightgbm wheel loads, missing from the minimal server install, 2026-11-24).
 #    3. snapd and hwctl removed and pinned away (not in CI), after checking that nothing else needs them.
 #    4. Accounts: so_runner, so_agent, so_planner (login shells, no password), so_git (system, no shell); groups
 #       so_data (nico, so_runner), so_grade_readers (so_planner), so_status_readers (so_agent), so_git_readers
@@ -32,7 +36,8 @@
 #   10. git: the mirror, the agent's inbox, the push helper and its sudo rule, the runner clone (core.autocrlf true)
 #       and the agent clone.
 #   11. Claude Code for so_planner (signed apt repository, pinned and held) and its managed settings.
-#   12. needrestart rule, the runner service (installed, not enabled) and /etc/so/runner.env.
+#   12. needrestart rule, the runner service (installed; its enabled state kept) and /etc/so/runner.env (with the
+#       job timeout of 48 hours, decision 1 of 2026-11-24).
 #   13. vm/check_vm_access.sh.
 set -euo pipefail
 umask 022
@@ -124,11 +129,11 @@ step "2. Packages"
 export DEBIAN_FRONTEND=noninteractive
 echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections
 apt-get update -qq
-apt-get install -y -qq acl nftables tinyproxy postfix ssl-cert git curl ca-certificates gnupg openssh-server >/dev/null
+apt-get install -y -qq acl nftables tinyproxy postfix ssl-cert git curl ca-certificates gnupg openssh-server libgomp1 >/dev/null
 # The package's own tinyproxy (port 8888) is not used: one instance per allow-list instead (step 8)
 systemctl disable --now tinyproxy.service >/dev/null 2>&1 || true
 systemctl mask tinyproxy.service >/dev/null 2>&1 || true
-info "installed: $(dpkg-query -W -f='${Package} ${Version}, ' tinyproxy postfix nftables acl git | sed 's/, $//')"
+info "installed: $(dpkg-query -W -f='${Package} ${Version}, ' tinyproxy postfix nftables acl git libgomp1 | sed 's/, $//')"
 
 # -------------------------------------------------------------------------------------------------------------------
 step "3. snapd and hwctl"
@@ -529,23 +534,30 @@ done
 info "$(claude --version 2>/dev/null | awk 'NR == 1') (held); managed settings in /etc/claude-code/managed-settings.json"
 
 # -------------------------------------------------------------------------------------------------------------------
-step "12. needrestart, the runner service (not enabled), runner.env"
+step "12. needrestart, the runner service (state kept), runner.env"
 install -d -m 755 /etc/needrestart/conf.d
 install -m 644 -o root -g root "$VM_DIR/needrestart/so.conf" /etc/needrestart/conf.d/so.conf
 cat > /etc/so/runner.env.new <<E
 # /etc/so/runner.env (vm/setup_vm.sh): environment of so-queue-runner.service. No secrets: the runner hands mail to
-# the local relay without a login. Thread settings come with the equivalence RULE (not set yet).
+# the local relay without a login. No thread settings (equivalence RULE of 2026-11-24: nothing set to match Windows).
+# Job timeout 48 hours (decision 1 of 2026-11-24; the runner's default is 24, exp01 takes 11-14 hours).
 SO_DATA_PATH=$DATA
 SO_QUEUE_PYTHON=$VENV/bin/python
+SO_QUEUE_JOB_TIMEOUT_HOURS=48
 SO_SMTP_HOST=127.0.0.1
 SO_SMTP_PORT=25
 SO_EMAIL_TO=$MAIL_TO
 E
 chmod 644 /etc/so/runner.env.new && mv /etc/so/runner.env.new /etc/so/runner.env
+# The unit file is replaced in place; its enabled state (the symlink in multi-user.target.wants) is not touched: a
+# first install stays not enabled, the judge on so-vm stays enabled (2026-11-29). Step 1 made sure it is not running.
 install -m 644 -o root -g root "$VM_DIR/systemd/so-queue-runner.service" /etc/systemd/system/so-queue-runner.service
 systemctl daemon-reload
-systemctl disable --quiet so-queue-runner.service 2>/dev/null || true
-info "so-queue-runner.service installed, $(systemctl is-enabled so-queue-runner.service 2>/dev/null || true)"
+runner_state_str="$(systemctl is-enabled so-queue-runner.service 2>/dev/null || true)"
+info "so-queue-runner.service installed, $runner_state_str"
+if [ "$runner_state_str" = "enabled" ]; then
+    info "it is enabled but not running: with STOP set, start it again with: sudo systemctl start so-queue-runner.service"
+fi
 
 # -------------------------------------------------------------------------------------------------------------------
 step "13. Access check"
