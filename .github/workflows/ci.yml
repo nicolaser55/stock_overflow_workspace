@@ -108,7 +108,7 @@ jobs:
           test "$(sudo stat -c '%U %a' /etc/so/backup)" = "root 700"
           test "$(sudo stat -c '%a' /etc/so/backup/password)" = "600"
           test "$(systemctl is-enabled so-backup.timer)" = "disabled"
-          sudo /usr/local/lib/so/so-backup bogus 2>/dev/null; test $? -eq 3
+          rc=0; sudo /usr/local/lib/so/so-backup bogus 2>/dev/null || rc=$?; test "$rc" -eq 3
       - name: Real SSH logins and forwards as so_agent
         run: |
           set +e -uo pipefail
