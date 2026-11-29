@@ -54,15 +54,15 @@ Environment variables: `SO_DATA_PATH` (the data root, required). Nicolas only: `
 | Full tests (before a merge) | `tests\run_all_tests.py` |
 | Readiness of an experiment folder before a review or a queue (so_agent, nico) | `scripts\check_experiment_ready.py experiments\<exp> [--draft] [--reviewed <commit>]` |
 | Merge a pull request and bring the clone to its merge commit (nico) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\nico_merge.ps1 -Pr <n>` |
-| Deploy main to the runner (so_runner, in the runner clone) | `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy_runner.ps1 -ExpectCommit <merge commit>` |
-| Queue a run at the deployed commit (nico) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\nico_queue.ps1 -Experiment <exp> -Note "<why>"` |
+| Deploy main to the judge on so-vm (nico on so-vm; STOP set, no job running) | `python3 -I vm/so_deploy.py --expect-commit <merge commit>`, then `rm /srv/so/data/control/STOP` |
+| Queue a run at the deployed commit (nico on so-vm) | `python3 -I vm/so_queue.py --experiment <exp> --note "<why>"` |
 | Queue a run at the current (pushed, clean) commit (low level; the wrapper above checks the commit) | `scripts\run_queue.py add experiments\<exp> --note "<why>"` |
 | Queue state / retry a failed job | `scripts\run_queue.py status`, `scripts\run_queue.py retry <job id>` |
-| Run the queue (so_runner; normally the scheduled task `SO queue runner`) | `scripts\run_queue.py watch` (or `run` for one pass) |
+| Run the queue (so_runner on so-vm; the service `so-queue-runner.service`) | `scripts/run_queue.py watch` (or `run` for one pass) |
 | Append finished runs to `docs/RESULTS_LOG.md` (Nicolas; then a pull request) | `scripts\append_results_log.py` |
 | Reset the development records, keeping the count of designs tried (Nicolas, development phase only) | `scripts\reset_records.py --backup-folder <folder> [--confirm]` |
 | One development run by hand (so_runner, or Nicolas) | `scripts\run_development.py experiments\<exp> --note "<why>"` |
-| Set up the agent / runner accounts (Nicolas, administrator) | `scripts\setup_so_runner.ps1`, `scripts\setup_so_agent.ps1`, then `scripts\check_agent_access.py --make-sample-list <data root>\control\access_samples.txt` (nico) and `--sample-list <that file> [--role runner]` as each account; CI repeats both on Windows (`.github/ci/windows_setup_check.ps1`) |
+| Set up so-vm: accounts, folders, egress, runner service (Nicolas, on so-vm) | `sudo bash vm/setup_vm.sh …` (STOP set and the runner stopped first on a rerun; `vm/README.md`); the VM's NAS backup: `vm/backup/install_backup.sh` |
 | Protected files changed by a branch | `scripts\check_protected_paths.py --base main` |
 | Modules protected code imports but the list misses | `scripts\check_protected_paths.py --closure` |
 | Refresh the development view after a download (Nicolas) | `scripts\refresh_development_view.py` |

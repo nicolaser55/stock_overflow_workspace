@@ -385,6 +385,8 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   - `scripts/check_equivalence.py` enforces the RULE readings of 2026-11-24 (decisions 6-7): under `--tolerance` the
     exact part's lines are not printed as `DIFFERENT`; an "explained by N" line on the grade, the failed parts, the
     label or the verdict is a difference (added 2026-11-29; tested first on the saved outputs of the 11 VM reruns).
+  - judge-file texts that still name the removed Windows scripts (`run_queue.py`, `check_agent_access.py`,
+    `check_experiment_ready.py`, `reset_records.py`): wording only, changed with the judge (added 2026-11-29).
 
 ## R4b. Total returns: dividends and T-bill interest (decided 2026-10-29; before any agent runs)
 
@@ -413,8 +415,14 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   `vm/setup_vm.sh`, which keeps the runner's enabled state; an import check as so_runner (`vm/check_imports.py`, in
   `vm/check_vm_access.sh` and so in CI `linux-setup`); deploy and queue ported to Python (`vm/so_deploy.py`,
   `vm/so_queue.py`). Merging stays on Windows (`scripts/nico_merge.ps1`). Judge hash unchanged.
-- [ ] Step 11, after a few normal runs on so-vm: retire the Windows accounts so_runner and so_agent and their ACLs;
-  CI required checks (Windows jobs out, `linux-setup` in); the nightly quarantine push to the VM.
+- [x] **The VM's nightly NAS backup** (2026-11-29, PR #68/#69): restic as root on so-vm, its own repository on the
+  NAS (`vm/backup/`); first snapshot and restore test clean on 2026-11-29. nicodesktop's "SO Backup" keeps the quarantine.
+- [~] **Step 11, retirement of the Windows runner** (decided 2026-11-29: now, not after a week): the Windows runner and
+  agent scripts and the `windows-setup` CI job removed; `linux-setup` a required check; on nicodesktop the task
+  "SO queue runner", the accounts so_runner and so_agent with their profiles, the groups so_grade_readers and
+  so_status_readers and their permission entries, `runner_workspace` and `agent_workspace` removed; Windows store04
+  renamed `store04_experiments_retired_20261129`; the Windows backup's sources updated. `windows-tests` stays (Nicolas
+  runs the suites on Windows). Left: the nightly quarantine push to the VM; `/srv/so/_evidence` until B9.
 - Moved to B9 (decided 2026-11-29): `scripts/check_equivalence.py` enforcing the "explained by N" reading and the
   RULE wording of 2026-11-24 (decisions 6-7), tested first on the saved outputs of the 11 reruns and the smoke run. The
   migration does not need numbers to match beyond what was checked (Nicolas, 2026-11-29).

@@ -54,7 +54,11 @@ fi
 [[ "$REPOSITORY" =~ ^sftp:([^@/[:space:]]+)@([^:[:space:]]+):(/[^[:space:]]+)$ ]] \
     || die "--repository must be sftp:<user>@<host>:<absolute path>"
 NAS_HOST="${BASH_REMATCH[2]}"
-for command_str in bzip2 ssh-keygen ssh-keyscan systemctl shuf python3; do
+if ! command -v bzip2 >/dev/null; then  # missing from the minimal server image (found 2026-11-29)
+    if [ "$APPLY" -eq 1 ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bzip2 >/dev/null || die "apt-get install bzip2 failed"
+    else info "bzip2 is missing: --apply installs it (apt)"; fi
+fi
+for command_str in ssh-keygen ssh-keyscan systemctl shuf python3; do
     command -v "$command_str" >/dev/null || die "$command_str is missing"
 done
 echo "Plan:"
