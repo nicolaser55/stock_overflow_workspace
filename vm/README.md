@@ -23,7 +23,10 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `so_git_helper.py`, `sudoers/so-git-helper` | `/usr/local/lib/so/so-git-helper`, `/etc/sudoers.d/` | The agent's only way to GitHub: `so-git fetch-main`, `so-git push agent/<name>`, `so-git pr agent/<name> "<title>"` |
 | `claude/managed-settings.json` | `/etc/claude-code/managed-settings.json` | The planner's Claude Code: no shell, no web, no connectors, proxy, no updates |
 | `dbus/so-no-resolve.conf`, `systemd/dropins/*` | `/etc/dbus-1/system.d/`, unit drop-ins | No name lookups and no tailscaled socket for the service accounts |
-| `systemd/so-queue-runner.service` | `/etc/systemd/system/` | The judge on the VM: installed, **not enabled** until the switch |
+| `systemd/so-queue-runner.service` | `/etc/systemd/system/` | The judge on the VM: **enabled since the switch of 2026-11-29**; `setup_vm.sh` keeps its enabled state |
+| `so_deploy.py` | (run from nico's clone) | Deploy main to the judge (port of `scripts/deploy_runner.ps1`): STOP set and no job running required, mirror and runner clone to the expected commit, judge hash before and after (typed confirmation when it changes), `refs/deployed`, service restart; STOP stays set |
+| `so_queue.py` | (run from nico's clone) | Queue one run at the deployed commit (port of `scripts/nico_queue.ps1`): HEAD = origin/main = `refs/deployed`, readiness check with the trial log, typed experiment name, `run_queue.py add` |
+| `check_imports.py` | (run from a clone) | Every third-party module of `so/`, `experiments/` and `scripts/` imports as so_runner (found from the import statements; run by `check_vm_access.sh`) |
 | `needrestart/so.conf`, `apt/no-snapd.pref` | `/etc/needrestart/conf.d/`, `/etc/apt/preferences.d/` | Never auto-restart the runner; snapd and hwctl stay removed |
 
 Accounts: `so_runner` (the judge; design code runs as its child), `so_agent` (Cursor coder, SSH key only),
@@ -38,6 +41,13 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
 
 ## Notes
 
+- **so-vm is the judge (since 2026-11-29 15:15:58).** The Windows runner is disabled (task "SO queue runner" disabled,
+  `D:\stock_overflow\data\control\STOP` set). On the VM: deploy with `python3 -I ~/workspace/vm/so_deploy.py
+  --expect-commit <merge commit>` and queue with `python3 -I ~/workspace/vm/so_queue.py --experiment expNN_name --note
+  "why"`, both as nico. Merging stays on Windows (`scripts/nico_merge.ps1`).
+- **Running `setup_vm.sh` again on so-vm** needs the judge stopped: STOP set, no job running, then
+  `sudo systemctl stop so-queue-runner.service`; the setup keeps the service enabled (until 2026-11-29 it disabled it)
+  and writes `SO_QUEUE_JOB_TIMEOUT_HOURS=48`; start the service again afterwards, then remove STOP.
 - **Host status feed.** The writer is nicodesktop's scheduled task "SO VM status" (SYSTEM, every 5 minutes; in the
   infra repository, `vm_status/`). The file `control/host_status/host_status.json` exists only on the VM:
   `data_manifest.py compare` lists what the VM holds there as INFO and does not compare it. The update guard on Linux (`scripts/run_queue.py`, judge PR

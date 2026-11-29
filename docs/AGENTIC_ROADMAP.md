@@ -382,6 +382,9 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   - the holdout report's own label under the holdout rule (section 1.1, point 5);
   - imports from another experiment folder covered by the version lock (or refused for new versions);
   - a job's claim removed before the run-index append, so an index failure cannot file a finished run twice.
+  - `scripts/check_equivalence.py` enforces the RULE readings of 2026-11-24 (decisions 6-7): under `--tolerance` the
+    exact part's lines are not printed as `DIFFERENT`; an "explained by N" line on the grade, the failed parts, the
+    label or the verdict is a difference (added 2026-11-29; tested first on the saved outputs of the 11 VM reruns).
 
 ## R4b. Total returns: dividends and T-bill interest (decided 2026-10-29; before any agent runs)
 
@@ -399,6 +402,22 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   **Done 2026-11-09/10** (judge v1 baseline).
 
 **Done when** every verdict compares total returns on both sides.
+
+## Linux VM: the judge on so-vm (decided 2026-11-18; `claude/DESIGN_2026-11-18_linux_vm.md`)
+
+- [x] **The judge runs on so-vm since 2026-11-29 15:15:58 Doha** (VirtualBox on VT-x, Ubuntu Server 26.04.1, SSH over
+  Tailscale): the 11 equivalence reruns came out equivalent (`claude/RESULT_2026-11-29_vm_equivalence_reruns.md`), the
+  data were copied with a whole-tree manifest compare, and the first VM job (an exp15 smoke rerun at `a73cdb1`, judge
+  `4e289c38`) was exactly equivalent to its Windows reference. The Windows runner is disabled (STOP set), not removed.
+- [x] The `vm/` tools after the switch (design section 11, step 9): `libgomp1` and the 48-hour job timeout in
+  `vm/setup_vm.sh`, which keeps the runner's enabled state; an import check as so_runner (`vm/check_imports.py`, in
+  `vm/check_vm_access.sh` and so in CI `linux-setup`); deploy and queue ported to Python (`vm/so_deploy.py`,
+  `vm/so_queue.py`). Merging stays on Windows (`scripts/nico_merge.ps1`). Judge hash unchanged.
+- [ ] Step 11, after a few normal runs on so-vm: retire the Windows accounts so_runner and so_agent and their ACLs;
+  CI required checks (Windows jobs out, `linux-setup` in); the nightly quarantine push to the VM.
+- Moved to B9 (decided 2026-11-29): `scripts/check_equivalence.py` enforcing the "explained by N" reading and the
+  RULE wording of 2026-11-24 (decisions 6-7), tested first on the saved outputs of the 11 reruns and the smoke run. The
+  migration does not need numbers to match beyond what was checked (Nicolas, 2026-11-29).
 
 ## R5. Stage 1 build: planner and blind coder (decided)
 

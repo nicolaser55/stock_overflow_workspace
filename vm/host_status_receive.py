@@ -17,7 +17,7 @@
 #    "errors": ["<what the host could not read>", ...]}
 # null means the value is not set (no pause). The registry strings are passed on unparsed; the judge parses them with
 # the same function as on Windows. The two lists must equal UPDATE_RESTART_KEY_LIST and UPDATE_PAUSE_VALUE_LIST in
-# scripts/run_queue.py (a test in the judge PR compares them).
+# scripts/run_queue.py (tests/test_tools.py::test_host_status_matches_receiver compares them).
 #
 # It adds "received_utc" (this VM's clock: the judge measures the age with it, so a wrong host clock cannot make old
 # facts look new) and replaces <target>/host_status.json atomically (a new file, fsync, rename). Prints "ok

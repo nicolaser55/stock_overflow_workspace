@@ -523,6 +523,23 @@ print("; ".join(out))
 PY
 )"
 [ -z "$lock_diff_str" ] && ok "installed packages equal requirements/venv_main_lock_linux.txt" || fail "packages: $lock_diff_str"
+# The OpenMP runtime the Linux lightgbm wheel loads (2026-11-24), then every third-party module of so/, experiments/
+# and scripts/ imported as so_runner with the runner's Python (vm/check_imports.py; 2026-11-29)
+dpkg-query -W -f='${Status}' libgomp1 2>/dev/null | grep -q "install ok installed" && ok "libgomp1 installed ($(dpkg-query -W -f='${Version}' libgomp1))" || fail "libgomp1 is not installed"
+import_module_str="$(python3 -I "$REPO_DIR/vm/check_imports.py" list "$REPO_DIR" 2>&1)"
+if [ $? -ne 0 ] || [ -z "$import_module_str" ]; then
+    fail "the import scan failed: $(printf '%s' "$import_module_str" | tail -1)"
+else
+    # shellcheck disable=SC2086
+    import_out_str="$( (cd / && as_user so_runner "$VENV/bin/python" -I - import $import_module_str) < "$REPO_DIR/vm/check_imports.py" 2>&1)"
+    import_rc_int=$?
+    import_fail_str="$(printf '%s\n' "$import_out_str" | grep -v '^OK ' || true)"
+    if [ "$import_rc_int" -eq 0 ] && [ -z "$import_fail_str" ]; then
+        ok "so_runner imports all $(printf '%s\n' "$import_module_str" | wc -l) third-party modules of so/, experiments/, scripts/"
+    else
+        fail "so_runner imports: $(printf '%s' "$import_fail_str" | head -3 | tr '\n' ' ')"
+    fi
+fi
 
 section "Claude Code (planner)"
 claude_version_str="$(claude --version 2>/dev/null | awk '{print $1}')"
@@ -540,8 +557,20 @@ for file_str in /home/so_planner/.claude/settings.json $PLANNER_DIR/.claude/sett
 done
 
 section "Services"
-[ "$(systemctl is-enabled so-queue-runner.service 2>/dev/null)" = "disabled" ] && ok "so-queue-runner.service installed, not enabled" || fail "so-queue-runner.service is $(systemctl is-enabled so-queue-runner.service 2>&1)"
-systemctl is-active --quiet so-queue-runner.service && fail "so-queue-runner.service is running" || ok "so-queue-runner.service not running"
+# The runner: in CI installed and never started; on so-vm the judge since 2026-11-29 (enabled; stopped only while the
+# setup runs), so there its state is reported, not judged
+runner_enabled_str="$(systemctl is-enabled so-queue-runner.service 2>/dev/null || true)"
+runner_active_str="$(systemctl is-active so-queue-runner.service 2>/dev/null || true)"
+if [ "$CI_MODE" -eq 1 ]; then
+    [ "$runner_enabled_str" = "disabled" ] && ok "so-queue-runner.service installed, not enabled" || fail "so-queue-runner.service is $runner_enabled_str"
+    [ "$runner_active_str" = "active" ] && fail "so-queue-runner.service is running" || ok "so-queue-runner.service not running"
+else
+    case "$runner_enabled_str" in
+        enabled|disabled) ok "so-queue-runner.service installed ($runner_enabled_str, $runner_active_str)" ;;
+        *) fail "so-queue-runner.service is '$runner_enabled_str'" ;;
+    esac
+fi
+grep -qx "SO_QUEUE_JOB_TIMEOUT_HOURS=48" /etc/so/runner.env && ok "/etc/so/runner.env: job timeout 48 hours" || fail "/etc/so/runner.env has no SO_QUEUE_JOB_TIMEOUT_HOURS=48 line"
 for unit_str in so-proxy@planner so-proxy@git postfix; do
     systemctl is-active --quiet "$unit_str" && ok "$unit_str running" || fail "$unit_str not running"
 done
