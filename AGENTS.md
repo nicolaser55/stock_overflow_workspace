@@ -60,7 +60,7 @@ rate). The verdict passes only a total return strictly above buy-and-hold's; its
   root, start a subprocess, or change any `so.*` module or `so.config` value (also at import). Read data through the
   view only; keep experiment constants in the experiment's `config.py`.
 - Runs: until the agents run on their own (roadmap R6), Nicolas queues every run after he has merged and deployed
-  it (`scripts\nico_queue.ps1`, which refuses a commit other than the deployed one); do not add a job yourself. A job (`scripts\run_queue.py add experiments\<exp> --note "<why>"`, from a clean
+  it (`vm/so_queue.py` on so-vm, which refuses a commit other than the deployed one); do not add a job yourself. A job (`scripts\run_queue.py add experiments\<exp> --note "<why>"`, from a clean
   clone at the commit) records the commit and brings only `experiments/**`:
   the runner takes everything else (the judge: `so/`, `scripts/`, the rules) from the commit Nicolas last deployed,
   so a commit that changes other files, or is based on `main` commits not deployed yet, is rejected, never run (`scripts\run_queue.py status` lists it with the reason under `recent`).

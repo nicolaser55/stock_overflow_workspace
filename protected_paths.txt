@@ -67,12 +67,9 @@ scripts/holdout_window.py
 scripts/refresh_development_view.py
 scripts/run_development.py
 scripts/append_results_log.py
-scripts/setup_so_runner.ps1
-scripts/deploy_runner.ps1
 scripts/run_queue.py
 scripts/check_protected_paths.py
 scripts/check_environment.py
-scripts/setup_so_agent.ps1
 scripts/check_agent_access.py
 scripts/reset_records.py
 scripts/check_equivalence.py

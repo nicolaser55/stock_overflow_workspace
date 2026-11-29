@@ -53,17 +53,17 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
    (`docs/STAGE1_RESEARCH_PLAN.md` section 4) and the idea's status come earlier, in Nicolas's selection pull request,
    before the agent starts (protected files never go in the agent's pull requests). The agent opens the pull request
    as `nicolaser55-agent`; Nicolas runs `tests\run_all_tests.py --experiment expNN`, approves and merges it
-   (`scripts\nico_merge.ps1 -Pr <n>`) and deploys (as so_runner:
-   `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy_runner.ps1 -ExpectCommit <merge commit>`): a queued
+   (`scripts\nico_merge.ps1 -Pr <n>`) and deploys (on so-vm, STOP set:
+   `python3 -I vm/so_deploy.py --expect-commit <merge commit>`): a queued
    job may change nothing outside `experiments/`, and a job based on `main` commits that are not deployed is rejected.
    The design folder may sit in the same pull request, or follow in step 6.
 6. One commit that touches only `experiments/` (the experiment folder, and its row in the registry above), with a
    subject starting `preregister expNN` (merge commits keep it; a squash merge would rename it, so main allows merge
    commits only). After that commit, `scripts\check_experiment_ready.py experiments\expNN_<name>` must end with no
    FAIL (the checklist below). Push it. Nicolas merges it (`scripts\nico_merge.ps1 -Pr <n>`), deploys
-   (`deploy_runner.ps1 -ExpectCommit <merge commit>`), and queues with the wrapper, which refuses unless his clone,
+   (`vm/so_deploy.py --expect-commit <merge commit>` on so-vm), and queues with the wrapper, which refuses unless his clone,
    `origin/main` and the deployed commit agree and the readiness check passes with the trial log:
-   `scripts\nico_queue.ps1 -Experiment expNN_<name> -Note "<why>"`.
+   `python3 -I vm/so_queue.py --experiment expNN_<name> --note "<why>"` (on so-vm).
 7. Read the result: the email (verdict `pass` or `fail`, failed parts, grade), `store04_experiments/runs/<run id>/report.md`
    (Nicolas and so_runner), and `docs/RESULTS_LOG.md` after `scripts\append_results_log.py` and its pull request.
    What a result can and cannot show, the lower tier and the holdout rule: `docs/STAGE1_RESEARCH_PLAN.md` section 1.1.

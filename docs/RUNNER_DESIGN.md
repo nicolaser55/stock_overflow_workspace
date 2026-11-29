@@ -1,5 +1,11 @@
 # Point-in-time runner: design (2026-10-20, updated through 2026-11-14)
 
+> **Since 2026-11-29 the runner runs on so-vm** (the Linux VM; `vm/README.md`, roadmap "Linux VM"). Where this
+> document names the Windows tools, read: `scripts/deploy_runner.ps1` → `vm/so_deploy.py`, `scripts/nico_queue.ps1` →
+> `vm/so_queue.py`, `scripts/setup_so_runner.ps1` / `setup_so_agent.ps1` → `vm/setup_vm.sh`, the task "SO queue runner"
+> → `so-queue-runner.service`. The Windows scripts were removed on 2026-11-29 (step 11 of the migration); the rest
+> stands.
+
 *Written by the assistant for infrastructure step 4 (audit S7 raised to a blocker by Nicolas on 2026-10-19; also S1,
 S2, S3, S6, S9, B6). Agreed by Nicolas on 2026-10-21, with the minute mode, the single holdout path and the extra
 checks added that day.*

@@ -21,7 +21,7 @@
 #      deleted on GitHub;
 #   5. git checkout main; git pull --ff-only;
 #   6. check that HEAD is the pull request's merge commit (gh pr view <n> --json mergeCommit), print the final state of
-#      the checks, and print the merge commit: that is the -ExpectCommit of scripts\deploy_runner.ps1.
+#      the checks, and print the merge commit: that is the --expect-commit of vm/so_deploy.py on so-vm.
 # Native commands run with their exit code checked (their stderr is not treated as an error, D6). The merge is still
 # Nicolas's decision: running this script is the act of merging.
 param(
@@ -155,5 +155,5 @@ $finalChecks.Out | ForEach-Object { Write-Host "  $_" }
 Write-Host ""
 Write-Host "merged #$Pr; main and HEAD at the merge commit:"
 Write-Host "  $mergeCommit"
-Write-Host "deploy it as so_runner (runas /user:so_runner powershell, in D:\stock_overflow\runner_workspace):"
-Write-Host "  powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy_runner.ps1 -ExpectCommit $mergeCommit"
+Write-Host "the judge runs on so-vm: when the merge changes what the runner runs, deploy there (STOP set, no job running):"
+Write-Host "  cd ~/workspace && git pull --ff-only && python3 -I vm/so_deploy.py --expect-commit $mergeCommit"
