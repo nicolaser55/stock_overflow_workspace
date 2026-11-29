@@ -1,0 +1,6 @@
+# vm/backup/excludes.txt: never in the backup (restic --exclude-file patterns)
+# The agent's GitHub token, and the backup's own key and password (they must not sit inside what they unlock)
+/etc/so/git
+/etc/so/backup
+# Worktrees of running jobs (rebuilt from the run commits in .git)
+/srv/so/runner_workspace/.worktrees

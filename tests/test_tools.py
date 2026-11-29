@@ -1957,9 +1957,24 @@ def test_vm_tools():
     assert " libgomp1 " in apt_line_str + " ", apt_line_str
     assert "\nSO_QUEUE_JOB_TIMEOUT_HOURS=48\n" in setup_str
     assert "disable --quiet so-queue-runner" not in setup_str and "disable so-queue-runner" not in setup_str
+    # THE VM BACKUP (2026-11-29): restic PINNED WITH A HASH, THE TOKEN AND THE BACKUP'S OWN SECRETS EXCLUDED, THE TIMER NOT
+    # ENABLED BY THE INSTALLER, EVERY SOURCE AN ABSOLUTE PATH
+    import re
+    version_str = Path(WORKSPACE_PATH_STR, "vm", "versions.env").read_text(encoding="utf-8")
+    assert "\nRESTIC_VERSION=0.19.1\n" in version_str and re.search(r"\nRESTIC_SHA256=[0-9a-f]{64}\n", version_str)
+    exclude_list = [line for line in Path(WORKSPACE_PATH_STR, "vm", "backup", "excludes.txt").read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.startswith("#")]
+    assert "/etc/so/git" in exclude_list and "/etc/so/backup" in exclude_list
+    source_list = [line for line in Path(WORKSPACE_PATH_STR, "vm", "backup", "sources.txt").read_text(encoding="utf-8").splitlines()
+                   if line.strip() and not line.startswith("#")]
+    assert source_list and all(line.startswith("/") for line in source_list) and "/srv/so/data/store04_experiments" in source_list
+    install_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "install_backup.sh").read_text(encoding="utf-8")
+    assert "enable --now so-backup.timer" not in install_str and "sha256sum -c" in install_str
+    backup_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "so-backup.sh").read_text(encoding="utf-8")
+    assert "RESTIC_PASSWORD_FILE" in backup_str and "--password" not in backup_str
     passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge lines), import scan "
            "(third-party only, submodules of scipy/sklearn as written), setup keeps libgomp1, the 48-hour timeout and the "
-           "runner's enabled state")
+           "runner's enabled state; the VM backup pins restic, excludes the token and its own secrets, leaves the timer off")
 
 
 # RUN THE SUITE

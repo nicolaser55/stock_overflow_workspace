@@ -12,6 +12,7 @@
 #                     and forwards as so_agent (step 3 of the Linux VM migration, 2026-11-19; not a required check yet),
 #                     then a data copy as in step 4 (vm/set_data_permissions.sh, vm/data_manifest.py; 2026-11-21),
 #                     and the host status feed: so_host's forced command over a real SSH login (2026-11-23)
+#                     and the VM backup installer (2026-11-29; no NAS in CI)
 name: ci
 
 on:
@@ -97,6 +98,17 @@ jobs:
         run: sudo bash vm/setup_vm.sh --ci --agent-key "$RUNNER_TEMP/agent_key.pub" --mail-to ci@example.invalid --status-key "$RUNNER_TEMP/status_key.pub" --status-from 127.0.0.1
       - name: vm/setup_vm.sh, second run (nothing may break when it runs again; the status key is kept without --status-key)
         run: sudo bash vm/setup_vm.sh --ci --agent-key "$RUNNER_TEMP/agent_key.pub" --mail-to ci@example.invalid --status-from 127.0.0.1
+      - name: The VM backup installer, vm/backup/install_backup.sh (dry run, then --ci --apply; pinned restic, units verified, no NAS)
+        run: |
+          set -euo pipefail
+          sudo bash vm/backup/install_backup.sh --ci | tail -2
+          sudo bash vm/backup/install_backup.sh --ci --apply
+          sudo bash vm/backup/install_backup.sh --ci --apply > "$RUNNER_TEMP/backup_install.txt"
+          grep -q "fingerprint SHA256:" "$RUNNER_TEMP/backup_install.txt"
+          test "$(sudo stat -c '%U %a' /etc/so/backup)" = "root 700"
+          test "$(sudo stat -c '%a' /etc/so/backup/password)" = "600"
+          test "$(systemctl is-enabled so-backup.timer)" = "disabled"
+          sudo /usr/local/lib/so/so-backup bogus 2>/dev/null; test $? -eq 3
       - name: Real SSH logins and forwards as so_agent
         run: |
           set +e -uo pipefail

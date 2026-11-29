@@ -1,0 +1,11 @@
+# vm/backup/sources.txt: what so-vm's nightly backup saves (one absolute path per line; every one must exist).
+# 2026-11-29: the research records live here since the switch; the quarantine stays backed up from nicodesktop (the VM's
+# copy is stale until the nightly push), and store01-03 are rebuilt from it.
+/srv/so/data/store04_experiments
+/srv/so/data/control
+/srv/so/runner_workspace/.git
+/srv/so/runner_workspace/records
+/home/nico/workspace/records
+/srv/so/holdout
+/srv/so/_evidence
+/etc/so

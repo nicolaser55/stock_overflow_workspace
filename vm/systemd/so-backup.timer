@@ -1,0 +1,12 @@
+# /etc/systemd/system/so-backup.timer (vm/systemd/so-backup.timer, 2026-11-29): so-backup.service every night at 03:40
+# (nicodesktop's "SO Backup" runs at 04:10). Persistent: a night missed while the VM was off runs at the next start.
+[Unit]
+Description=Stock Overflow: nightly backup of so-vm to the NAS
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
