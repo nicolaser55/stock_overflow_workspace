@@ -27,6 +27,7 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `so_deploy.py` | (run from nico's clone) | Deploy main to the judge (port of `scripts/deploy_runner.ps1`): STOP set and no job running required, mirror and runner clone to the expected commit, judge hash before and after (typed confirmation when it changes), `refs/deployed`, service restart; STOP stays set |
 | `so_queue.py` | (run from nico's clone) | Queue one run at the deployed commit (port of `scripts/nico_queue.ps1`): HEAD = origin/main = `refs/deployed`, readiness check with the trial log, typed experiment name, `run_queue.py add` |
 | `check_imports.py` | (run from a clone) | Every third-party module of `so/`, `experiments/` and `scripts/` imports as so_runner (found from the import statements; run by `check_vm_access.sh`) |
+| `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; the research records, the runner clone's `.git`, `/etc/so` (not the agent token), `_evidence`. Installed by `install_backup.sh` (no judge stop); a failed night emails |
 | `needrestart/so.conf`, `apt/no-snapd.pref` | `/etc/needrestart/conf.d/`, `/etc/apt/preferences.d/` | Never auto-restart the runner; snapd and hwctl stay removed |
 
 Accounts: `so_runner` (the judge; design code runs as its child), `so_agent` (Cursor coder, SSH key only),
@@ -45,6 +46,10 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   `D:\stock_overflow\data\control\STOP` set). On the VM: deploy with `python3 -I ~/workspace/vm/so_deploy.py
   --expect-commit <merge commit>` and queue with `python3 -I ~/workspace/vm/so_queue.py --experiment expNN_name --note
   "why"`, both as nico. Merging stays on Windows (`scripts/nico_merge.ps1`).
+- **The VM backup** (since 2026-11-29; nicodesktop's "SO Backup" keeps the quarantine): `sudo bash vm/backup/install_backup.sh
+  --repository sftp:USER@NAS:/PATH --apply`, the printed key onto the NAS account, `sudo /usr/local/lib/so/so-backup init`,
+  `sudo systemctl start so-backup.service`, `sudo /usr/local/lib/so/so-backup restore-test`, then
+  `sudo systemctl enable --now so-backup.timer`. The password in `/etc/so/backup/password` belongs in the password manager.
 - **Running `setup_vm.sh` again on so-vm** needs the judge stopped: STOP set, no job running, then
   `sudo systemctl stop so-queue-runner.service`; the setup keeps the service enabled (until 2026-11-29 it disabled it)
   and writes `SO_QUEUE_JOB_TIMEOUT_HOURS=48`; start the service again afterwards, then remove STOP.

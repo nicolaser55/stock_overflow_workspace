@@ -1,0 +1,15 @@
+# /etc/systemd/system/so-backup.service (vm/systemd/so-backup.service, 2026-11-29): one nightly NAS backup of so-vm
+# (vm/backup/so-backup.sh as root). Started by so-backup.timer; by hand: sudo systemctl start so-backup.service.
+# Low CPU and I/O priority, so a job of the judge running at the same time keeps the machine.
+[Unit]
+Description=Stock Overflow: nightly backup of so-vm to the NAS (restic over SFTP)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/so/so-backup run
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h
+PrivateTmp=yes
