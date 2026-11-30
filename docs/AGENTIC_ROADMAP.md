@@ -377,7 +377,10 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   The design-folder seal ignores line endings (design section 6), and a seal logged before then is still accepted (no
   record rewritten, N unchanged). Judge-file texts no longer name the removed Windows scripts;
   `scripts/check_agent_access.py` removed (judge 68 -> 67 files). `vm/check_data_permissions.py` accepts what the
-  runner's own writes give (the 2 FAIL on `visible/state.json`). **Done when** the rule's checks A-C pass (the tool
+  runner's own writes give (the 2 FAIL on `visible/state.json`). Found at check C (2026-12-01, before any run) and fixed
+  in a follow-up PR (not a judge file): `scripts/check_experiment_ready.py` treats a rerun of a registered version as
+  the runner does (protocol lint and preregister commit INFO, not FAIL, when the seal matches), so `vm/so_queue.py` can
+  queue the reruns of the pre-lint protocols. **Done when** the rule's checks A-C pass (the tool
   reproduces the 11 saved rerun outputs and the smoke output byte for byte; after the deploy `11 designs, 0 FAIL`;
   exp04 and exp05 rerun exactly equivalent to their VM reruns with `--expect-n 270`); then `/srv/so/_evidence` may go.
 - [ ] **B9 part 2, one judge pull request before the agents** (review 2026-11-17, proposal B9; a later chat, before
