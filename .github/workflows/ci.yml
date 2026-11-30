@@ -189,6 +189,66 @@ jobs:
           if python3 -I vm/data_manifest.py compare "$RUNNER_TEMP/m_src.txt" "$RUNNER_TEMP/m_vm2.txt"; then
             echo "FAIL  compare did not find the changed file"; exit 1
           fi
+      - name: The raw share (vm/so_raw.sh) against a local Samba share (SMB 3.1.1, encryption required, read-only)
+        run: |
+          set -euo pipefail
+          fail=0
+          check() { if [ "$1" = "$2" ]; then echo "OK    $3"; else echo "FAIL  $3 (got $1, expected $2)"; fail=1; fi; }
+          raw=/usr/local/lib/so/so-raw
+          share=/srv/ci_raw_share
+          # The Windows side stand-in: a share so_raw, account so_vmraw, read-only, encryption required, loopback only
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq samba >/dev/null
+          printf '%s\n' '[global]' '  server role = standalone server' '  workgroup = WORKGROUP' '  interfaces = lo' \
+            '  bind interfaces only = yes' '  disable netbios = yes' '  server min protocol = SMB3_11' \
+            '  server smb encrypt = required' '  map to guest = never' \
+            '[so_raw]' "  path = $share" '  read only = yes' '  valid users = so_vmraw' '  browseable = no' \
+            | sudo tee /etc/samba/smb.conf >/dev/null
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin so_vmraw
+          pw="ci-$(openssl rand -hex 16)"
+          printf '%s\n%s\n' "$pw" "$pw" | sudo smbpasswd -a -s so_vmraw >/dev/null
+          for d in ibkr_spy_1min ibkr_vix_family/vix_daily fred_dtb3 spy_dividends _ingest/locks _ingest/pending; do sudo mkdir -p "$share/$d"; done
+          echo "timestamp,open" | sudo tee "$share/ibkr_spy_1min/ohlcv_data_2005.csv" >/dev/null
+          sudo chown -R so_vmraw:so_vmraw "$share"
+          sudo systemctl restart smbd
+          sudo sed -i -e 's/^SERVER=.*/SERVER=127.0.0.1/' -e 's/^DOMAIN=.*/DOMAIN=WORKGROUP/' /etc/so/smb/so_raw.conf
+          # Credentials: two different answers are refused, then the real one
+          rc=0; printf 'aaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbb\n' | sudo "$raw" set-credentials 2>/dev/null || rc=$?
+          check "$rc" 1 "set-credentials refuses two different passwords"
+          printf '%s\n%s\n' "$pw" "$pw" | sudo "$raw" set-credentials
+          check "$(sudo stat -c '%U:%G %a' /etc/so/smb/so_raw.credentials)" "root:root 600" "the credentials file is root 0600"
+          # The data-copy step left a local store01_rawzone in the quarantine: mount must refuse it, untouched
+          rc=0; sudo "$raw" mount 2>/dev/null || rc=$?
+          check "$rc" 1 "mount refuses a mount point that holds the local copy"
+          sudo test -f /srv/so/quarantine/store01_rawzone/ibkr_spy_1min/z.parquet && echo "OK    the local copy is untouched" || { echo "FAIL  the local copy changed"; fail=1; }
+          sudo install -d -m 700 -o nico -g nico /srv/so/quarantine/_raw_copy_ci
+          sudo mv /srv/so/quarantine/store01_rawzone /srv/so/quarantine/_raw_copy_ci/
+          sudo "$raw" mount
+          check "$(findmnt -rn -o FSTYPE --mountpoint /srv/so/quarantine/store01_rawzone)" smb3 "mounted as smb3"
+          check "$(sudo runuser -u nico -- head -1 /srv/so/quarantine/store01_rawzone/ibkr_spy_1min/ohlcv_data_2005.csv)" "timestamp,open" "nico reads a file through the mount"
+          rc=0; sudo runuser -u nico -- touch /srv/so/quarantine/store01_rawzone/x 2>/dev/null || rc=$?; check "$rc" 1 "nico cannot write"
+          rc=0; sudo runuser -u so_runner -- ls /srv/so/quarantine/store01_rawzone >/dev/null 2>&1 || rc=$?; check "$rc" 2 "so_runner cannot list it"
+          sudo bash vm/check_vm_access.sh --ci --mail-to ci@example.invalid --agent-key "$RUNNER_TEMP/agent_key.pub" --status-from 127.0.0.1 | tail -3
+          # While mounted, the permission tools stop instead of touching the share
+          rc=0; sudo bash vm/set_data_permissions.sh --ci >/dev/null 2>&1 || rc=$?; check "$rc" 1 "set_data_permissions.sh stops while mounted"
+          rc=0; sudo python3 -I vm/check_data_permissions.py >/dev/null || rc=$?; check "$rc" 1 "check_data_permissions.py stops while mounted"
+          # An ingest lock or a journal on the Windows side fails the check
+          sudo touch "$share/_ingest/locks/spy_1min.lock"
+          rc=0; sudo "$raw" check >/dev/null 2>&1 || rc=$?; check "$rc" 1 "check fails on an ingest lock"
+          sudo rm -f "$share/_ingest/locks/spy_1min.lock"
+          sudo touch "$share/_ingest/pending/merge.json"
+          rc=0; sudo "$raw" check >/dev/null 2>&1 || rc=$?; check "$rc" 1 "check fails on an interrupted-merge journal"
+          sudo rm -f "$share/_ingest/pending/merge.json"
+          sudo "$raw" check --time-read
+          sudo "$raw" umount
+          check "$(sudo find /srv/so/quarantine/store01_rawzone -mindepth 1 | wc -l)" 0 "unmounted: the mount point is empty"
+          # A wrong password: mount fails and nothing stays mounted
+          printf '%s\n%s\n' "wrong-$pw" "wrong-$pw" | sudo "$raw" set-credentials >/dev/null
+          rc=0; sudo "$raw" mount >/dev/null 2>&1 || rc=$?; check "$rc" 1 "a wrong password does not mount"
+          findmnt -rn --mountpoint /srv/so/quarantine/store01_rawzone >/dev/null && { echo "FAIL  still mounted"; fail=1; } || echo "OK    nothing mounted"
+          # Unmounted again, the permission tools run as before
+          sudo bash vm/set_data_permissions.sh --ci | tail -1
+          sudo bash vm/check_vm_access.sh --ci --mail-to ci@example.invalid --agent-key "$RUNNER_TEMP/agent_key.pub" --status-from 127.0.0.1 | tail -3
+          exit $fail
       - name: On failure, the logs of the services the setup started
         if: failure()
         run: |
@@ -197,6 +257,8 @@ jobs:
           sudo ss -ltnp || true
           sudo nft list ruleset | head -120 || true
           sudo tail -20 /var/log/so/git-helper.log || true
+          sudo tail -20 /var/log/so/so-raw.log || true
+          sudo dmesg | grep -i cifs | tail -20 || true
 
   protected-paths:
     if: github.event_name == 'pull_request'

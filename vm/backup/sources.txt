@@ -1,11 +1,14 @@
 # vm/backup/sources.txt: what so-vm's nightly backup saves (one absolute path per line; every one must exist).
-# 2026-11-29: the research records live here since the switch; the quarantine stays backed up from nicodesktop (the VM's
-# copy is stale until the nightly push), and store01-03 are rebuilt from it.
+# 2026-11-29: the research records live here since the switch.
+# 2026-11-30: the raw zone is nicodesktop's (backed up there by "SO Backup") and is only mounted here on demand
+# (vm/so_raw.sh); the VM's own part of the quarantine (the refresh logs and the executed pipeline notebooks) is saved,
+# while store02/store03 (about 51 GB, rebuilt from raw by the pipeline) and the raw zone are excluded (excludes.txt).
 /srv/so/data/store04_experiments
 /srv/so/data/control
 /srv/so/runner_workspace/.git
 /srv/so/runner_workspace/records
 /home/nico/workspace/records
 /srv/so/holdout
+/srv/so/quarantine
 /srv/so/_evidence
 /etc/so

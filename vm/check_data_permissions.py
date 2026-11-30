@@ -8,7 +8,8 @@ folder). Run as root; it reads metadata only (getfacl -R), never a file's conten
     sudo python3 -I vm/check_data_permissions.py --max-show 50
 
 Prints one line per kind of mismatch (the first --max-show paths of each), then "N items checked, M FAIL", and exits 1
-on any FAIL. A missing managed folder is a FAIL.
+on any FAIL. A missing managed folder is a FAIL. While anything is mounted below a managed folder (the raw share,
+vm/so_raw.sh) it prints a STOP line and exits 1 without checking.
 """
 import argparse
 import os
@@ -115,6 +116,15 @@ def read_getfacl(root_str):
     return item_dict
 
 
+def mount_target_list(mounts_path_str="/proc/self/mounts"):
+    """Mount points of the system (the second field of /proc/self/mounts, octal escapes such as \\040 undone)."""
+    try:
+        with open(mounts_path_str, "r", encoding="utf-8", errors="surrogateescape") as mounts_file:
+            return [unescape(line_str.split()[1]) for line_str in mounts_file if len(line_str.split()) > 1]
+    except OSError:
+        return []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--conf", default=CONF_PATH_STR)
@@ -123,6 +133,11 @@ def main():
     row_list = read_rows(args.conf)
     managed_dict = {row[0]: row for row in row_list}
     fail_dict, checked_int = {}, 0
+    # A mount below a managed folder (the raw share, vm/so_raw.sh, 2026-11-30) is not ours to check: stop instead
+    mounted_list = sorted(t for t in mount_target_list() if any(t.startswith(p + "/") for p in managed_dict))
+    if mounted_list:
+        print("STOP: mounted below a data folder (unmount first: sudo /usr/local/lib/so/so-raw umount): " + ", ".join(mounted_list))
+        return 1
 
     def fail(kind_str, path_str):
         fail_dict.setdefault(kind_str, []).append(path_str)
