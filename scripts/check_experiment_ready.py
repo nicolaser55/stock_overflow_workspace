@@ -43,7 +43,8 @@ trial log), HAND (a person compares) or INFO:
                               design-code guard; nothing is loaded when the preflight failed
     folder name               the folder is experiments/<EXPERIMENT_NAME>
     protocol lint             so.runner.preregistration.get_protocol_missing_list (## headings only: keep the
-                              template's "## 3.1 Data sources" as written)
+                              template's "## 3.1 Data sources" as written); INFO for a rerun of a registered version
+                              (below)
     DRAFT marker              no "DRAFT" left in PROTOCOL.md
     Family line               the line, shown next to its row of docs/STAGE1_RESEARCH_PLAN.md section 4 (hand check:
                               the idea, and that the variant is the next free one)
@@ -55,9 +56,16 @@ trial log), HAND (a person compares) or INFO:
     candidate names           no candidate already has a design key in records/legacy/pilot_designs.csv (and the
                               trial log when readable)
     uncommitted changes       none in the experiment folder
-    preregister commit        the last commit of the folder has a subject starting "preregister"
+    preregister commit        the last commit of the folder has a subject starting "preregister"; INFO for a rerun of
+                              a registered version (below)
     only experiments/         git diff --name-only <base>...HEAD touches only experiments/ (default base origin/main;
                               run "git fetch origin" first: the check does not fetch)
+
+A rerun of a registered version (2026-12-01, after B9 part 1): when the version is already logged (registered_versions.csv
+or the trial log) and the folder's seal matches a logged one, the two first-run checks, the protocol lint and the
+preregister commit, are INFO, not FAIL, as in the runner: check_preregistration_dict returns "rerun" before it lints
+or reads the commit subject. The old protocols were written before the lint (and ported in one commit), so the queue
+tool (vm/so_queue.py) refused every rerun of them. A changed folder (seal not logged) is still a FAIL on all three.
     runner check              so.runner.preregistration.check_preregistration_dict itself, the call the run makes
 
 The trial log (store04_experiments/trial_log.csv under SO_DATA_PATH) holds the versions and candidates logged since the
@@ -243,6 +251,39 @@ class ReadyReport:
         return sum(1 for line_tuple in self.line_list if line_tuple[0] == mark_str_in)
 
 
+# FUNCTION: WHERE A DESIGN'S VERSION STANDS (REGISTERED FILE, PLUS THE TRIAL LOG WHEN READABLE)
+def get_version_state_dict(design_module_in, folder_path_in, experiment_str_in, version_str_in, trial_path_str_in):
+    """
+    Args:
+        design_module_in (module | None): The loaded design (None = not loaded)
+        folder_path_in (Path): Experiment folder
+        experiment_str_in, version_str_in (str): EXPERIMENT_NAME, PROTOCOL_VERSION
+        trial_path_str_in (str): Trial log path ("" when not readable)
+
+    Returns:
+        dict: first_run_bool (None = unknown: the design did not load or lacks a name or version; False = the version
+            is logged; True = new), seal_ok_bool (the folder's seal, current or legacy form, is among the logged ones,
+            or none is logged), folder_hash_str, folder_hash_set, version_dict, scope_str, registered_path_str
+    """
+    # THE RUNNER'S OWN FUNCTIONS, CALLED (B9 PART 1: EITHER FORM OF THE SEAL)
+    state_dict = {"first_run_bool": None, "seal_ok_bool": False, "folder_hash_str": None, "folder_hash_set": set(),
+                  "version_dict": {}, "scope_str": "", "registered_path_str": ""}
+    if design_module_in is None or not experiment_str_in or not version_str_in:
+        return state_dict
+    from so.runner.run import get_design_folder_hash_str, get_design_folder_hash_set
+    registered_path_str = str(WORKSPACE_PATH / REGISTERED_VERSIONS_REL_STR)
+    folder_hash_set = get_design_folder_hash_set(str(folder_path_in))
+    registered_version_dict = get_registered_version_tuple(registered_path_str, experiment_str_in)[0]
+    version_dict = get_merged_set_dict(get_logged_version_dict(trial_path_str_in, experiment_str_in), registered_version_dict)
+    logged_hash_set = version_dict.get(version_str_in, set())
+    state_dict.update({"first_run_bool": version_str_in not in version_dict,
+                       "seal_ok_bool": not logged_hash_set or bool(folder_hash_set & logged_hash_set),
+                       "folder_hash_str": get_design_folder_hash_str(str(folder_path_in)), "folder_hash_set": folder_hash_set,
+                       "version_dict": version_dict, "registered_path_str": registered_path_str,
+                       "scope_str": "registered_versions.csv and the trial log" if trial_path_str_in else "registered_versions.csv only"})
+    return state_dict
+
+
 # FUNCTION: THE READINESS CHECK OF ONE EXPERIMENT FOLDER
 def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_log_bool_in=False, base_str_in="origin/main",
                             reviewed_str_in=None):
@@ -311,10 +352,20 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
             report.add(FAIL_STR, "folder name", f"folder {folder_path.name} != EXPERIMENT_NAME {experiment_str}")
         else:
             report.add(PASS_STR, "folder name", f"{experiment_str}, PROTOCOL_VERSION {version_str}")
-    # 4. THE PROTOCOL LINT (THE RUNNER'S FUNCTION)
+    # THE VERSION'S STATE (REPORTED IN 9), KNOWN BEFORE 4 AND 11: A RERUN OF A REGISTERED VERSION SKIPS THE FIRST-RUN CHECKS
+    trial_dict = get_trial_log_dict()
+    trial_path_str = trial_dict["path_str"]
+    version_state_dict = get_version_state_dict(design_module, folder_path, experiment_str, version_str, trial_path_str)
+    registered_rerun_bool = (not draft_bool_in and version_state_dict["first_run_bool"] is False
+                             and version_state_dict["seal_ok_bool"])
+    # 4. THE PROTOCOL LINT (THE RUNNER'S FUNCTION; A FIRST-RUN CHECK)
     missing_list = get_protocol_missing_list(protocol_text_str)
     if not missing_list:
         report.add(PASS_STR, "protocol lint", "get_protocol_missing_list returned []")
+    elif registered_rerun_bool:
+        report.add(INFO_STR, "protocol lint", f"not applied: {experiment_str} {version_str} is a registered version and this is "
+                                              f"a rerun of its code (the runner does not lint a rerun either); missing: "
+                                              f"{missing_list}")
     else:
         deep_heading_list = [line_str.strip() for line_str in protocol_text_str.splitlines()
                              if line_str.startswith("###") and any(section_str.lower() in line_str.lower() for section_str in missing_list)]
@@ -348,9 +399,7 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
             report.add(HAND_STR, "candidates vs the protocol's table",
                        f"{len(candidate_list)} in CANDIDATE_LIST: " + ", ".join(repr(candidate) for candidate in candidate_list[:20])
                        + (" ..." if len(candidate_list) > 20 else "") + size_note_str)
-    # 8. THE TRIAL LOG
-    trial_dict = get_trial_log_dict()
-    trial_path_str = trial_dict["path_str"]
+    # 8. THE TRIAL LOG (READ ABOVE)
     if trial_path_str:
         report.add(PASS_STR, "trial log", trial_dict["reason_str"])
     elif require_trial_log_bool_in:
@@ -359,20 +408,15 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
         report.add(SKIPPED_STR, "trial log", f"{trial_dict['reason_str']}: versions and candidates logged since the last "
                                              f"reset are not checked here (the runner checks them in the run)")
     # 9. VERSIONS (REGISTERED FILE, PLUS THE TRIAL LOG WHEN READABLE)
-    first_run_bool = None
-    folder_hash_str = None
-    if design_module is not None and experiment_str and version_str:
-        from so.runner.run import get_design_folder_hash_str, get_design_folder_hash_set
-        registered_path_str = str(WORKSPACE_PATH / REGISTERED_VERSIONS_REL_STR)
-        folder_hash_str = get_design_folder_hash_str(str(folder_path))
-        folder_hash_set = get_design_folder_hash_set(str(folder_path))
-        registered_version_dict = get_registered_version_tuple(registered_path_str, experiment_str)[0]
-        version_dict = get_merged_set_dict(get_logged_version_dict(trial_path_str, experiment_str), registered_version_dict)
-        scope_str = "registered_versions.csv and the trial log" if trial_path_str else "registered_versions.csv only"
-        if version_str in version_dict:
-            first_run_bool = False
-            logged_hash_set = version_dict[version_str]
-            if logged_hash_set and not (folder_hash_set & logged_hash_set):
+    first_run_bool = version_state_dict["first_run_bool"]
+    folder_hash_str = version_state_dict["folder_hash_str"]
+    folder_hash_set = version_state_dict["folder_hash_set"]
+    if first_run_bool is not None:
+        registered_path_str = version_state_dict["registered_path_str"]
+        version_dict = version_state_dict["version_dict"]
+        scope_str = version_state_dict["scope_str"]
+        if first_run_bool is False:
+            if not version_state_dict["seal_ok_bool"]:
                 report.add(FAIL_STR, "version", f"{experiment_str} {version_str} already ran with different code (folder hash "
                                                 f"{folder_hash_str[:12]} not among the logged ones); a change after a run is a new "
                                                 f"PROTOCOL_VERSION")
@@ -380,7 +424,6 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
                 report.add(INFO_STR, "version", f"{experiment_str} {version_str} is already logged ({scope_str}): a rerun of "
                                                 f"the same code, not a first run")
         else:
-            first_run_bool = True
             count_int = len(version_dict) + 1
             report.add(PASS_STR if count_int <= RUNNER_MAX_PROTOCOL_VERSION_COUNT else FAIL_STR, "version",
                        f"{version_str} is new ({scope_str}); it would be version {count_int} of at most "
@@ -418,6 +461,9 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
         subject_str = get_last_folder_commit_subject_str(str(folder_path))
         if subject_str.lower().startswith(PREREGISTER_PREFIX_STR):
             report.add(PASS_STR, "preregister commit", f"last commit of the folder: {subject_str!r}")
+        elif registered_rerun_bool:
+            report.add(INFO_STR, "preregister commit", f"not applied: a rerun of the registered version {version_str} (a "
+                                                       f"first-run check); last commit of the folder: {subject_str!r}")
         else:
             report.add(PENDING_STR if draft_bool_in else FAIL_STR, "preregister commit",
                        f"last commit of the folder: {subject_str!r}; expected a subject starting "
