@@ -491,6 +491,81 @@ def test_reset_marker():
 
 
 # RUN THE SUITE
+# FUNCTION: THE DESIGN-FOLDER SEAL IGNORES LINE ENDINGS; A LEGACY SEAL IS STILL ACCEPTED (B9 PART 1, 2026-12-01)
+def test_design_folder_seal_line_endings():
+    """
+    The same folder with CRLF and with LF gives one seal; the raw-byte (legacy) form differs only when the folder holds
+    CRLF; a logged seal of either form makes a rerun; a real content change is refused whatever the line endings.
+
+    Returns:
+        None
+    """
+    # TWO COPIES OF ONE DESIGN FOLDER: WINDOWS-STYLE AND LINUX-STYLE LINE ENDINGS
+    from so.runner.run import get_design_folder_hash_str, get_design_folder_hash_set
+    root_str = tempfile.mkdtemp(prefix="so_seal_", dir=TEMP_ROOT_STR)
+    file_dict = {"design.py": "X = 1\nY = 2\n", "PROTOCOL.md": "# expZZ\n\n## Hypothesis\ntext\n", "sub/helper.py": "Z = 3\n"}
+
+    def make_folder_str(name_str_in, line_end_str_in, change_str_in=""):
+        folder_str = os.path.join(root_str, name_str_in)
+        for rel_str, text_str in file_dict.items():
+            os.makedirs(os.path.dirname(os.path.join(folder_str, rel_str)), exist_ok=True)
+            with open(os.path.join(folder_str, rel_str), "wb") as file_obj:
+                file_obj.write((text_str + change_str_in * (rel_str == "design.py")).replace("\n", line_end_str_in).encode("utf-8"))
+        return folder_str
+    crlf_str, lf_str = make_folder_str("crlf", "\r\n"), make_folder_str("lf", "\n")
+    changed_str = make_folder_str("changed", "\r\n", "W = 4\n")
+    assert get_design_folder_hash_str(crlf_str) == get_design_folder_hash_str(lf_str)
+    assert get_design_folder_hash_str(crlf_str, False) != get_design_folder_hash_str(lf_str, False)
+    assert get_design_folder_hash_str(lf_str, False) == get_design_folder_hash_str(lf_str)
+    assert get_design_folder_hash_set(crlf_str) == {get_design_folder_hash_str(crlf_str), get_design_folder_hash_str(crlf_str, False)}
+    assert len(get_design_folder_hash_set(lf_str)) == 1
+    assert not (get_design_folder_hash_set(changed_str) & get_design_folder_hash_set(crlf_str))
+    # THE GUARD: A VERSION LOGGED WITH THE LEGACY (RAW CRLF) SEAL RERUNS FROM AN LF CHECKOUT ONLY WHEN ITS CRLF FORM MATCHES,
+    # SO THE CHECK ON A CRLF CHECKOUT (THE RUNNER'S) ACCEPTS IT, AND A NEW SEAL LOGGED LATER IS ACCEPTED ANYWHERE
+    log_path_str = os.path.join(TEMP_ROOT_STR, "seal_trial_log.csv")
+    registered_str = os.path.join(TEMP_ROOT_STR, "seal_registered_versions.csv")
+    pd.DataFrame(columns=REGISTERED_VERSION_COLUMN_LIST).to_csv(registered_str, index=False)
+    base_dict = {"experiment": "expZZ_seal", "stage": "validation", "metric_json": "{}", "protocol_version": "1.0"}
+    module = types.SimpleNamespace(EXPERIMENT_NAME="expZZ_seal", PROTOCOL_VERSION="1.0")
+
+    def status_str(folder_str_in, logged_str_in):
+        pd.DataFrame([{**base_dict, "setting_json": json.dumps({"design_folder_hash": logged_str_in})}]).to_csv(log_path_str, index=False)
+        try:
+            return check_preregistration_dict(module, folder_str_in, get_design_folder_hash_str(folder_str_in), log_path_str,
+                                              git_func_in=lambda arg_list_in: "port expZZ\n", registered_path_str_in=registered_str,
+                                              accepted_folder_hash_set_in=get_design_folder_hash_set(folder_str_in))["status_str"]
+        except ValueError:
+            return "refused"
+    legacy_str = get_design_folder_hash_str(crlf_str, False)
+    neutral_str = get_design_folder_hash_str(crlf_str)
+    assert status_str(crlf_str, legacy_str) == "rerun"
+    assert status_str(crlf_str, neutral_str) == "rerun" and status_str(lf_str, neutral_str) == "rerun"
+    assert status_str(changed_str, legacy_str) == "refused" and status_str(changed_str, neutral_str) == "refused"
+    # WITHOUT THE ACCEPTED SET (OLD CALLERS): ONLY THE GIVEN HASH, AS BEFORE (A LEGACY SEAL IN THE LOG, THE NEW ONE GIVEN)
+    pd.DataFrame([{**base_dict, "setting_json": json.dumps({"design_folder_hash": legacy_str})}]).to_csv(log_path_str, index=False)
+    assert refused_bool_seal(lambda: check_preregistration_dict(module, crlf_str, neutral_str, log_path_str,
+                                                                git_func_in=lambda arg_list_in: "port expZZ\n",
+                                                                registered_path_str_in=registered_str))
+    passed("design-folder seal (CRLF read as LF; legacy raw-byte seal still accepted; a content change refused in both forms)")
+
+
+# FUNCTION: WHETHER A CALL RAISES ValueError
+def refused_bool_seal(call_in):
+    """
+    Args:
+        call_in (callable): The call
+
+    Returns:
+        bool: True when it raised ValueError
+    """
+    # THE GUARD REFUSES WITH ValueError
+    try:
+        call_in()
+    except ValueError:
+        return True
+    return False
+
+
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY DATA ROOT
     try:
@@ -499,6 +574,7 @@ if __name__ == "__main__":
         test_new_versions_are_counted()
         test_reset_marker()
         test_helper_hash()
+        test_design_folder_seal_line_endings()
         test_cost_sensitivity_in_report()
         print("\nAll runner protocol tests passed ✅")
     finally:

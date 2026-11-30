@@ -153,8 +153,9 @@ full rerun of the nine, the baseline. After the freeze, a judge-hash change that
 by an **equivalence check**: one or two fast daily experiments rerun under the new judge and must reproduce every
 number of their baseline run exactly; a change to scoring code means a full rerun. The check is `scripts/check_equivalence.py` (built
 2026-11-05): report values compared exactly, identities ignored, every candidate's decisions and scores compared;
-multiple-testing differences are explained when N changed between the two runs. The judge hash stays broad (decided
-2026-11-05): the check, not a narrower hash, keeps non-scoring changes cheap.
+multiple-testing differences are explained when N changed between the two runs (never a changed outcome or V input:
+B9 part 1, 2026-12-01). The judge hash stays broad (decided 2026-11-05): the check, not a narrower hash, keeps
+non-scoring changes cheap.
 
 ---
 
@@ -225,7 +226,8 @@ Nicolas accepted that agents can read the earlier rows of the nine baseline expe
 (list and create), `store04_experiments\visible` (`state.json`; `grades\` through `so_grade_readers`, `status\`
 through `so_status_readers`) and `control` (the kill switch). Nothing else: no market data (store01-03), no run folders,
 reports, trial log, run index, queue folders, logs, checks or view files (`scripts/setup_so_agent.ps1`, checked by
-`scripts/check_agent_access.py` against real files). The finished-run email keeps every number and goes only to Nicolas.
+`scripts/check_agent_access.py` against real files; on so-vm since 2026-11-29 `vm/data_acl.conf`, checked by
+`vm/check_vm_access.sh`; both Windows scripts are removed). The finished-run email keeps every number and goes only to Nicolas.
 - **The coder's status** says `ran` for a run that has a verdict, with its look-ahead status only: a failed look-ahead
   check is a code bug the coder must fix and says nothing about performance (decided 2026-11-03). A crash carries the
   exception type, the message with every digit outside identifiers replaced by `#`, and the code locations; source

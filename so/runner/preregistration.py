@@ -461,7 +461,8 @@ def get_last_folder_commit_subject_str(design_folder_str_in, git_func_in=None):
 
 # FUNCTION: REFUSE A DEVELOPMENT RUN THAT BREAKS PRE-REGISTRATION
 def check_preregistration_dict(design_module_in, design_folder_str_in, design_folder_hash_str_in, trial_log_path_str_in,
-                               git_func_in=None, helper_hash_str_in=None, registered_path_str_in=None):
+                               git_func_in=None, helper_hash_str_in=None, registered_path_str_in=None,
+                               accepted_folder_hash_set_in=None):
     """
     Args:
         design_module_in (module): Design (EXPERIMENT_NAME, PROTOCOL_VERSION)
@@ -472,6 +473,9 @@ def check_preregistration_dict(design_module_in, design_folder_str_in, design_fo
         helper_hash_str_in (str | None): Helper hash of the design (get_design_helper_dict)
         registered_path_str_in (str | None): Registered versions (None = records/legacy/registered_versions.csv of
                                              this workspace)
+        accepted_folder_hash_set_in (set[str] | None): Seals of the folder a logged seal may equal (B9 part 1,
+            2026-12-01: run.get_design_folder_hash_set, the line-end-neutral seal and the legacy raw-byte one);
+            None = design_folder_hash_str_in only
 
     Returns:
         dict: status_str ("rerun" or "first_run"), experiment, protocol_version, derived_from_str
@@ -492,7 +496,8 @@ def check_preregistration_dict(design_module_in, design_folder_str_in, design_fo
     derived_from_str = derived_line_list[0] if derived_line_list else ""
     if version_str in version_dict:
         logged_hash_set = version_dict[version_str]
-        if logged_hash_set and design_folder_hash_str_in not in logged_hash_set:
+        accepted_hash_set = set(accepted_folder_hash_set_in or ()) | {design_folder_hash_str_in}
+        if logged_hash_set and not (accepted_hash_set & logged_hash_set):
             raise ValueError(f"{experiment_str} version {version_str} already ran with different code; a change after a "
                              f"run is a new PROTOCOL_VERSION (research-integrity.mdc).")
         logged_helper_set = get_merged_set_dict(get_logged_helper_dict(trial_log_path_str_in, experiment_str),

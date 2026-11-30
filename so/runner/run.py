@@ -131,12 +131,19 @@ def get_trial_id_str(run_id_str_in, candidate_in, period_id_in):
 
 
 # FUNCTION: SHA256 OF THE DESIGN FOLDER'S FILES
-def get_design_folder_hash_str(folder_path_str_in):
+def get_design_folder_hash_str(folder_path_str_in, line_end_neutral_bool_in=True):
     """
     Sorted relative paths and file bytes, skipping __pycache__ and .pyc. The hash changes when a design file changes.
 
+    Line endings (B9 part 1, 2026-12-01; design claude/DESIGN_2026-11-18_linux_vm.md section 6): CRLF is read as LF, as
+    the judge hash and the helper hash already do, so a checkout with or without core.autocrlf gives the same seal. The
+    seals logged before 2026-12-01 hashed the raw bytes (of Windows-style checkouts): line_end_neutral_bool_in=False
+    gives that legacy form, and get_design_folder_hash_set accepts either. Only line endings are neutral: any other byte
+    still changes the seal.
+
     Args:
         folder_path_str_in (str): Design folder
+        line_end_neutral_bool_in (bool): True = CRLF read as LF (the seal since 2026-12-01); False = raw bytes (legacy)
 
     Returns:
         str: Hex digest
@@ -156,8 +163,26 @@ def get_design_folder_hash_str(folder_path_str_in):
         hasher.update(rel_str.encode("utf-8"))
         hasher.update(b"\0")
         with open(file_path_str, "rb") as file_obj:
-            hasher.update(file_obj.read())
+            content_bytes = file_obj.read()
+        hasher.update(content_bytes.replace(b"\r\n", b"\n") if line_end_neutral_bool_in else content_bytes)
     return hasher.hexdigest()
+
+
+# FUNCTION: THE SEALS A LOGGED HASH MAY MATCH (THE CURRENT FORM AND THE LEGACY RAW-BYTE FORM)
+def get_design_folder_hash_set(folder_path_str_in):
+    """
+    A registered version keeps the seal it was logged with: one logged before 2026-12-01 matches the raw-byte form of
+    an unchanged folder in a Windows-style checkout, one logged since matches the line-end-neutral form anywhere. Nothing
+    in the records is rewritten.
+
+    Args:
+        folder_path_str_in (str): Design folder
+
+    Returns:
+        set[str]: {current seal, legacy seal} (one element when the folder has no CRLF)
+    """
+    # BOTH FORMS OF THE SAME FOLDER
+    return {get_design_folder_hash_str(folder_path_str_in), get_design_folder_hash_str(folder_path_str_in, False)}
 
 
 # FUNCTION: GIT HEAD OF THE WORKSPACE
@@ -644,7 +669,8 @@ def run_candidate_streams_dict(design_module_in, ohlcv_array_dict_in, period_pdf
     if check_clean_tree_bool_in and log_trial_bool_in:
         preregistration_dict = check_preregistration_dict(design_module_in, design_folder_str, design_folder_hash_str,
                                                           trial_log_path_str_in or paths.LOCAL_TRIAL_LOG_FILE_PATH_STR,
-                                                          helper_hash_str_in=helper_dict["helper_hash"])
+                                                          helper_hash_str_in=helper_dict["helper_hash"],
+                                                          accepted_folder_hash_set_in=get_design_folder_hash_set(design_folder_str))
         preregistration_dict["helper_file_list"] = list(helper_dict["helper_file_list"])
     period_pdf = period_pdf_in.copy()
     if period_pdf.empty:

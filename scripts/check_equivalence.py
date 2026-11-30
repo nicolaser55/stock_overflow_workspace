@@ -25,10 +25,22 @@ baseline run exactly. This script compares the two runs:
 
 Numbers must be identical (not close): the same code on the same data gives the same floats. The multiple-testing
 part depends on N, the designs in the trial log, which may grow between the two runs; differences that lie only in
-the multiple-testing view (and the grade, when only that changed) are reported separately as "explained by N" when N
-differs. Exit 0 when the runs are equivalent, 1 otherwise. It prints numbers: run it as nico or so_runner only.
+the multiple-testing view are reported separately as "explained by N" when N differs. Exit 0 when the runs are
+equivalent, 1 otherwise. It prints numbers: run it as nico or so_runner only.
 
-    python scripts/check_equivalence.py --baseline <run id> --new <run id> [--declared-change <name>]
+    python scripts/check_equivalence.py --baseline <run id> --new <run id> [--declared-change <name>] [--expect-n <N>]
+
+What N never explains (B9 part 1, 2026-12-01; the readings of claude/RULE_2026-11-24_vm_equivalence_reruns.md, decisions
+6-7, which a person had to apply by hand until then): a difference in the verdict, the grade, the failed parts, the label
+(grade_dict, failed_list, label_str, verdict_pass_bool, email_worthy_bool), in the multiple-testing passes
+(multiple_testing_dict.pass_bool, dsr_pass_bool) or in an input of V. A larger N may move the bar and the numbers built on
+it; if it changes an outcome, that is a difference for a person to look at, never an explained line.
+--expect-n <N>: the new run's N must be N, and every "explained by N" line must end in N (a rerun of a registered version
+adds no design, so its N is known before it runs); otherwise a difference.
+
+V is frozen (R4d, 2026-11-12; strict since 2026-12-01): when an input of V differs ("V input differs"), the runs are not
+equivalent, and the values built on V are differences, not explained lines. Re-freezing V would be a decision of its own,
+with its own rule, before any check.
 
 A judge change that renames or adds reported fields without changing any number is declared here, in
 DECLARED_CHANGE_DICT, before its check runs: --declared-change <name> files exactly those lines (each an exact pattern)
@@ -39,7 +51,10 @@ calendar years and cash-rate row; project doc claude/DESIGN_2026-11-14_pre_resea
 Tolerance (decided by Nicolas on 2026-11-23, for the reruns on so-vm, a different operating system and build of the
 same package versions): with --tolerance the exact comparison runs first and prints in full, as without it; when it is
 not EQUIVALENT, the same comparison runs again with one change: two floats of the same type are equal when they differ by
-at most TOLERANCE_RELATIVE (1e-9) of the larger magnitude, or by at most TOLERANCE_ABSOLUTE (1e-12) near zero. The rule
+at most TOLERANCE_RELATIVE (1e-9) of the larger magnitude, or by at most TOLERANCE_ABSOLUTE (1e-12) near zero. Since
+2026-12-01 only the exact result's verdict line is printed when the exact comparison falls short (not its lines): every
+float the tolerance absorbs is printed once, as "within tolerance:", and DIFFERENT means a difference the tolerance did
+not absorb. The rule
 goes by value type, not by field name, in report.json, scores.pkl and decisions.pkl alike: every value that is not a
 float stays exact (integers, booleans, strings, timestamps, dates, list lengths, keys, pandas index, columns and
 dtypes, a NaN against a number, a value whose type changed where the exact comparison sees types: every report value
@@ -60,7 +75,13 @@ longer there: give it as its full backup path instead, for example
 IGNORED_KEY_PATTERN = re.compile(r"(^|_)(run_id|commit|hash|judge|path|folder|ts|seconds|trial_id|process_count|"
                                  r"preregistration|evaluated)(_|$)")
 # TOP-LEVEL REPORT KEYS WHOSE VALUES FOLLOW N (THE DESIGNS IN THE TRIAL LOG; THE TAIL SITS IN multiple_testing_dict)
-N_DEPENDENT_KEY_LIST = ["multiple_testing_dict", "grade_dict", "failed_list", "label_str", "email_worthy_bool", "verdict_pass_bool"]
+N_DEPENDENT_KEY_LIST = ["multiple_testing_dict"]
+# OUTCOMES: NEVER EXPLAINED BY N (B9 PART 1, 2026-12-01; UNTIL THEN THE TOP-LEVEL ONES WERE IN N_DEPENDENT_KEY_LIST AND A
+# PERSON READ THEM OFF BY HAND, RULE 2026-11-24 CONDITION 3)
+OUTCOME_KEY_LIST = ["grade_dict", "failed_list", "label_str", "email_worthy_bool", "verdict_pass_bool"]
+# multiple_testing_dict FIELDS N NEVER EXPLAINS: THE PASSES AND THE INPUTS OF V (V IS FROZEN; IT DOES NOT FOLLOW N)
+N_NEVER_FIELD_LIST = ["pass_bool", "dsr_pass_bool", "trial_sharpe_variance", "trial_sharpe_variance_source_str",
+                      "trial_sharpe_design_count", "v_reference_sha256"]
 # CANDIDATE FILES COMPARED
 CANDIDATE_FILE_LIST = ["decisions.pkl", "scores.pkl"]
 # THE TOLERANCE FOR FLOATS (2026-11-23; --tolerance, A SECOND, REPORTED RESULT; EXIT 2)
@@ -73,12 +94,8 @@ EXIT_NOT_EQUIVALENT_INT = 1
 EXIT_WITHIN_TOLERANCE_INT = 2
 # THE INPUTS OF V (R4d, 2026-11-12): WHEN ONE DIFFERS, THE VALUES BUILT ON V ARE "EXPLAINED BY V" (EACH LINE NAMES THE INPUT)
 V_INPUT_FIELD_LIST = ["trial_sharpe_variance_source_str", "v_reference_sha256", "trial_sharpe_design_count"]
-# multiple_testing_dict FIELDS THAT FOLLOW V (AND NOT N): THE SPREAD, THE BAR IT SETS, THE DEFLATED SHARPE AND ITS PASS
-V_DEPENDENT_FIELD_LIST = ["trial_sharpe_variance", "trial_sharpe_variance_source_str", "trial_sharpe_design_count",
-                          "v_reference_sha256", "expected_max_sharpe", "deflated_sharpe_probability", "dsr_pass_bool",
-                          "pass_bool"]
-# TOP-LEVEL VALUES THAT FOLLOW THE MULTIPLE-TESTING PASS (EXPLAINED BY V ONLY WHEN dsr_pass_bool ITSELF CHANGED)
-V_PASS_DEPENDENT_KEY_LIST = ["grade_dict", "failed_list", "label_str", "email_worthy_bool", "verdict_pass_bool"]
+# (UNTIL 2026-12-01 A CHANGED V INPUT ALSO "EXPLAINED" THE VALUES BUILT ON V; V IS FROZEN, SO NOW IT ONLY NAMES THE INPUT
+# AND MAKES THE RUNS NOT EQUIVALENT: B9 PART 1, "V STRICT")
 # REPORTED FOR INFORMATION ONLY (THE VERDICT DOES NOT USE THEM): THE TRIAL LOG'S OWN DESIGN COUNT, AND THE LIVE V
 # (THE SPREAD OF THE TRIAL LOG AS IT STOOD WHEN THE RUN STARTED). WITH A FROZEN V REFERENCE THE VERDICT USES THE
 # REFERENCE (so.core.multiple_testing.get_multiple_testing_verdict_dict), SO THE LIVE V FOLLOWS QUEUE ORDER AND NOTHING
@@ -340,50 +357,65 @@ def get_tolerant_equal_bool(baseline_in, new_in, tolerance_in):
     return bool(baseline_in == new_in)
 
 
+# FUNCTION: THE TOP-LEVEL KEY AND THE multiple_testing_dict FIELD OF A DIFFERENCE LINE
+def get_line_key_tuple(line_str_in):
+    """
+    Args:
+        line_str_in (str): A difference line ("path: baseline -> new")
+
+    Returns:
+        tuple[str, str]: Top-level key, and the multiple_testing_dict field ("" for any other key)
+    """
+    # THE PATH UP TO THE FIRST ".", "[" OR ":"
+    part_list = re.split(r"[.\[:]", line_str_in, maxsplit=2)
+    top_str = part_list[0]
+    field_str = part_list[1] if top_str == "multiple_testing_dict" and len(part_list) > 1 else ""
+    return top_str, field_str
+
+
 # FUNCTION: COMPARE TWO RUNS
-def get_equivalence_dict(baseline_folder_str_in, new_folder_str_in, declared_change_str_in=None, tolerance_in=None):
+def get_equivalence_dict(baseline_folder_str_in, new_folder_str_in, declared_change_str_in=None, tolerance_in=None,
+                         expect_n_in=None):
     """
     Args:
         baseline_folder_str_in, new_folder_str_in (str): Run folders
         declared_change_str_in (str | None): A key of DECLARED_CHANGE_DICT (None = no declared change)
         tolerance_in (tuple | None): (relative, absolute) for floats (TOLERANCE_PAIR with --tolerance); None = exact
+        expect_n_in (int | None): The N the new run must have (--expect-n); None = not checked
 
     Returns:
         dict: equivalent_bool, scoring_difference_list, n_difference_list (explained by N), n_pair (baseline N, new N),
-            v_difference_list (explained by V), v_input_list (the V inputs that differ, "field: a -> b"),
+            v_input_list (the V inputs that differ, "field: a -> b"; any makes the runs not equivalent),
             information_difference_list (reported only, not used by the verdict), declared_difference_list
             (explained by the declared change), candidate_difference_list, same_experiment_bool
     """
-    # THE REPORTS; THE N-DEPENDENT PART APART
+    # THE REPORTS; THE N-DEPENDENT PART APART, EXCEPT THE OUTCOMES AND THE INPUTS OF V (NEVER EXPLAINED BY N)
     baseline_report_dict = read_json(os.path.join(baseline_folder_str_in, "report.json"))
     new_report_dict = read_json(os.path.join(new_folder_str_in, "report.json"))
     baseline_n = (baseline_report_dict.get("multiple_testing_dict") or {}).get("design_count")
     new_n = (new_report_dict.get("multiple_testing_dict") or {}).get("design_count")
     difference_list = get_value_difference_list(baseline_report_dict, new_report_dict, "", tolerance_in)
     n_changed_bool = baseline_n != new_n
-    n_difference_list = [line_str for line_str in difference_list
-                         if n_changed_bool and re.split(r"[.\[:]", line_str, maxsplit=1)[0] in N_DEPENDENT_KEY_LIST]
-    # V (R4d): WHEN AN INPUT OF V DIFFERS, ITS DEPENDENT FIELDS ARE EXPLAINED BY V; THE TOP-LEVEL PASS-DEPENDENT VALUES
-    # ONLY WHEN THE DEFLATED-SHARPE PASS ITSELF CHANGED
+    n_difference_list = []
+    for line_str in difference_list:
+        top_str, field_str = get_line_key_tuple(line_str)
+        if n_changed_bool and top_str in N_DEPENDENT_KEY_LIST and field_str not in N_NEVER_FIELD_LIST:
+            n_difference_list.append(line_str)
+    # V (FROZEN): A DIFFERING INPUT IS NAMED; NOTHING IS EXPLAINED BY IT
     baseline_mt_dict = baseline_report_dict.get("multiple_testing_dict") or {}
     new_mt_dict = new_report_dict.get("multiple_testing_dict") or {}
     v_input_list = [f"{field_str}: {baseline_mt_dict.get(field_str)!r} -> {new_mt_dict.get(field_str)!r}"
                     for field_str in V_INPUT_FIELD_LIST if baseline_mt_dict.get(field_str) != new_mt_dict.get(field_str)]
-    dsr_changed_bool = baseline_mt_dict.get("dsr_pass_bool") != new_mt_dict.get("dsr_pass_bool")
     remaining_list = [line_str for line_str in difference_list if line_str not in n_difference_list]
-    v_difference_list, information_difference_list = [], []
-    for line_str in remaining_list:
-        part_list = re.split(r"[.\[:]", line_str, maxsplit=2)
-        top_str = part_list[0]
-        field_str = part_list[1] if top_str == "multiple_testing_dict" and len(part_list) > 1 else ""
-        if field_str in INFORMATION_FIELD_LIST:
-            information_difference_list.append(line_str)
-        elif v_input_list and field_str in V_DEPENDENT_FIELD_LIST:
-            v_difference_list.append(line_str)
-        elif v_input_list and dsr_changed_bool and top_str in V_PASS_DEPENDENT_KEY_LIST:
-            v_difference_list.append(line_str)
-    scoring_difference_list = [line_str for line_str in remaining_list
-                               if line_str not in v_difference_list and line_str not in information_difference_list]
+    information_difference_list = [line_str for line_str in remaining_list
+                                   if get_line_key_tuple(line_str)[1] in INFORMATION_FIELD_LIST]
+    scoring_difference_list = [line_str for line_str in remaining_list if line_str not in information_difference_list]
+    # --expect-n: THE NEW RUN'S N IS KNOWN BEFORE IT RUNS; ANOTHER N TURNS THE "EXPLAINED BY N" LINES INTO DIFFERENCES
+    if expect_n_in is not None and new_n != expect_n_in:
+        scoring_difference_list.append(f"multiple_testing_dict.design_count: the new run has N {new_n!r}, "
+                                       f"--expect-n {expect_n_in!r}")
+        scoring_difference_list.extend(n_difference_list)
+        n_difference_list = []
     # A DECLARED CHANGE TAKES ONLY THE LINES IT NAMES, EACH MATCHED AS A WHOLE LINE
     declared_difference_list = []
     if declared_change_str_in is not None:
@@ -394,9 +426,10 @@ def get_equivalence_dict(baseline_folder_str_in, new_folder_str_in, declared_cha
     candidate_difference_list = get_candidate_difference_list(baseline_folder_str_in, new_folder_str_in, tolerance_in)
     same_experiment_bool = (baseline_report_dict.get("experiment_name_str") == new_report_dict.get("experiment_name_str")
                             and baseline_report_dict.get("protocol_version_str") == new_report_dict.get("protocol_version_str"))
-    return {"equivalent_bool": bool(same_experiment_bool and not scoring_difference_list and not candidate_difference_list),
+    return {"equivalent_bool": bool(same_experiment_bool and not scoring_difference_list and not candidate_difference_list
+                                    and not v_input_list),
             "scoring_difference_list": scoring_difference_list, "n_difference_list": n_difference_list,
-            "n_pair": (baseline_n, new_n), "v_difference_list": v_difference_list, "v_input_list": v_input_list,
+            "n_pair": (baseline_n, new_n), "v_input_list": v_input_list,
             "information_difference_list": information_difference_list,
             "declared_difference_list": declared_difference_list,
             "candidate_difference_list": candidate_difference_list,
@@ -421,9 +454,7 @@ def print_outcome(outcome_dict_in, declared_change_str_in):
     for line_str in outcome_dict_in["n_difference_list"]:
         print(f"explained by N {outcome_dict_in['n_pair'][0]} -> {outcome_dict_in['n_pair'][1]}:  {line_str}")
     for line_str in outcome_dict_in["v_input_list"]:
-        print(f"V input differs:  {line_str}")
-    for line_str in outcome_dict_in["v_difference_list"]:
-        print(f"explained by V:  {line_str}")
+        print(f"V input differs (V is frozen: not equivalent):  {line_str}")
     for line_str in outcome_dict_in["information_difference_list"]:
         print(f"information only (not used by the verdict):  {line_str}")
     for line_str in outcome_dict_in["declared_difference_list"]:
@@ -460,22 +491,27 @@ if __name__ == "__main__":
                         help=f"After the exact comparison, when it is not EQUIVALENT, compare again with floats equal "
                              f"within relative {TOLERANCE_RELATIVE:g} (absolute {TOLERANCE_ABSOLUTE:g} near zero); every "
                              f"other value stays exact. Exit 2 when only that second comparison passes")
+    parser.add_argument("--expect-n", type=int, default=None,
+                        help="The N the new run must have (a rerun of a registered version: known before it runs); "
+                             "another N, or an \"explained by N\" line ending in another N, is a difference")
     arg_dict = parser.parse_args()
     runs_str = get_queue_path_dict()["runs"]
     baseline_folder_str = os.path.join(runs_str, arg_dict.baseline)
     new_folder_str = os.path.join(runs_str, arg_dict.new)
-    outcome_dict = get_equivalence_dict(baseline_folder_str, new_folder_str, arg_dict.declared_change)
-    print_outcome(outcome_dict, arg_dict.declared_change)
-    print("EQUIVALENT: every scoring number and every candidate file is identical" if outcome_dict["equivalent_bool"]
-          else "NOT EQUIVALENT: a full rerun is needed (design 4.4)")
-    if outcome_dict["equivalent_bool"]:
-        sys.exit(EXIT_EQUIVALENT_INT)
-    if not arg_dict.tolerance:
-        sys.exit(EXIT_NOT_EQUIVALENT_INT)
-    # THE SECOND, REPORTED RESULT: THE SAME COMPARISON WITH THE TOLERANCE ON FLOATS
-    print(f"\n--- with the tolerance (floats only: relative {TOLERANCE_RELATIVE:g}, absolute {TOLERANCE_ABSOLUTE:g}; "
-          f"every other value exact) ---")
-    tolerant_dict = get_equivalence_dict(baseline_folder_str, new_folder_str, arg_dict.declared_change, TOLERANCE_PAIR)
+    outcome_dict = get_equivalence_dict(baseline_folder_str, new_folder_str, arg_dict.declared_change,
+                                        expect_n_in=arg_dict.expect_n)
+    # EXACT: PRINTED IN FULL WITHOUT --tolerance, OR WHEN IT PASSES
+    if outcome_dict["equivalent_bool"] or not arg_dict.tolerance:
+        print_outcome(outcome_dict, arg_dict.declared_change)
+        print("EQUIVALENT: every scoring number and every candidate file is identical" if outcome_dict["equivalent_bool"]
+              else "NOT EQUIVALENT: a full rerun is needed (design 4.4)")
+        sys.exit(EXIT_EQUIVALENT_INT if outcome_dict["equivalent_bool"] else EXIT_NOT_EQUIVALENT_INT)
+    # WITH --tolerance AND NOT IDENTICAL: ONE LISTING, THE TOLERANT ONE (RULE 2026-11-24 DECISION 6; B9 PART 1): EVERY FLOAT
+    # THE TOLERANCE ABSORBS IS A "within tolerance:" LINE, DIFFERENT IS ONLY WHAT IT DID NOT ABSORB
+    print(f"not identical: compared again with the tolerance (floats only: relative {TOLERANCE_RELATIVE:g}, absolute "
+          f"{TOLERANCE_ABSOLUTE:g}; every other value exact)")
+    tolerant_dict = get_equivalence_dict(baseline_folder_str, new_folder_str, arg_dict.declared_change, TOLERANCE_PAIR,
+                                         expect_n_in=arg_dict.expect_n)
     for line_str in get_within_tolerance_list(outcome_dict, tolerant_dict):
         print(f"within tolerance:  {line_str}")
     print_outcome(tolerant_dict, arg_dict.declared_change)

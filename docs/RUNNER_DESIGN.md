@@ -353,7 +353,15 @@ Intraday stops driven by daily decisions (exp02) use daily mode with the trailin
   comparison fails, it compares again with two floats of one type equal within relative 1e-9 (absolute 1e-12 near
   zero), in the report, the scores and the decisions alike; every other value stays exact (integers, booleans,
   strings, timestamps, lengths, keys, index, dtypes, NaN against a number). Exit 0 exact, 2 within tolerance (a decision
-  under the pre-stated rule, not a pass), 1 otherwise.
+  under the pre-stated rule, not a pass), 1 otherwise. **Since B9 part 1 (2026-12-01)** the tool itself enforces what a
+  person had read off by hand: N never explains an outcome (grade, failed parts, label, verdict, the multiple-testing
+  passes) or an input of V; `--expect-n <N>` fixes the N a rerun must have; V is frozen, so a changed V input makes two
+  runs not equivalent; with `--tolerance` a float the tolerance absorbs is printed once, as "within tolerance".
+- **The design-folder seal (2026-12-01, B9 part 1):** the hash of a design folder that pre-registration logs per
+  version (`so.runner.run.get_design_folder_hash_str`) reads CRLF as LF, as the judge and helper hashes do, so a
+  checkout with or without `core.autocrlf` gives the same seal. A seal logged before then hashed the raw bytes of a
+  Windows-style checkout; `get_design_folder_hash_set` gives both forms and the guard accepts a logged seal of either.
+  No record was rewritten; new rows log the new form. Any byte other than a line ending still changes the seal.
 - **Windows Update guard (2026-11-11; Linux 2026-11-23):** `add` refuses a job and the runner starts or resumes none
   while Windows Update could restart the machine within 3 days (pause ending, no pause, restart pending) or the facts
   cannot be read. On Windows the facts come from the registry. On so-vm they come from

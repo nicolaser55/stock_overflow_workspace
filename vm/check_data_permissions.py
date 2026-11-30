@@ -7,6 +7,13 @@ folder). Run as root; it reads metadata only (getfacl -R), never a file's conten
     sudo python3 -I vm/check_data_permissions.py              # every managed folder
     sudo python3 -I vm/check_data_permissions.py --max-show 50
 
+Items the runner writes (B9 part 1, 2026-12-01): below a managed folder under RUNNER_WRITTEN_ROOT_STR, an item may also
+be owned by so_runner (it creates run folders, reports, grades and status files, and replaces visible/state.json whole
+by write-and-rename at each watch start, so that file is always its own). Below a managed folder the access ACL is
+compared by what it grants (each group-class entry limited by the mask), not entry by entry: a file the runner creates
+inherits the default entries (rwx) under a mask its create mode narrows (rw-), which grants exactly the rw- that
+data_acl.conf gives. The managed folders themselves are still compared entry by entry, with their owner.
+
 Prints one line per kind of mismatch (the first --max-show paths of each), then "N items checked, M FAIL", and exits 1
 on any FAIL. A missing managed folder is a FAIL. While anything is mounted below a managed folder (the raw share,
 vm/so_raw.sh) it prints a STOP line and exits 1 without checking.
@@ -19,6 +26,9 @@ import sys
 
 CONF_PATH_STR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data_acl.conf")
 TAG_DICT = {"u": "user", "g": "group", "o": "other", "m": "mask"}
+# Below managed folders under this root an item may also be owned by the runner (it writes there); 2026-12-01
+RUNNER_WRITTEN_ROOT_STR = "/srv/so/data/store04_experiments"
+RUNNER_ACCOUNT_STR = "so_runner"
 
 
 def read_rows(conf_path_str):
@@ -62,6 +72,31 @@ def mode_entries(mode_int):
         v = (mode_int >> shift_int) & 7
         return ("r" if v & 4 else "-") + ("w" if v & 2 else "-") + ("x" if v & 1 else "-")
     return {("user", "", bits(6)), ("group", "", bits(3)), ("other", "", bits(0))}
+
+
+def effective(entry_set):
+    """What an access ACL grants: each group-class entry (owning group, named users and groups) limited by the mask;
+    the mask itself dropped. Without a mask, the entries as they are."""
+    mask_list = [p for t, n, p in entry_set if t == "mask"]
+    if not mask_list:
+        return frozenset(entry_set)
+    mask_str = mask_list[0]
+    out_set = set()
+    for t, n, p in entry_set:
+        if t == "mask":
+            continue
+        if t == "group" or (t == "user" and n):
+            p = "".join(c if c != "-" and mask_str[i] == c else "-" for i, c in enumerate(p))
+        out_set.add((t, n, p))
+    return frozenset(out_set)
+
+
+def accepted_owner_set(row, is_top_bool):
+    """Owners an item may have: the managed folder's, and below a runner-written folder also the runner."""
+    owner_set = {row[1]}
+    if not is_top_bool and (row[0] == RUNNER_WRITTEN_ROOT_STR or row[0].startswith(RUNNER_WRITTEN_ROOT_STR + "/")):
+        owner_set.add(RUNNER_ACCOUNT_STR)
+    return owner_set
 
 
 def no_x(entry_set):
@@ -166,13 +201,15 @@ def main():
                 owner_list = [q for q in managed_dict if path_str.startswith(q + "/")]
                 row, is_top_bool = managed_dict[max(owner_list, key=len)], False
             want = expected_dict(row, is_top_bool, is_dir_bool)
-            if got["owner"] != want["owner"] or got["group"] != want["group"]:
-                fail(f"owner:group not {want['owner']}:{want['group']}", path_str)
+            owner_set = accepted_owner_set(row, is_top_bool)
+            if got["owner"] not in owner_set or got["group"] != want["group"]:
+                fail(f"owner:group not {' or '.join(sorted(owner_set))}:{want['group']}", path_str)
             if bool(st.st_mode & 0o2000) != want["setgid"]:
                 fail(f"setgid bit not {'set' if want['setgid'] else 'clear'}", path_str)
             if st.st_mode & (0o4000 | 0o1000) or (not is_dir_bool and st.st_mode & 0o2000):
                 fail("setuid or sticky bit set", path_str)
-            if frozenset(got["access"]) != want["access"]:
+            if (frozenset(got["access"]) != want["access"] if is_top_bool
+                    else effective(got["access"]) != effective(want["access"])):
                 fail("access ACL differs", path_str)
             if frozenset(got["default"]) != want["default"]:
                 fail("default ACL differs", path_str)

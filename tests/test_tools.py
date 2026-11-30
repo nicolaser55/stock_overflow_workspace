@@ -503,7 +503,7 @@ def test_every_python_file_compiles():
             continue
         compile(file_path.read_text(encoding="utf-8"), str(file_path), "exec")
     for module_str in ["run_development", "run_queue", "append_results_log", "check_protected_paths",
-                       "check_environment", "check_agent_access", "holdout_evaluate", "holdout_window"]:
+                       "check_environment", "holdout_evaluate", "holdout_window"]:
         importlib.import_module(module_str)
     # THE DEVELOPMENT ENTRY POINT LOADS EVERY EXPERIMENT BEHIND THE GUARD
     run_development_module = importlib.import_module("run_development")
@@ -1698,14 +1698,46 @@ def test_check_equivalence():
     # A LARGER N: THE MULTIPLE-TESTING CHANGE IS EXPLAINED; THE SAME CHANGE WITH THE SAME N IS NOT
     n_dict = copy.deepcopy(same_dict)
     n_dict["multiple_testing_dict"].update({"design_count": 302, "deflated_sharpe_probability": 0.39})
-    n_dict["grade_dict"]["grade_str"] = "Could be luck"
     outcome_dict = check_equivalence.get_equivalence_dict(baseline_str, make_run_str("n", n_dict, [1.0, 0.0]))
-    assert outcome_dict["equivalent_bool"] and len(outcome_dict["n_difference_list"]) == 3 and outcome_dict["n_pair"] == (300, 302)
+    assert outcome_dict["equivalent_bool"] and len(outcome_dict["n_difference_list"]) == 2 and outcome_dict["n_pair"] == (300, 302)
     same_n_dict = copy.deepcopy(same_dict)
     same_n_dict["multiple_testing_dict"]["deflated_sharpe_probability"] = 0.39
     assert not check_equivalence.get_equivalence_dict(baseline_str, make_run_str("same_n", same_n_dict, [1.0, 0.0]))["equivalent_bool"]
-    # A V INPUT CHANGED (R4d; THE 2026-11-12 CASE: THE SAME N, MORE DESIGNS BEHIND V): ITS DEPENDENT FIELDS ARE EXPLAINED
-    # BY V AND NAME THE INPUT; THE TRIAL LOG'S OWN COUNT IS INFORMATION; A RANDOM-TIMING CHANGE STAYS UNEXPLAINED
+    # B9 PART 1 (2026-12-01): N NEVER EXPLAINS AN OUTCOME (THE GRADE, THE FAILED PARTS, THE LABEL, THE VERDICT, THE TWO
+    # MULTIPLE-TESTING PASSES) OR AN INPUT OF V; EACH IS A SCORING DIFFERENCE, THE REST OF THE N LINES STAY EXPLAINED
+    outcome_case_list = [("grade", lambda d: d["grade_dict"].update({"grade_str": "Could be luck"}), "grade_dict.grade_str"),
+                         ("failed", lambda d: d.update({"failed_list": ["return", "multiple-testing"]}), "failed_list"),
+                         ("label", lambda d: d.update({"label_str": "email-worthy"}), "label_str"),
+                         ("worthy", lambda d: d.update({"email_worthy_bool": True}), "email_worthy_bool"),
+                         ("verdict", lambda d: d.update({"verdict_pass_bool": True}), "verdict_pass_bool"),
+                         ("mt_pass", lambda d: d["multiple_testing_dict"].update({"pass_bool": True}), "multiple_testing_dict.pass_bool"),
+                         ("dsr_pass", lambda d: d["multiple_testing_dict"].update({"dsr_pass_bool": True}), "multiple_testing_dict.dsr_pass_bool"),
+                         ("v_count", lambda d: d["multiple_testing_dict"].update({"trial_sharpe_design_count": 81}), "multiple_testing_dict.trial_sharpe_design_count")]
+    outcome_base_dict = copy.deepcopy(report_dict)
+    outcome_base_dict.update({"verdict_pass_bool": False})
+    outcome_base_dict["multiple_testing_dict"].update({"pass_bool": False, "dsr_pass_bool": False, "trial_sharpe_design_count": 80})
+    outcome_baseline_str = make_run_str("outcome_base", outcome_base_dict, [1.0, 0.0])
+    for name_str, change_func, path_str in outcome_case_list:
+        case_dict = copy.deepcopy(outcome_base_dict)
+        case_dict["multiple_testing_dict"].update({"design_count": 302, "deflated_sharpe_probability": 0.39})
+        change_func(case_dict)
+        case_outcome_dict = check_equivalence.get_equivalence_dict(outcome_baseline_str, make_run_str(f"outcome_{name_str}", case_dict, [1.0, 0.0]))
+        assert not case_outcome_dict["equivalent_bool"], name_str
+        assert [line_str for line_str in case_outcome_dict["scoring_difference_list"] if line_str.startswith(path_str + ":")], (name_str, case_outcome_dict)
+        assert not [line_str for line_str in case_outcome_dict["n_difference_list"] if line_str.startswith(path_str + ":")], name_str
+        assert [line_str for line_str in case_outcome_dict["n_difference_list"]
+                if line_str.startswith("multiple_testing_dict.deflated_sharpe_probability")], name_str
+    # --expect-n: THE NEW RUN'S N MUST BE THE STATED ONE; OTHERWISE THE N LINES BECOME DIFFERENCES, WITH A LINE THAT SAYS WHY
+    n_str = os.path.join(root_str, "n")
+    assert check_equivalence.get_equivalence_dict(baseline_str, n_str, expect_n_in=302)["equivalent_bool"]
+    expect_dict = check_equivalence.get_equivalence_dict(baseline_str, n_str, expect_n_in=301)
+    assert not expect_dict["equivalent_bool"] and expect_dict["n_difference_list"] == []
+    assert expect_dict["scoring_difference_list"][0] == "multiple_testing_dict.design_count: the new run has N 302, --expect-n 301"
+    assert len(expect_dict["scoring_difference_list"]) == 3, expect_dict
+    assert not check_equivalence.get_equivalence_dict(baseline_str, make_run_str("same_300", same_dict, [1.0, 0.0]),
+                                                      expect_n_in=302)["equivalent_bool"]
+    # V IS FROZEN (STRICT SINCE 2026-12-01): A CHANGED V INPUT IS NAMED AND MAKES THE RUNS NOT EQUIVALENT; NOTHING IS
+    # "EXPLAINED BY V"; THE TRIAL LOG'S OWN COUNT STAYS INFORMATION
     v_base_dict = copy.deepcopy(report_dict)
     v_base_dict["multiple_testing_dict"].update({"trial_sharpe_design_count": 18, "current_design_count": 18,
                                                  "trial_sharpe_variance": 0.0117, "trial_sharpe_variance_source_str": "trial_log",
@@ -1716,22 +1748,14 @@ def test_check_equivalence():
     v_new_dict["multiple_testing_dict"].update({"trial_sharpe_design_count": 80, "current_design_count": 80,
                                                 "trial_sharpe_variance": 0.0132, "deflated_sharpe_probability": 0.40})
     v_outcome_dict = check_equivalence.get_equivalence_dict(v_baseline_str, make_run_str("v_new", v_new_dict, [1.0, 0.0]))
-    assert v_outcome_dict["equivalent_bool"], v_outcome_dict
+    assert not v_outcome_dict["equivalent_bool"], v_outcome_dict
     assert v_outcome_dict["v_input_list"] == ["trial_sharpe_design_count: 18 -> 80"]
-    assert len(v_outcome_dict["v_difference_list"]) == 3 and len(v_outcome_dict["information_difference_list"]) == 1
-    graded_dict = copy.deepcopy(v_new_dict)
-    graded_dict["grade_dict"]["grade_str"] = "Could be luck"
-    assert not check_equivalence.get_equivalence_dict(v_baseline_str, make_run_str("v_grade", graded_dict, [1.0, 0.0]))["equivalent_bool"]
-    graded_dict["multiple_testing_dict"]["dsr_pass_bool"] = True
-    assert check_equivalence.get_equivalence_dict(v_baseline_str, make_run_str("v_pass", graded_dict, [1.0, 0.0]))["equivalent_bool"]
-    random_dict = copy.deepcopy(v_new_dict)
-    random_dict["multiple_testing_dict"]["random_timing_p"] = 0.0046
-    random_outcome_dict = check_equivalence.get_equivalence_dict(v_baseline_str, make_run_str("v_random", random_dict, [1.0, 0.0]))
-    assert not random_outcome_dict["equivalent_bool"]
-    assert random_outcome_dict["scoring_difference_list"] == ["multiple_testing_dict.random_timing_p: 0.0045 -> 0.0046"]
+    assert "v_difference_list" not in v_outcome_dict and len(v_outcome_dict["information_difference_list"]) == 1
+    assert len(v_outcome_dict["scoring_difference_list"]) == 3, v_outcome_dict
     no_input_dict = copy.deepcopy(v_base_dict)
     no_input_dict["multiple_testing_dict"]["trial_sharpe_variance"] = 0.0132
-    assert not check_equivalence.get_equivalence_dict(v_baseline_str, make_run_str("v_none", no_input_dict, [1.0, 0.0]))["equivalent_bool"]
+    no_input_outcome_dict = check_equivalence.get_equivalence_dict(v_baseline_str, make_run_str("v_none", no_input_dict, [1.0, 0.0]))
+    assert not no_input_outcome_dict["equivalent_bool"] and no_input_outcome_dict["v_input_list"] == []
     # A DECLARED CHANGE (2026-11-14): ONLY ITS NAMED LINES ARE EXPLAINED; ANY OTHER DIFFERENCE STILL COUNTS
     declared_dict = copy.deepcopy(report_dict)
     declared_dict.pop("email_worthy_bool")
@@ -1765,8 +1789,8 @@ def test_check_equivalence():
     assert not check_equivalence.get_equivalence_dict(make_run_str("live_base2", live_base_dict, [1.0, 0.0]),
                                                       make_run_str("used_v", used_v_dict, [1.0, 0.0]))["equivalent_bool"]
     passed("equivalence check (identities ignored, any scoring number, decision or candidate difference fails, N changes "
-           "explained; V changes explained only with a changed V input, named; the trial log's own count is information; a "
-           "declared change explains only its own lines)")
+           "explained except an outcome or a V input; --expect-n; a changed V input is named and fails (V frozen); the trial "
+           "log's own count is information; a declared change explains only its own lines)")
 
 
 # FUNCTION: THE EQUIVALENCE CHECK WITH THE TOLERANCE (2026-11-23)
@@ -1884,9 +1908,17 @@ def test_check_equivalence_tolerance():
     assert code_int == 1 and "NOT EQUIVALENT" in out_str and "with the tolerance" not in out_str, out_str
     code_int, out_str = command(near_str, "--tolerance")
     assert code_int == 2 and "WITHIN TOLERANCE" in out_str and "within tolerance:  return_dict.strategy_total_return" in out_str, out_str
-    assert out_str.index("NOT EQUIVALENT: a full rerun") < out_str.index("with the tolerance"), out_str
+    # B9 PART 1 (2026-12-01; RULE 2026-11-24 DECISION 6): A FLOAT THE TOLERANCE ABSORBS IS LISTED ONCE, NEVER AS DIFFERENT
+    assert out_str.startswith("not identical: compared again with the tolerance"), out_str
+    assert "DIFFERENT" not in out_str and "NOT EQUIVALENT" not in out_str, out_str
+    assert out_str.count("return_dict.strategy_total_return") == 1, out_str
     code_int, out_str = command(make_run_str("cmd_far", far_report), "--tolerance")
     assert code_int == 1 and "NOT EQUIVALENT, also with the tolerance" in out_str, out_str
+    assert "DIFFERENT  return_dict.strategy_total_return" in out_str and "within tolerance:" not in out_str, out_str
+    # --expect-n ON THE COMMAND: THE STATED N PASSES, ANOTHER FAILS (EXIT 1, ALSO WITH --tolerance)
+    assert command(make_run_str("cmd_n"), "--expect-n", "270")[0] == 0
+    code_int, out_str = command(make_run_str("cmd_n2"), "--expect-n", "271", "--tolerance")
+    assert code_int == 1 and "the new run has N 270, --expect-n 271" in out_str, out_str
     passed("equivalence check with the tolerance (floats within relative 1e-9 / absolute 1e-12 in the report, scores and "
            "decisions; every non-float value, NaN, type, index and dtype exact; exit 0 exact, 2 within tolerance, 1 otherwise)")
 
@@ -1972,9 +2004,26 @@ def test_vm_tools():
     assert "enable --now so-backup.timer" not in install_str and "sha256sum -c" in install_str
     backup_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "so-backup.sh").read_text(encoding="utf-8")
     assert "RESTIC_PASSWORD_FILE" in backup_str and "--password" not in backup_str
+    # B9 PART 1 (2026-12-01): THE PERMISSIONS CHECK ACCEPTS WHAT THE RUNNER'S OWN WRITES GIVE (visible/state.json AS FOUND ON
+    # so-vm ON 2026-11-30: OWNER so_runner, ENTRIES rwx UNDER A rw- MASK), AND NOTHING WIDER
+    acl_check = load_module("check_data_permissions")
+    managed_dict = {row[0]: row for row in acl_check.read_rows(os.path.join(WORKSPACE_PATH_STR, "vm", "data_acl.conf"))}
+    visible_row = managed_dict["/srv/so/data/store04_experiments/visible"]
+    want_dict = acl_check.expected_dict(visible_row, False, False)
+    state_set = {("user", "", "rw-"), ("group", "", "rwx"), ("group", "so_status_readers", "r--"),
+                 ("group", "so_grade_readers", "r--"), ("group", "so_data", "rwx"), ("mask", "", "rw-"), ("other", "", "---")}
+    assert acl_check.effective(state_set) == acl_check.effective(want_dict["access"]) and state_set != set(want_dict["access"])
+    wider_set = (state_set - {("mask", "", "rw-")}) | {("mask", "", "rwx")}
+    assert acl_check.effective(wider_set) != acl_check.effective(want_dict["access"])
+    reader_set = (state_set - {("group", "so_status_readers", "r--")}) | {("group", "so_status_readers", "rw-")}
+    assert acl_check.effective(reader_set) != acl_check.effective(want_dict["access"])
+    assert acl_check.accepted_owner_set(visible_row, False) == {"nico", "so_runner"}
+    assert acl_check.accepted_owner_set(visible_row, True) == {"nico"}
+    assert acl_check.accepted_owner_set(managed_dict["/srv/so/data/store01_rawzone"], False) == {"nico"}
     passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge lines), import scan "
            "(third-party only, submodules of scipy/sklearn as written), setup keeps libgomp1, the 48-hour timeout and the "
-           "runner's enabled state; the VM backup pins restic, excludes the token and its own secrets, leaves the timer off")
+           "runner's enabled state; the VM backup pins restic, excludes the token and its own secrets, leaves the timer off; "
+           "the permissions check accepts the runner's own writes (owner, ACL by what it grants) and nothing wider")
 
 
 # RUN THE SUITE

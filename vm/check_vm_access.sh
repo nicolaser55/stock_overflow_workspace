@@ -7,7 +7,7 @@
 #        [--status-from <address>] [--status-key <so_vm_status_ed25519.pub>]
 #
 # A refusal counts only when the system says "Permission denied" (or the network refuses): a missing path is a FAIL,
-# as in scripts/check_agent_access.py. It writes small probe files (.so_access_probe) and removes them again; it opens
+# as in the Windows check it replaced (scripts/check_agent_access.py, removed 2026-12-01). It writes small probe files (.so_access_probe) and removes them again; it opens
 # no data file. --send-test-mail also sends one real email through the relay to --mail-to (on so-vm, not in CI).
 set -uo pipefail
 

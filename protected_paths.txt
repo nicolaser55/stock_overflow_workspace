@@ -70,7 +70,6 @@ scripts/append_results_log.py
 scripts/run_queue.py
 scripts/check_protected_paths.py
 scripts/check_environment.py
-scripts/check_agent_access.py
 scripts/reset_records.py
 scripts/check_equivalence.py
 scripts/freeze_v_reference.py
