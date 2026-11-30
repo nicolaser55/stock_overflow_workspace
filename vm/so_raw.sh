@@ -145,12 +145,14 @@ cmd_mount() {
     option_str="$option_str,file_mode=0400,dir_mode=0500,noexec,nosuid,nodev,nounix,soft"
     # No client caching of attributes, handles or folder listings: the ingest on nicodesktop can add a lock, a journal or
     # a file while the share is mounted, and the check must see it (CI, PR #71: with the defaults a lock made on the
-    # server after the mount stayed invisible)
-    option_str="$option_str,actimeo=0,nohandlecache,max_cached_dirs=0"
+    # server after the mount stayed invisible). nohandlecache also stops the caching of folder handles and listings
+    # (max_cached_dirs=0 is refused by the kernel: mount error 22, PR #71)
+    option_str="$option_str,actimeo=0,nohandlecache"
     info "mounting //$SERVER/$SHARE read-only at $MOUNT_POINT"
     out_str="$(mount -t smb3 "//$SERVER/$SHARE" "$MOUNT_POINT" -o "$option_str" 2>&1)"; rc_int=$?
     if [ "$rc_int" -ne 0 ]; then
         printf '%s\n' "$out_str" | sed 's/^/    /' >&2
+        dmesg 2>/dev/null | grep -i cifs | tail -5 | sed 's/^/    kernel: /' >&2
         die "mount failed (exit $rc_int): check that nicodesktop is up, the share and account exist (stock_overflow_infra/vm_share), the Tailscale grant so-vm -> nicodesktop tcp:445, and the password (so-raw set-credentials)"
     fi
     if ! out_str="$(check_options)"; then
