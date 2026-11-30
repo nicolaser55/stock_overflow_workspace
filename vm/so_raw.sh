@@ -11,7 +11,7 @@
 #   so-raw set-credentials   asks the so_vmraw password twice (hidden; from standard input when that is not a
 #                            terminal) and writes /etc/so/smb/so_raw.credentials (root 0600). Never in a repository
 #   so-raw mount             mounts the share read-only (SMB 3.1.1, encryption required, files nico's, 0400/0500,
-#                            noexec), reads the options back, then runs the check. Refuses a mount point that is not
+#                            noexec, no client caching), reads the options back, then runs the check. Refuses a mount point that is not
 #                            an empty folder of nico's (the local copy must be moved aside first, vm/README.md)
 #   so-raw check [--time-read]  mounted and read-only; no ingest lock or interrupted-merge journal in _ingest/; the
 #                            research folders present; counts of files and bytes (never a name or a value). Exit 1 on a
@@ -143,6 +143,10 @@ cmd_mount() {
     [ "$(stat -c '%U:%G %a' "$MOUNT_POINT")" = "nico:nico 700" ] || die "the mount point is not nico:nico 0700"
     option_str="ro,vers=3.1.1,seal,sec=ntlmssp,credentials=$CRED_FILE,uid=$(nico_uid),forceuid,gid=$(nico_gid),forcegid"
     option_str="$option_str,file_mode=0400,dir_mode=0500,noexec,nosuid,nodev,nounix,soft"
+    # No client caching of attributes, handles or folder listings: the ingest on nicodesktop can add a lock, a journal or
+    # a file while the share is mounted, and the check must see it (CI, PR #71: with the defaults a lock made on the
+    # server after the mount stayed invisible)
+    option_str="$option_str,actimeo=0,nohandlecache,max_cached_dirs=0"
     info "mounting //$SERVER/$SHARE read-only at $MOUNT_POINT"
     out_str="$(mount -t smb3 "//$SERVER/$SHARE" "$MOUNT_POINT" -o "$option_str" 2>&1)"; rc_int=$?
     if [ "$rc_int" -ne 0 ]; then
