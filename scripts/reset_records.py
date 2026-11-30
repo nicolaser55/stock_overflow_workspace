@@ -47,24 +47,24 @@ script discards the results and keeps the count:
        logs, the outbox, visible/state.json and the files inside visible/grades and visible/status into
        <backup folder>/reset_<timestamp>/ (moved, not deleted; the backup folder must be outside the data root, where
        no agent can read). The folders visible/grades and visible/status stay, with the read grants
-       scripts/setup_so_agent.ps1 gave them (a folder the runner recreates would only inherit);
+       vm/data_acl.conf gives them (vm/set_data_permissions.sh; a folder the runner recreates would only inherit);
     6. appends a dated "withdrawn" note row to docs/RESULTS_LOG.md (the log stays append-only);
     7. (2026-11-14, review F3) right after steps 2-4, writes store04_experiments/judge/reset_marker.json with the
        LF-normalized SHA-256 of both records files as written. Every development run checks its judge's copies against
        it and stops on a mismatch, so no run can start before the records PR is merged and deployed. --register-from
        --confirm rewrites the marker too.
 
-Create the kill switch first (New-Item <SO_DATA_PATH>\\control\\STOP) and stop the scheduled task "SO queue runner"
-(Stop-ScheduledTask, in an elevated window). Both: before R4d (2026-11-12) the runner's idle loop rewrote
+Create the kill switch first (touch <SO_DATA_PATH>/control/STOP) and stop the runner's service
+(sudo systemctl stop so-queue-runner.service, on so-vm). Both: before R4d (2026-11-12) the runner's idle loop rewrote
 visible/state.json and recreated empty queue folders about every 60 s even with STOP set; it now writes nothing while
 STOP is set, so after a reset under STOP visible/state.json is absent until STOP is removed (the deploy check and the
-status command then read the queue folders, not state.json). Stopping the task stays the belt to that brace. A refused command prints
+status command then read the queue folders, not state.json). Stopping the service stays the belt to that brace. A refused command prints
 the plan, then the reason, and exits 1; nothing changes. Then commit records/legacy/pilot_designs.csv,
 records/legacy/registered_versions.csv and docs/RESULTS_LOG.md on a branch and open a pull request. When either records
-file changed, merge and deploy before starting the task again: the runner reads the deployed copies.
+file changed, merge and deploy before starting the service again: the runner reads the deployed copies.
 
-    python scripts/reset_records.py --backup-folder D:\\stock_overflow\\backup_records             # dry run
-    python scripts/reset_records.py --backup-folder D:\\stock_overflow\\backup_records --confirm   # reset
+    python scripts/reset_records.py --backup-folder /srv/so/backup_records             # dry run
+    python scripts/reset_records.py --backup-folder /srv/so/backup_records --confirm   # reset
     python scripts/reset_records.py --register-from <a backed-up trial_log.csv> [--confirm]
         # only step 4, from a trial log an earlier reset moved (dry run unless --confirm); nothing is moved
 """
@@ -73,7 +73,7 @@ file changed, merge and deploy before starting the task again: the runner reads 
 MOVED_QUEUE_KEY_LIST = ["runs", "done", "failed", "rejected", "logs", "outbox"]
 MOVED_ZONE_NAME_LIST = ["trial_log.csv", "trial_log.csv.lock", "run_index.csv", "run_index.csv.lock", "checks",
                         "visible/state.json"]
-# FOLDERS WHOSE CONTENTS ARE MOVED AND WHICH STAY (THEIR OWN ACLs: scripts/setup_so_agent.ps1)
+# FOLDERS WHOSE CONTENTS ARE MOVED AND WHICH STAY (THEIR OWN ACLs: vm/data_acl.conf)
 KEPT_FOLDER_NAME_LIST = ["visible/grades", "visible/status"]
 # THE LEDGER COLUMNS
 LEDGER_COLUMN_LIST = ["source", "experiment", "stage", "setting_json"]
@@ -418,7 +418,7 @@ def reset_records_dict(path_dict_in, backup_folder_str_in, confirm_bool_in=False
 if __name__ == "__main__":
     # DRY RUN UNLESS --confirm
     parser = argparse.ArgumentParser(description="Discard development results; keep the count of designs tried.")
-    parser.add_argument("--backup-folder", help="Folder outside the data root (e.g. D:\\stock_overflow\\backup_records)")
+    parser.add_argument("--backup-folder", help="Folder outside the data root (e.g. /srv/so/backup_records)")
     parser.add_argument("--register-from", help="Only register the versions of this (backed-up) trial log; move nothing")
     parser.add_argument("--confirm", action="store_true", help="Reset (without it: show what would happen)")
     arg_dict = parser.parse_args()

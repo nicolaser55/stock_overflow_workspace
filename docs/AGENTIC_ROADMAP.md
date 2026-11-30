@@ -369,8 +369,19 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   **Done (2026-11-18):** agent PRs #58 and #59 (exp15) approved as nicolaser55 and merged through `nico_merge.ps1`;
   every agent commit authored and committed by `nicolaser55-agent`; ruleset checked before this tick (required
   approvals 1, stale approvals dismissed, approval of the most recent push, repository admin bypass).
-- [ ] **One judge pull request before the agents** (review 2026-11-17, proposal B9), with one equivalence check on
-  exp04 and exp05:
+- [ ] **B9 part 1, judge pull request for the VM's loose ends** (split from B9 by Nicolas on 2026-12-01; rule
+  `claude/RULE_2026-12-01_b9_part1_check.md`, decided before any code): `scripts/check_equivalence.py` enforces the
+  readings of 2026-11-24 (decisions 6-7): no outcome (grade, failed parts, label, verdict, the multiple-testing passes)
+  and no input of V is ever "explained by N"; under `--tolerance` a float the tolerance absorbs is printed once, as
+  "within tolerance", never as `DIFFERENT`; `--expect-n`; V strict (a changed V input makes the runs not equivalent).
+  The design-folder seal ignores line endings (design section 6), and a seal logged before then is still accepted (no
+  record rewritten, N unchanged). Judge-file texts no longer name the removed Windows scripts;
+  `scripts/check_agent_access.py` removed (judge 68 -> 67 files). `vm/check_data_permissions.py` accepts what the
+  runner's own writes give (the 2 FAIL on `visible/state.json`). **Done when** the rule's checks A-C pass (the tool
+  reproduces the 11 saved rerun outputs and the smoke output byte for byte; after the deploy `11 designs, 0 FAIL`;
+  exp04 and exp05 rerun exactly equivalent to their VM reruns with `--expect-n 270`); then `/srv/so/_evidence` may go.
+- [ ] **B9 part 2, one judge pull request before the agents** (review 2026-11-17, proposal B9; a later chat, before
+  R5), with one equivalence check on exp04 and exp05:
   - the runner rejects a job whose commit is older than the deployed judge when its design folder differs (today such
     a job is accepted and runs the old copy of the design); `run_queue.py add` runs the pre-registration check;
   - the protocol lint accepts a section heading at any level (`### 3.1 Data sources` crashed exp14 twice);
@@ -382,11 +393,6 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   - the holdout report's own label under the holdout rule (section 1.1, point 5);
   - imports from another experiment folder covered by the version lock (or refused for new versions);
   - a job's claim removed before the run-index append, so an index failure cannot file a finished run twice.
-  - `scripts/check_equivalence.py` enforces the RULE readings of 2026-11-24 (decisions 6-7): under `--tolerance` the
-    exact part's lines are not printed as `DIFFERENT`; an "explained by N" line on the grade, the failed parts, the
-    label or the verdict is a difference (added 2026-11-29; tested first on the saved outputs of the 11 VM reruns).
-  - judge-file texts that still name the removed Windows scripts (`run_queue.py`, `check_agent_access.py`,
-    `check_experiment_ready.py`, `reset_records.py`): wording only, changed with the judge (added 2026-11-29).
 
 ## R4b. Total returns: dividends and T-bill interest (decided 2026-10-29; before any agent runs)
 
@@ -422,16 +428,17 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   nicodesktop the task "SO queue runner", the accounts so_runner and so_agent with their profiles, the groups
   so_grade_readers and so_status_readers and their permission entries, `runner_workspace` and `agent_workspace`
   removed; Windows store04 renamed `store04_experiments_retired_20261129`; the Windows backup's sources updated.
-  `windows-tests` stays (Nicolas runs the suites on Windows). `/srv/so/_evidence` stays until B9.
+  `windows-tests` stays (Nicolas runs the suites on Windows). `/srv/so/_evidence` stays until B9 part 1.
 - [x] **The raw data on the VM: a read-only, on-demand mount instead of the nightly push** (decided 2026-11-29,
   replaces design section 8's push): the Windows ingest stays the only writer of the raw zone; nicodesktop shares that
   one folder (`stock_overflow_infra/vm_share/`: share `so_raw`, account `so_vmraw`, read-only, encrypted) and so-vm
   mounts it at `/srv/so/quarantine/store01_rawzone` only for a view refresh or a holdout evaluation (`vm/so_raw.sh`,
   CI against Samba). The refresh and its pipeline run on the VM and write the rest of the VM's quarantine. The old
   laptop share and its account were removed. No more bad-tick corrections (decided 2026-11-29): raw has one writer.
-- Moved to B9 (decided 2026-11-29): `scripts/check_equivalence.py` enforcing the "explained by N" reading and the
-  RULE wording of 2026-11-24 (decisions 6-7), tested first on the saved outputs of the 11 reruns and the smoke run. The
-  migration does not need numbers to match beyond what was checked (Nicolas, 2026-11-29).
+- Moved to B9 (decided 2026-11-29; B9 part 1 since 2026-12-01): `scripts/check_equivalence.py` enforcing the
+  "explained by N" reading and the RULE wording of 2026-11-24 (decisions 6-7), tested first on the saved outputs of the
+  11 reruns and the smoke run. The migration does not need numbers to match beyond what was checked (Nicolas,
+  2026-11-29).
 
 ## R5. Stage 1 build: planner and blind coder (decided)
 
@@ -536,8 +543,9 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
 - [x] (fixed 2026-11-17, PR #54: native calls checked by exit code) `scripts/deploy_runner.ps1` sets `$ErrorActionPreference = "Stop"`: in Windows PowerShell 5 git's message on
   stderr at checkout ends the script before `refs/deployed` is set (2026-11-13; a second run finished the deploy).
   Handle git's stderr instead (check `$LASTEXITCODE` only).
-- [ ] `scripts/check_agent_access.py` leaves an empty `access_probe_*.tmp` in `queue/pending` where `so_agent` may not
-  delete (found 2026-11-13). The runner and the reset count `*.json` only.
+- [x] (moot 2026-12-01: the script is removed, B9 part 1) `scripts/check_agent_access.py` leaves an empty
+  `access_probe_*.tmp` in `queue/pending` where `so_agent` may not delete (found 2026-11-13). The runner and the reset
+  count `*.json` only.
 - [ ] `so_runner` (and so design code, until R7 A4) can write under `store04_experiments/judge/`: the content hash
   catches a careless edit of `v_reference.json`, not a deliberate rebuild, which shows only as a changed reference hash
   in the reports and the equivalence check. Options: pin the expected hash in a protected record (review D7), or a

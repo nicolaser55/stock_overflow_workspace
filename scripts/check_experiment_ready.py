@@ -62,7 +62,7 @@ trial log), HAND (a person compares) or INFO:
 
 The trial log (store04_experiments/trial_log.csv under SO_DATA_PATH) holds the versions and candidates logged since the
 last reset. so_agent cannot read it: those parts are reported as SKIPPED, never as passed, and the runner check runs
-on the records in the repository only. Nicolas's queue wrapper (scripts/nico_queue.ps1) passes --require-trial-log, so
+on the records in the repository only. Nicolas's queue tool (vm/so_queue.py) passes --require-trial-log, so
 a missing or unreadable trial log is a FAIL there.
 
 Accounts: the folder check runs only as so_agent or nico (it executes the design's import-time code, behind the same
@@ -362,16 +362,17 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
     first_run_bool = None
     folder_hash_str = None
     if design_module is not None and experiment_str and version_str:
-        from so.runner.run import get_design_folder_hash_str
+        from so.runner.run import get_design_folder_hash_str, get_design_folder_hash_set
         registered_path_str = str(WORKSPACE_PATH / REGISTERED_VERSIONS_REL_STR)
         folder_hash_str = get_design_folder_hash_str(str(folder_path))
+        folder_hash_set = get_design_folder_hash_set(str(folder_path))
         registered_version_dict = get_registered_version_tuple(registered_path_str, experiment_str)[0]
         version_dict = get_merged_set_dict(get_logged_version_dict(trial_path_str, experiment_str), registered_version_dict)
         scope_str = "registered_versions.csv and the trial log" if trial_path_str else "registered_versions.csv only"
         if version_str in version_dict:
             first_run_bool = False
             logged_hash_set = version_dict[version_str]
-            if logged_hash_set and folder_hash_str not in logged_hash_set:
+            if logged_hash_set and not (folder_hash_set & logged_hash_set):
                 report.add(FAIL_STR, "version", f"{experiment_str} {version_str} already ran with different code (folder hash "
                                                 f"{folder_hash_str[:12]} not among the logged ones); a change after a run is a new "
                                                 f"PROTOCOL_VERSION")
@@ -447,7 +448,8 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
         try:
             helper_hash_str = get_design_helper_dict(str(design_path))["helper_hash"]
             result_dict = check_preregistration_dict(design_module, str(folder_path), folder_hash_str, trial_path_str,
-                                                     helper_hash_str_in=helper_hash_str)
+                                                     helper_hash_str_in=helper_hash_str,
+                                                     accepted_folder_hash_set_in=folder_hash_set)
             scope_str = ("with the trial log" if trial_path_str
                          else "on the repository's records only (the trial-log part is SKIPPED, not passed)")
             report.add(PASS_STR, "runner check", f"check_preregistration_dict {scope_str}: {result_dict['status_str']}")

@@ -26,7 +26,7 @@ Run Queue (development runs, one at a time; the judge from main, the design from
 Agents (so_agent) add jobs; only the runner account (so_runner) runs them and writes results (audit S3 / S4,
 2026-10-25; trust boundaries, design 2026-10-27). A job names a commit, and the runner builds the code of the run from
 two sources: everything except experiments/ comes from the commit Nicolas last deployed (the judge: so/, scripts/,
-tests/, the rules; the ref refs/deployed that scripts/deploy_runner.ps1 sets in the runner's clone), and experiments/
+tests/, the rules; the ref refs/deployed that vm/so_deploy.py sets in the runner's clone), and experiments/
 comes from the job's commit (the design). A merge to main changes no run until it is deployed (design 4.2, roadmap R2). A job commit that changes anything else is
 refused. The run executes that combination in a temporary git worktree, so a result always belongs to known judge code
 and known design code, whatever is checked out anywhere.
@@ -63,8 +63,9 @@ add refuses a clone with uncommitted changes in the design folder, and records t
                                   status of a run that ran, the error with every number scrubbed, and the fields a retry
                                   needs; no performance numbers. Readable by the coder (group so_status_readers)
 
-Agents read only visible/ (and write queue/pending); everything else here is readable by so_runner and Nicolas only
-(roadmap R4, scripts/setup_so_agent.ps1).
+Agents read only visible/; only Nicolas queues (vm/so_queue.py; on so-vm the agents cannot write queue/pending, design
+2026-11-18 decision 3); everything else here is readable by so_runner and Nicolas only (roadmap R4; on so-vm
+vm/data_acl.conf, applied by vm/set_data_permissions.sh).
 
 A pending file is untrusted input. It must hold exactly the fields of a job (JOB_FIELD_LIST) with safe values
 (identifier patterns, a 40-character commit that exists and holds the design, a bounded note); a run id, a judge
@@ -178,13 +179,13 @@ STATE_RUNNING_KEY_LIST = ["job_id", "design", "commit", "run_id", "attempt", "ad
 TECHNICAL_STATUS_DICT = {"done": "ran", "failed": "crashed", "timeout": "timeout", "rejected": "rejected"}
 # LINES OF A FAILED LOG LOOKED AT FOR THE CODER'S ERROR SUMMARY
 STATUS_TAIL_LINE_COUNT_INT = 60
-# THE REF scripts/deploy_runner.ps1 SETS TO THE COMMIT NICOLAS DEPLOYED (THE JUDGE OF NEW JOBS)
+# THE REF vm/so_deploy.py SETS TO THE COMMIT NICOLAS DEPLOYED (THE JUDGE OF NEW JOBS)
 DEPLOYED_REF_STR = "refs/deployed"
 
 
 # CLASS: NO DEPLOYED JUDGE YET (NEW JOBS WAIT)
 class NoDeployedJudgeError(ValueError):
-    """The judge ref does not resolve: nothing has been deployed with scripts/deploy_runner.ps1."""
+    """The judge ref does not resolve: nothing has been deployed with vm/so_deploy.py."""
 # THE KILL-SWITCH FILE NAME INSIDE <SO_DATA_PATH>/control
 STOP_FLAG_FOLDER_STR = "control"
 STOP_FLAG_FILE_STR = "STOP"
@@ -1099,7 +1100,7 @@ def get_queue_commit_str():
     """
     Returns:
         str: git HEAD of the folder holding this script, or "" when git cannot say. state.json shows it next to the
-        deployed commit; deploy_runner.ps1 moves both together.
+        deployed commit; vm/so_deploy.py moves both together.
     """
     # CACHED: THE CODE OF A RUNNING PROCESS DOES NOT CHANGE
     global QUEUE_COMMIT_CACHE_STR
@@ -1388,7 +1389,7 @@ def acquire_runner_lock(path_dict_in, pid_alive_func_in=None):
 # FUNCTION: THE JUDGE COMMIT OF A NEW JOB
 def get_judge_commit_str(git_func_in=None):
     """
-    The commit Nicolas deployed: refs/deployed in the runner's clone, set by scripts/deploy_runner.ps1
+    The commit Nicolas deployed: refs/deployed in the runner's clone, set by vm/so_deploy.py
     (SO_QUEUE_JUDGE_REF overrides the ref). It is a local ref, so a merge to main (and a fetch) never changes it.
     Everything except experiments/ in a run comes from this commit. It is resolved when the job starts and pinned in
     the job's running record, so the run, its retries and its crash resumes use the same judge.
@@ -1407,8 +1408,8 @@ def get_judge_commit_str(git_func_in=None):
     except subprocess.CalledProcessError:
         commit_str = ""
     if not COMMIT_PATTERN.match(commit_str):
-        raise NoDeployedJudgeError(f"no deployed judge: {ref_str} does not resolve; deploy with scripts/deploy_runner.ps1 "
-                                   f"(as so_runner) before jobs can start")
+        raise NoDeployedJudgeError(f"no deployed judge: {ref_str} does not resolve; deploy with vm/so_deploy.py "
+                                   f"(as nico, STOP set) before jobs can start")
     return commit_str
 
 
@@ -1476,7 +1477,7 @@ def make_composite_commit_str(judge_commit_str_in, design_commit_str_in, git_fun
     if outside_list:
         raise ValueError("the job commit changes files outside experiments/ compared with the deployed judge "
                          f"{judge_commit_str_in[:8]} (core changes need a pull request; main commits that are not deployed "
-                         "yet need scripts/deploy_runner.ps1 first): " + ", ".join(outside_list[:10])
+                         "yet need vm/so_deploy.py first): " + ", ".join(outside_list[:10])
                          + (" ..." if len(outside_list) > 10 else ""))
     # THE DESIGN SIDE: A TREE WITHOUT LINKS
     try:

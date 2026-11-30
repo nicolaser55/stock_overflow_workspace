@@ -54,7 +54,6 @@
 /scripts/run_queue.py @nicolaser55
 /scripts/check_protected_paths.py @nicolaser55
 /scripts/check_environment.py @nicolaser55
-/scripts/check_agent_access.py @nicolaser55
 /scripts/reset_records.py @nicolaser55
 /scripts/check_equivalence.py @nicolaser55
 /scripts/freeze_v_reference.py @nicolaser55

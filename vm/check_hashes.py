@@ -17,6 +17,9 @@ venv's editable install points at nico's workspace). It refuses to run when the 
 runner's own guard (so.paths.check_quarantine_refused). It reads the trial log, registered_versions.csv and the reset
 marker the way the runner does; it writes only --out.
 
+Since B9 part 1 (2026-12-01) a design's seal ignores line endings; a seal logged before then (raw bytes) is still
+accepted and printed as "logged (legacy seal)". The printed hash is the clone's current seal.
+
 Exit 0 when the judge hash starts with --expect-judge (default 5b2eb368), every design's folder hash is logged for its
 version, every helper hash is logged where its version logged any, and the reset marker does not mismatch (no
 marker is what the runner accepts too; both systems must print the same). Otherwise 1.
@@ -59,6 +62,11 @@ def main():
     paths.check_quarantine_refused()
     from so.runner.judge_identity import get_judge_hash_dict
     from so.runner.run import get_design_folder_hash_str
+    try:
+        # B9 PART 1 (2026-12-01): THE CLONE'S OWN SEAL RULE; A CLONE FROM BEFORE IT HAS ONLY THE RAW-BYTE SEAL
+        from so.runner.run import get_design_folder_hash_set
+    except ImportError:
+        get_design_folder_hash_set = None
     from so.runner.preregistration import (check_reset_marker_dict, get_design_helper_dict, get_logged_helper_dict,
                                            get_logged_version_dict, get_merged_set_dict, get_registered_version_tuple,
                                            get_registered_versions_path_str)
@@ -106,11 +114,19 @@ def main():
                                          registered_folder_dict).get(version_str, set())
         helper_set = get_merged_set_dict(get_logged_helper_dict(trial_log_str, experiment_str),
                                          registered_helper_dict).get(version_str, set())
-        folder_ok_bool = folder_hash_str in folder_set
+        # B9 PART 1 (2026-12-01): THE SEAL IGNORES LINE ENDINGS; A SEAL LOGGED BEFORE THEN (RAW BYTES) IS STILL ACCEPTED
+        if get_design_folder_hash_set is None:
+            legacy_hash_str, accepted_set = folder_hash_str, {folder_hash_str}
+        else:
+            legacy_hash_str = get_design_folder_hash_str(folder_str, False)
+            accepted_set = get_design_folder_hash_set(folder_str)
+        folder_ok_bool = bool(accepted_set & folder_set)
+        folder_word_str = ("logged" if folder_hash_str in folder_set
+                           else ("logged (legacy seal)" if legacy_hash_str in folder_set else "NOT LOGGED"))
         helper_word_str = "logged" if helper_hash_str in helper_set else ("none logged" if not helper_set else "NOT LOGGED")
         fail_int += (0 if folder_ok_bool else 1) + (1 if helper_word_str == "NOT LOGGED" else 0)
         line_list.append(f"design {name_str} name {experiment_str} version {version_str} "
-                         f"folder {folder_hash_str} {'logged' if folder_ok_bool else 'NOT LOGGED'} "
+                         f"folder {folder_hash_str} {folder_word_str} "
                          f"helper {helper_hash_str} {helper_word_str}")
     try:
         marker_str = check_reset_marker_dict(None, workspace_str)["status_str"]
