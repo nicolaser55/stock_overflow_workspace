@@ -9,7 +9,7 @@
 #
 # Installed root-owned as /usr/local/lib/so/so-raw by vm/setup_vm.sh; run by nico with sudo:
 #   so-raw set-credentials   asks the so_vmraw password twice (hidden; from standard input when that is not a
-#                            terminal) and writes /etc/so/smb/so_raw.credentials (root 0600). Never in a repository
+#                            terminal; any non-empty password, spaces kept) and writes /etc/so/smb/so_raw.credentials (root 0600). Never in a repository
 #   so-raw mount             mounts the share read-only (SMB 3.1.1, encryption required, files nico's, 0400/0500,
 #                            noexec, no client caching), reads the options back, then runs the check. Refuses a mount point that is not
 #                            an empty folder of nico's (the local copy must be moved aside first, vm/README.md)
@@ -92,16 +92,18 @@ cmd_set_credentials() {
     read_conf
     install -d -m 700 -o root -g root "$CONFIG_DIR"
     if [ -t 0 ]; then
-        read -r -s -p "    password of $USER_NAME on nicodesktop (not shown): " pass1_str; echo
-        read -r -s -p "    the same again: " pass2_str; echo
+        IFS= read -r -s -p "    password of $USER_NAME on nicodesktop (not shown): " pass1_str; echo
+        IFS= read -r -s -p "    the same again: " pass2_str; echo
     else
         IFS= read -r pass1_str || true
         IFS= read -r pass2_str || true
     fi
     [ -n "$pass1_str" ] || die "no password given"
     [ "$pass1_str" = "$pass2_str" ] || die "the two passwords differ; nothing written"
-    [ "${#pass1_str}" -ge 16 ] || die "the password is shorter than 16 characters; nothing written"
-    case "$pass1_str" in *$'\r'*|" "*|*" ") die "the password starts or ends with a space, or holds a carriage return; nothing written" ;; esac
+    # Any password that is not empty: the one set on nicodesktop (stock_overflow_infra/vm_share). A carriage return
+    # (pasted from Windows) cannot be part of it and is refused; a short one gets a note
+    case "$pass1_str" in *$'\r'*) die "the password holds a carriage return (pasted from a Windows text file?); nothing written" ;; esac
+    [ "${#pass1_str}" -ge 12 ] || info "note: the password has ${#pass1_str} characters; 12 or more is safer (accepted)"
     tmp_str="$(mktemp "$CONFIG_DIR/.so_raw.credentials.XXXXXX")"
     {
         printf 'username=%s\n' "$USER_NAME"
