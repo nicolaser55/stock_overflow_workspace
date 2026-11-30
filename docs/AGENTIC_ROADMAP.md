@@ -417,12 +417,18 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   `vm/so_queue.py`). Merging stays on Windows (`scripts/nico_merge.ps1`). Judge hash unchanged.
 - [x] **The VM's nightly NAS backup** (2026-11-29, PR #68/#69): restic as root on so-vm, its own repository on the
   NAS (`vm/backup/`); first snapshot and restore test clean on 2026-11-29. nicodesktop's "SO Backup" keeps the quarantine.
-- [~] **Step 11, retirement of the Windows runner** (decided 2026-11-29: now, not after a week): the Windows runner and
-  agent scripts and the `windows-setup` CI job removed; `linux-setup` a required check; on nicodesktop the task
-  "SO queue runner", the accounts so_runner and so_agent with their profiles, the groups so_grade_readers and
-  so_status_readers and their permission entries, `runner_workspace` and `agent_workspace` removed; Windows store04
-  renamed `store04_experiments_retired_20261129`; the Windows backup's sources updated. `windows-tests` stays (Nicolas
-  runs the suites on Windows). Left: the nightly quarantine push to the VM; `/srv/so/_evidence` until B9.
+- [x] **Step 11, retirement of the Windows runner** (decided 2026-11-29: now, not after a week; done 2026-11-29): the
+  Windows runner and agent scripts and the `windows-setup` CI job removed; `linux-setup` a required check; on
+  nicodesktop the task "SO queue runner", the accounts so_runner and so_agent with their profiles, the groups
+  so_grade_readers and so_status_readers and their permission entries, `runner_workspace` and `agent_workspace`
+  removed; Windows store04 renamed `store04_experiments_retired_20261129`; the Windows backup's sources updated.
+  `windows-tests` stays (Nicolas runs the suites on Windows). `/srv/so/_evidence` stays until B9.
+- [x] **The raw data on the VM: a read-only, on-demand mount instead of the nightly push** (decided 2026-11-29,
+  replaces design section 8's push): the Windows ingest stays the only writer of the raw zone; nicodesktop shares that
+  one folder (`stock_overflow_infra/vm_share/`: share `so_raw`, account `so_vmraw`, read-only, encrypted) and so-vm
+  mounts it at `/srv/so/quarantine/store01_rawzone` only for a view refresh or a holdout evaluation (`vm/so_raw.sh`,
+  CI against Samba). The refresh and its pipeline run on the VM and write the rest of the VM's quarantine. The old
+  laptop share and its account were removed. No more bad-tick corrections (decided 2026-11-29): raw has one writer.
 - Moved to B9 (decided 2026-11-29): `scripts/check_equivalence.py` enforcing the "explained by N" reading and the
   RULE wording of 2026-11-24 (decisions 6-7), tested first on the saved outputs of the 11 reruns and the smoke run. The
   migration does not need numbers to match beyond what was checked (Nicolas, 2026-11-29).

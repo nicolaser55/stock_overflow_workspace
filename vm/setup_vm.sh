@@ -2,11 +2,12 @@
 # vm/setup_vm.sh (2026-11-19): set up so-vm for Stock Overflow (step 3 of claude/DESIGN_2026-11-18_linux_vm.md).
 #
 #   sudo bash vm/setup_vm.sh --agent-key <nicosls_sovm_agent.pub> --mail-to <address> --relay-user <mailbot address>
-#        [--status-key <so_vm_status_ed25519.pub>] [--status-from <address>]
+#        [--status-key <so_vm_status_ed25519.pub>] [--status-from <address>] [--raw-server <address>]
 #   sudo bash vm/setup_vm.sh --ci --agent-key <throwaway.pub> --mail-to <address>      (the linux-setup CI job)
 #
 # --status-key installs the key of nicodesktop's task "SO VM status" for so_host (2026-11-23), limited to
 # --status-from (default 100.123.162.2, nicodesktop's tailnet address). Without --status-key an installed key is kept.
+# --raw-server is the address of nicodesktop's raw share for vm/so_raw.sh (2026-11-30; default 100.123.162.2).
 #
 # Run from a clone of the repository (any folder; the script finds the repository from its own path). It can be run
 # again: every step checks what is there and only adds or corrects. It ends with vm/check_vm_access.sh, which tries
@@ -19,14 +20,18 @@
 # What it does, in order:
 #    1. Checks: root, Ubuntu 26.04, host so-vm (not in CI), the runner service not running, the arguments.
 #    2. Packages: acl, nftables, tinyproxy, postfix, ssl-cert, git, curl, gnupg, libgomp1 (apt; libgomp1 is the OpenMP
-#       runtime the Linux lightgbm wheel loads, missing from the minimal server install, 2026-11-24).
+#       runtime the Linux lightgbm wheel loads, missing from the minimal server install, 2026-11-24), cifs-utils and the
+#       kernel's cifs module (linux-modules-extra of the running kernel when it lacks it; 2026-11-30, the raw share).
 #    3. snapd and hwctl removed and pinned away (not in CI), after checking that nothing else needs them.
 #    4. Accounts: so_runner, so_agent, so_planner (login shells, no password), so_git (system, no shell); groups
 #       so_data (nico, so_runner), so_grade_readers (so_planner), so_status_readers (so_agent), so_git_readers
 #       (nico, so_runner, so_agent), so_inbox (so_agent, so_git). so_agent is in no grades group (decided 2026-11-19). umask 027 for all of them.
 #       so_host (system, 2026-11-23): receives the host's Windows Update facts; in no project group.
 #    5. Folders, owners, modes and ACLs (design section 3, with the decisions of 2026-11-19); the data folders from
-#       vm/data_acl.conf, applied to everything below them too (vm/data_acl.sh, 2026-11-21).
+#       vm/data_acl.conf, applied to everything below them too (vm/data_acl.sh, 2026-11-21); it stops while the raw
+#       share is mounted. Then the raw share's helper /usr/local/lib/so/so-raw and its settings folder /etc/so/smb
+#       (2026-11-30: read-only, on-demand mount of nicodesktop's raw zone; the password is set with so-raw
+#       set-credentials, never here). No fstab line, no automount.
 #    6. sshd: AllowUsers nico so_agent so_host, the so_agent and so_host Match blocks, so_agent's key, the status
 #       receiver /usr/local/lib/so/so-host-status and so_host's key file (root-owned, outside its home).
 #    7. Python: uv (pinned, hash-checked) installs CPython 3.12.0 into /opt/so/python; the venv /opt/so/venvs/main gets
@@ -55,9 +60,10 @@ SKIP_PYTHON=0
 SKIP_CHECK=0
 STATUS_KEY_FILE=""
 STATUS_FROM="100.123.162.2"
+RAW_SERVER="100.123.162.2"
 
 usage() {
-    sed -n '3,9p' "$0"
+    sed -n '3,10p' "$0"
     exit 3
 }
 
@@ -69,6 +75,7 @@ while [ $# -gt 0 ]; do
         --relay-user) RELAY_USER="${2:-}"; shift ;;
         --status-key) STATUS_KEY_FILE="${2:-}"; shift ;;
         --status-from) STATUS_FROM="${2:-}"; shift ;;
+        --raw-server) RAW_SERVER="${2:-}"; shift ;;
         --skip-python) SKIP_PYTHON=1 ;;
         --skip-check) SKIP_CHECK=1 ;;
         -h|--help) usage ;;
@@ -108,6 +115,7 @@ AGENT_KEY_LINE="$(tr -d '\r' < "$AGENT_KEY_FILE" | grep -v '^\s*$' || true)"
 case "$AGENT_KEY_LINE" in ssh-ed25519\ AAAA*) ;; *) die "$AGENT_KEY_FILE is not an ssh-ed25519 public key" ;; esac
 case "$AGENT_KEY_LINE" in *PRIVATE*) die "$AGENT_KEY_FILE looks like a private key" ;; esac
 [[ "$STATUS_FROM" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "--status-from must be one IPv4 address (nicodesktop's tailnet address)"
+[[ "$RAW_SERVER" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "--raw-server must be one IPv4 address (nicodesktop's tailnet address)"
 STATUS_KEY_LINE=""
 if [ -n "$STATUS_KEY_FILE" ]; then
     [ -r "$STATUS_KEY_FILE" ] || die "cannot read --status-key $STATUS_KEY_FILE"
@@ -129,11 +137,18 @@ step "2. Packages"
 export DEBIAN_FRONTEND=noninteractive
 echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections
 apt-get update -qq
-apt-get install -y -qq acl nftables tinyproxy postfix ssl-cert git curl ca-certificates gnupg openssh-server libgomp1 >/dev/null
+apt-get install -y -qq acl nftables tinyproxy postfix ssl-cert git curl ca-certificates gnupg openssh-server libgomp1 cifs-utils >/dev/null
+# The kernel's cifs module (the raw share, 2026-11-30): a minimal server install or a cloud kernel can lack it; it is in
+# linux-modules-extra of the running kernel. A later kernel needs its own package: so-raw mount says so, and running
+# this setup again installs it.
+if ! modinfo cifs >/dev/null 2>&1; then
+    apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || die "linux-modules-extra-$(uname -r) could not be installed (cifs module)"
+fi
+modinfo cifs >/dev/null 2>&1 || die "no cifs module for kernel $(uname -r)"
 # The package's own tinyproxy (port 8888) is not used: one instance per allow-list instead (step 8)
 systemctl disable --now tinyproxy.service >/dev/null 2>&1 || true
 systemctl mask tinyproxy.service >/dev/null 2>&1 || true
-info "installed: $(dpkg-query -W -f='${Package} ${Version}, ' tinyproxy postfix nftables acl git libgomp1 | sed 's/, $//')"
+info "installed: $(dpkg-query -W -f='${Package} ${Version}, ' tinyproxy postfix nftables acl git libgomp1 cifs-utils | sed 's/, $//'); cifs module for $(uname -r)"
 
 # -------------------------------------------------------------------------------------------------------------------
 step "3. snapd and hwctl"
@@ -247,6 +262,23 @@ set_acl $PLANNER_DIR/plans so_planner:so_planner 2770 "u:nico:rwx" "u::rwx,g::rw
 # nico's own home stays nico's (750 on 26.04; the agents are not in group nico)
 chmod 750 /home/nico
 info "folders set; $(find /srv/so -maxdepth 3 -type d | wc -l) folders under /srv/so"
+# The raw share (2026-11-30, vm/so_raw.sh): the helper, root-owned; its settings folder root-only. so_raw.conf holds no
+# secret and is rewritten on every run; the credentials file (so-raw set-credentials) is kept.
+install -d -m 755 -o root -g root /usr/local/lib/so
+install -m 755 -o root -g root "$VM_DIR/so_raw.sh" /usr/local/lib/so/so-raw
+install -d -m 700 -o root -g root /etc/so/smb
+cat > /etc/so/smb/so_raw.conf.new <<E
+# /etc/so/smb/so_raw.conf (vm/setup_vm.sh): nicodesktop's raw share for /usr/local/lib/so/so-raw. No secret here.
+SERVER=$RAW_SERVER
+SHARE=so_raw
+USER=so_vmraw
+DOMAIN=NICODESKTOP
+E
+chmod 600 /etc/so/smb/so_raw.conf.new && mv /etc/so/smb/so_raw.conf.new /etc/so/smb/so_raw.conf
+[ -f /etc/so/smb/so_raw.credentials ] && chown root:root /etc/so/smb/so_raw.credentials && chmod 600 /etc/so/smb/so_raw.credentials
+grep -q 'store01_rawzone' /etc/fstab && die "/etc/fstab names the raw zone: the raw share is mounted on demand only (remove that line)"
+info "raw share: helper /usr/local/lib/so/so-raw, share //$RAW_SERVER/so_raw as so_vmraw;" \
+     "credentials $([ -f /etc/so/smb/so_raw.credentials ] && echo present || echo 'not set yet (sudo /usr/local/lib/so/so-raw set-credentials)')"
 
 # -------------------------------------------------------------------------------------------------------------------
 step "6. sshd"

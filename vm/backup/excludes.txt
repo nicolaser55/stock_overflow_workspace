@@ -1,6 +1,16 @@
 # vm/backup/excludes.txt: never in the backup (restic --exclude-file patterns)
-# The agent's GitHub token, and the backup's own key and password (they must not sit inside what they unlock)
+# The agent's GitHub token, and the backup's own key and password (they must not sit inside what they unlock); the
+# raw share's password (2026-11-30; it is in the password manager)
 /etc/so/git
 /etc/so/backup
+/etc/so/smb/so_raw.credentials
 # Worktrees of running jobs (rebuilt from the run commits in .git)
 /srv/so/runner_workspace/.worktrees
+# The quarantine (2026-11-30): the raw zone (nicodesktop's; a mount point here, and restic --one-file-system never
+# enters a mount anyway), a local copy kept aside while it is checked, and the derived zones the pipeline rebuilds
+/srv/so/quarantine/store01_rawzone
+/srv/so/quarantine/_raw_copy_*
+/srv/so/quarantine/store02_workzone
+/srv/so/quarantine/store03_goldzone
+/srv/so/quarantine/_backup_logs
+/srv/so/quarantine/_restore_test

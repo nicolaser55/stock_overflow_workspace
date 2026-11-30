@@ -556,6 +556,58 @@ for file_str in /home/so_planner/.claude/settings.json $PLANNER_DIR/.claude/sett
         || ok "so_planner cannot replace $file_str"
 done
 
+section "Raw share (vm/so_raw.sh, 2026-11-30)"
+# nicodesktop's raw zone, mounted read-only on demand at the quarantine's store01_rawzone; never at boot
+RAW_MP=/srv/so/quarantine/store01_rawzone
+command -v mount.cifs >/dev/null && ok "mount.cifs present (cifs-utils)" || fail "mount.cifs missing (run vm/setup_vm.sh)"
+modinfo cifs >/dev/null 2>&1 && ok "cifs module for kernel $(uname -r)" \
+    || fail "no cifs module for kernel $(uname -r) (linux-modules-extra-$(uname -r); run vm/setup_vm.sh)"
+if cmp -s "$REPO_DIR/vm/so_raw.sh" /usr/local/lib/so/so-raw && [ "$(stat -c '%U:%G %a' /usr/local/lib/so/so-raw)" = "root:root 755" ]; then
+    ok "/usr/local/lib/so/so-raw is vm/so_raw.sh, root:root 0755"
+else
+    fail "/usr/local/lib/so/so-raw differs from vm/so_raw.sh or is not root:root 0755"
+fi
+[ "$(stat -c '%U:%G %a' /etc/so/smb 2>/dev/null)" = "root:root 700" ] && ok "/etc/so/smb root:root 0700" || fail "/etc/so/smb is not root:root 0700"
+if [ "$(stat -c '%U:%G %a' /etc/so/smb/so_raw.conf 2>/dev/null)" = "root:root 600" ] \
+    && grep -qx "SHARE=so_raw" /etc/so/smb/so_raw.conf && grep -qx "USER=so_vmraw" /etc/so/smb/so_raw.conf; then
+    ok "so_raw.conf: share so_raw, account so_vmraw, root 0600"
+else
+    fail "/etc/so/smb/so_raw.conf missing, not root 0600, or not share so_raw / account so_vmraw"
+fi
+if [ -e /etc/so/smb/so_raw.credentials ]; then
+    [ "$(stat -c '%U:%G %a' /etc/so/smb/so_raw.credentials)" = "root:root 600" ] && ok "so_raw.credentials root:root 0600" \
+        || fail "/etc/so/smb/so_raw.credentials is not root:root 0600"
+else
+    ok "so_raw.credentials not set yet (sudo /usr/local/lib/so/so-raw set-credentials)"
+fi
+grep -q 'store01_rawzone' /etc/fstab && fail "/etc/fstab names the raw zone (the share is mounted on demand only)" || ok "no fstab line for the raw zone"
+unit_str="$(systemctl list-unit-files --type=mount,automount --no-legend 2>/dev/null | grep store01_rawzone || true)"
+[ -z "$unit_str" ] && ok "no mount or automount unit for the raw zone" || fail "a unit mounts the raw zone: $unit_str"
+for user_str in so_runner so_agent so_planner so_git so_host; do
+    expect denied $user_str list:$RAW_MP "the quarantine's raw zone"
+done
+if findmnt -rn --mountpoint "$RAW_MP" >/dev/null 2>&1; then
+    if /usr/local/lib/so/so-raw check >/dev/null 2>&1; then ok "raw share mounted; so-raw check passes"
+    else fail "raw share mounted, but so-raw check fails (run it for the reason)"; fi
+    expect allowed nico list:$RAW_MP "the mounted raw share"
+    if as_user nico sh -c ': > "$1/.so_access_write.$$"' sh "$RAW_MP" 2>/dev/null; then
+        as_user nico sh -c 'rm -f "$1"/.so_access_write.*' sh "$RAW_MP" 2>/dev/null
+        fail "nico could write on the raw share"
+    else
+        ok "nico cannot write on the raw share"
+    fi
+elif [ ! -e "$RAW_MP" ]; then
+    ok "raw share not mounted; no mount point yet (so-raw mount makes it)"
+elif [ -d "$RAW_MP" ] && [ ! -L "$RAW_MP" ] && [ "$(stat -c '%U:%G %a' "$RAW_MP")" = "nico:nico 700" ]; then
+    if [ -z "$(find "$RAW_MP" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+        ok "raw share not mounted; the mount point is an empty folder, nico:nico 0700"
+    else
+        ok "raw share not mounted; $RAW_MP still holds a local copy (so-raw mount refuses until it is moved aside)"
+    fi
+else
+    fail "$RAW_MP is not a folder of nico's with mode 0700"
+fi
+
 section "Services"
 # The runner: in CI installed and never started; on so-vm the judge since 2026-11-29 (enabled; stopped only while the
 # setup runs), so there its state is reported, not judged

@@ -28,6 +28,7 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `so_queue.py` | (run from nico's clone) | Queue one run at the deployed commit (port of `scripts/nico_queue.ps1`): HEAD = origin/main = `refs/deployed`, readiness check with the trial log, typed experiment name, `run_queue.py add` |
 | `check_imports.py` | (run from a clone) | Every third-party module of `so/`, `experiments/` and `scripts/` imports as so_runner (found from the import statements; run by `check_vm_access.sh`) |
 | `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; the research records, the runner clone's `.git`, `/etc/so` (not the agent token), `_evidence`. Installed by `install_backup.sh` (no judge stop); a failed night emails |
+| `so_raw.sh` | `/usr/local/lib/so/so-raw`, settings in `/etc/so/smb/` | The raw share (2026-11-30; replaces the nightly quarantine push): nicodesktop's raw zone mounted read-only on demand at `/srv/so/quarantine/store01_rawzone` for the view refresh and holdout evaluation (`set-credentials`, `mount`, `check`, `umount`, `status`); the Windows side is `stock_overflow_infra/vm_share/` |
 | `needrestart/so.conf`, `apt/no-snapd.pref` | `/etc/needrestart/conf.d/`, `/etc/apt/preferences.d/` | Never auto-restart the runner; snapd and hwctl stay removed |
 
 Accounts: `so_runner` (the judge; design code runs as its child), `so_agent` (Cursor coder, SSH key only),
@@ -46,7 +47,8 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   `D:\stock_overflow\data\control\STOP` set). On the VM: deploy with `python3 -I ~/workspace/vm/so_deploy.py
   --expect-commit <merge commit>` and queue with `python3 -I ~/workspace/vm/so_queue.py --experiment expNN_name --note
   "why"`, both as nico. Merging stays on Windows (`scripts/nico_merge.ps1`).
-- **The VM backup** (since 2026-11-29; nicodesktop's "SO Backup" keeps the quarantine): `sudo bash vm/backup/install_backup.sh
+- **The VM backup** (since 2026-11-29; nicodesktop's "SO Backup" keeps the raw zone; since 2026-11-30 the VM's own
+  part of the quarantine is saved too, without store02/store03 and the raw zone): `sudo bash vm/backup/install_backup.sh
   --repository sftp:USER@NAS:/PATH --apply`, the printed key onto the NAS account, `sudo /usr/local/lib/so/so-backup init`,
   `sudo systemctl start so-backup.service`, `sudo /usr/local/lib/so/so-backup restore-test`, then
   `sudo systemctl enable --now so-backup.timer`. The password in `/etc/so/backup/password` belongs in the password manager.
@@ -62,3 +64,15 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
 - **Postfix warning (accepted, 2026-11-23).** At a start, Postfix copies `/etc/resolv.conf` into its chroot and then
   warns "not owned by root: /var/spool/postfix/etc/resolv.conf" (the copy keeps the owner of systemd-resolved's stub).
   Harmless: the file is only read, the relay works (test mail of 2026-11-21). Left as it is.
+- **The raw share (2026-11-30, decided 2026-11-29).** The Windows ingest stays the only writer of the raw zone
+  (`D:\stock_overflow\quarantine\store01_rawzone`); nicodesktop shares only that folder (share `so_raw`, local account
+  `so_vmraw`, read access only, encryption required; installer `stock_overflow_infra/vm_share/`). On the VM, as nico:
+  `sudo /usr/local/lib/so/so-raw mount` (it ends with `check`: read-only, encrypted, no ingest lock or journal, the
+  research folders present), then the refresh or the holdout evaluation, then `sudo /usr/local/lib/so/so-raw umount`.
+  Everything else in `/srv/so/quarantine` (store02/03, `pipeline_runs/`, `refresh_logs/`) is local and written by the
+  refresh. Never mounted at boot (no fstab line). While it is mounted, `data_acl.sh`, `set_data_permissions.sh` and
+  `check_data_permissions.py` stop: unmount before `setup_vm.sh`. The password is set once with `so-raw
+  set-credentials` (hidden input; root-only file, not in the VM backup; the copy is in the password manager). The local
+  copy of 2026-11-22 was moved aside to `/srv/so/quarantine/_raw_copy_20261122/` before the first mount and compared
+  with the share (`data_manifest.py`), then deleted. The link runs at about 5-8 MB/s (gotcha #112): `so-raw check
+  --time-read` measures it.

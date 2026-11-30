@@ -2,6 +2,7 @@
 # vm/set_data_permissions.sh; run as root. Defines:
 #   so_data_acl_apply        every managed folder (created if missing), then everything below it
 #   so_data_acl_managed_list the managed folders, one per line
+#   so_data_acl_mount_list   mount points below a managed folder (so_data_acl_apply stops while there is one)
 # Below a managed folder it replaces whatever a copy or an account left (tar sets each item's mode from the archive,
 # which rewrites an ACL's mask and drops the setgid bit): see the header of vm/data_acl.conf for the rule. It never
 # follows a link; a link or any other item that is neither a folder nor a regular file stops it (exit 1).
@@ -76,9 +77,25 @@ so_data_acl_below() {
     printf '    %s: %s folders and %s files below set\n' "$path_str" "$dir_count_int" "$file_count_int"
 }
 
+# Mount points strictly below a managed folder, one per line (2026-11-30: the raw share, vm/so_raw.sh, is mounted at
+# /srv/so/quarantine/store01_rawzone while Nicolas refreshes; it is read-only and not ours to set, so nothing runs then)
+so_data_acl_mount_list() {
+    local target_str q_str
+    while IFS= read -r target_str; do
+        while IFS= read -r q_str; do
+            case "$target_str" in "$q_str"/*) printf '%s\n' "$target_str"; break ;; esac
+        done < <(so_data_acl_managed_list)
+    done < <(findmnt -rn -o TARGET)
+}
+
 so_data_acl_apply() {
-    local path_str owner_str mode_str access_str default_str
+    local path_str owner_str mode_str access_str default_str mounted_str
     [ "$(id -u)" -eq 0 ] || { echo "STOP: so_data_acl_apply needs root" >&2; return 1; }
+    mounted_str="$(so_data_acl_mount_list)"
+    if [ -n "$mounted_str" ]; then
+        printf 'STOP: mounted below a data folder (unmount first: sudo /usr/local/lib/so/so-raw umount):\n%s\n' "$mounted_str" >&2
+        return 1
+    fi
     while IFS='|' read -r path_str owner_str mode_str access_str default_str; do
         so_data_acl_top "$path_str" "$owner_str" "$mode_str" "$access_str" "$default_str"
     done < <(so_data_acl_rows)
