@@ -79,16 +79,17 @@ rate). The verdict passes only a total return strictly above buy-and-hold's; its
   `PROTOCOL.md` (question, rules, the complete candidate list, selection rule, stopping rule, trial budget, the
   "Derived from:" line and the "Family:" line) with `config.py` and `design.py`. Tests live under `tests/`, outside
   `experiments/`, and a queued job may change nothing outside `experiments/`, so the order is (`experiments/README.md`):
-  (0) Nicolas's selection pull request (the idea's status and the family-ledger row; protected files, so never in
+  (0) Nicolas's selection pull request (the idea's status and the family-ledger row in `records/family_ledger.csv`;
+  protected files, so never in
   your pull requests), merged before you start; (1) a pull request with the tests (and the draft folder), merged and
   deployed; (2) one commit that touches only
   `experiments/` (the experiment folder and its registry line), with a subject starting `preregister expNN`; (3) queue
   that commit. Before asking for each review, run the checklist of `experiments/README.md` and paste its output:
   `scripts\check_experiment_ready.py experiments\<exp>` (with `--draft` before the `preregister` commit; with
   `--reviewed <commit of review 2>` after it, in place of a third review), the protocol's candidate table against
-  `CANDIDATE_LIST`, the "Family:" line against section 4 of `docs/STAGE1_RESEARCH_PLAN.md` (the idea, the next free
-  variant), no DRAFT left, the fast tests and the experiment's tests. No FAIL line may remain; SKIPPED lines need the
-  trial log, which you cannot read: never report them as passed (keep the template's `## ` headings). Any
+  `CANDIDATE_LIST`, the "Family:" line (checked against `records/family_ledger.csv`), no DRAFT left, the fast tests
+  and the experiment's tests. No FAIL line may remain; SKIPPED lines need the trial log, which you cannot read: never
+  report them as passed. A design may not import from another experiment's folder (copy what it needs). Any
   change after a run is a new
   protocol version of the same experiment (same name and folder, `PROTOCOL_VERSION` raised, every candidate renamed,
   for example `v1.1|<name>`, and a change-log row labelled `bug-fix` or `data-dependent`), including a change to a shared

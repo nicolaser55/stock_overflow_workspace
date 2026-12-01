@@ -226,7 +226,9 @@ Intraday stops driven by daily decisions (exp02) use daily mode with the trailin
   the verdict uses a frozen reference, `<SO_DATA_PATH>/store04_experiments/judge/v_reference.json` (schema, variance,
   design count, the experiments and runs it came from, the trial log's SHA-256 and row count, built time and
   account, a content hash), and refuses to run when the file is missing, edited, unreadable or below
-  `MT_MIN_DESIGN_COUNT` designs; synthetic test views keep the live V. Only Nicolas builds it, with
+  `MT_MIN_DESIGN_COUNT` designs, or (since B9 part 2a, 2026-12-01, review D7) when the file's SHA-256 is not the one
+  pinned in `so/config.py` (`V_REFERENCE_FILE_SHA256`, part of the judge hash), so a rebuilt V reaches a verdict only
+  through a pull request and a deploy; synthetic test views keep the live V. Only Nicolas builds it, with
   `scripts/freeze_v_reference.py` (dry run; `--confirm --note`), which refuses unless the kill switch is confirmed,
   no job is running and the quarantine root is not set (`so.paths.check_quarantine_refused`); it keeps the previous file as `v_reference_<built time>.json`
   and appends every build to `judge/v_reference_log.csv`. In stage 1 it is built only at a reset, under STOP and

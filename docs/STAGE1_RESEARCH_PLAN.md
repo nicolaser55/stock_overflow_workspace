@@ -218,9 +218,11 @@ spent before the budget existed are not refunded or charged; they are already in
 experiments filed under it (an experiment itself has at most three per family; a derived experiment such as exp13
 spends a version of its source idea). Grid width is limited separately: about 3-5 candidates per version (2026-11-17;
 was about 3-15), every candidate a design in N. Every new protocol carries `Family: <letter>, idea <id>, variant <k>
-of 5`, linted by the runner for its format only (the budget itself is checked by hand against this table until the
-judge pull request before the agents enforces it);
-this table is updated in Nicolas's selection pull request when the idea is selected, before the agent starts
+of 5`; since B9 part 2a (2026-12-01) the runner checks it against `records/family_ledger.csv` (one row per experiment
+version: the version's row must equal the line, the idea's variants are unique and at most 5 and this one is the next,
+a family holds at most 3 ideas), so the budget is enforced, not checked by hand (the nine older experiments are in it with
+their short name as the idea id, exp13 as variant 2 of idea `exp12`); this table stays the readable view. The ledger row
+(before the run) and this table are updated in Nicolas's selection pull request when the idea is selected, before the agent starts
 (2026-11-18; earlier: in the pull request that brings the tests), and after the run in the records pull request. The nine
 experiments below are protocol 1.0 and keep their assignment; they are not relabelled.
 

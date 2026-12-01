@@ -313,7 +313,7 @@ def test_end_to_end():
     try:
         get_vix_daily_feature_dict(daily_pdf, "2021-01-15", raw_path_dict_in=folder_dict)
         raise AssertionError("an SPY table past the cutoff was accepted")
-    except AssertionError as error:
+    except ValueError as error:
         assert "past the VIX cutoff" in str(error)
     # RUN THE END-TO-END FUNCTION WITH THE CUTOFF AT THE LAST SPY SESSION
     result_dict = get_vix_daily_feature_dict(daily_pdf, date2_str, raw_path_dict_in=folder_dict)

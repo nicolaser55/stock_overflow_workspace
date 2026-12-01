@@ -26,7 +26,8 @@ new versions per experiment. Until now only the holdout evaluation checked this.
                                          not (bump PROTOCOL_VERSION).
     a version not yet in the trial log   (1) at most RUNNER_MAX_PROTOCOL_VERSION_COUNT versions per experiment, this
                                          one included; (2) PROTOCOL.md has every required section
-                                         (PROTOCOL_REQUIRED_SECTION_LIST, matched case-insensitively in ## headings)
+                                         (PROTOCOL_REQUIRED_SECTION_LIST, matched case-insensitively in headings;
+                                         any level since B9 part 2a, ## only before)
                                          and a "Derived from:" line; (3) the last commit that touched the design
                                          folder has "preregister" in its subject.
 
@@ -68,9 +69,23 @@ Resets (2026-11-14, review F3): scripts/reset_records.py writes store04_experime
 LF-normalized SHA-256 of the pilot ledger and the registered-versions file it wrote. Every development run on the real
 view checks that this workspace's copies (the deployed judge's) have those hashes, and stops otherwise: the records PR of
 a reset must be merged and deployed before any run. No marker (no reset since the rule) passes.
+
+B9 part 2a (decided by Nicolas on 2026-12-01; claude/RULE_2026-12-01_b9_part2a_check.md), first runs only:
+    lint                a required section matches a heading at any level, # to ###### ("### 3.1 Data sources" crashed
+                        exp14 twice under the ## -only lint);
+    (8) imports         the design (design.py and the experiments/ files it imports, transitively) may not import a file
+                        of another experiment folder (review 2026-11-17 A4: the version lock covers the design's own
+                        folder only, so a change there would change this design unseen); experiments/__init__.py, the
+                        package marker, is allowed. Registered versions (exp13 1.0 imports exp12) still rerun;
+    (9) family budget   records/family_ledger.csv (FAMILY_LEDGER_REL_STR; protected, not a judge file: it decides a
+                        refusal, never a score) must hold exactly one row for this experiment and version, equal to the
+                        protocol's Family line; that idea's variants must be unique and at most 5, this one equal to 1
+                        plus the other rows of the idea; a family holds at most FAMILY_MAX_IDEA_COUNT ideas. Nicolas
+                        adds the row in the selection pull request, before the agent starts (docs/STAGE1_RESEARCH_PLAN.md
+                        section 4); the runner reads the deployed copy.
 """
 
-# SECTIONS A NEW PROTOCOL VERSION MUST HAVE (A ## HEADING CONTAINING EACH WORD OR PHRASE)
+# SECTIONS A NEW PROTOCOL VERSION MUST HAVE (A HEADING, ANY LEVEL, CONTAINING EACH WORD OR PHRASE)
 PROTOCOL_REQUIRED_SECTION_LIST = ["question", "success criteria", "data sources", "rules", "selection", "baselines",
                                   "stopping", "limitations", "change log"]
 # THE LINE THAT DECLARES WHERE A DESIGN CAME FROM ("none", or the earlier experiment and how it was chosen)
@@ -81,6 +96,16 @@ RUNNER_MAX_PROTOCOL_VERSION_COUNT = 3
 FAMILY_LINE_PATTERN = re.compile(r"^family:\s*([A-Za-z])\s*,\s*idea\s+([A-Za-z0-9_.-]+)\s*,\s*variant\s+([1-5])\s+of\s+5\s*\.?\s*$",
                                  re.IGNORECASE)
 FAMILY_PREFIX_STR = "family:"
+# A HEADING AT ANY LEVEL (B9 PART 2a, 2026-12-01; UNTIL THEN ONLY LINES STARTING WITH "## ")
+PROTOCOL_HEADING_PATTERN = re.compile(r"^#{1,6}\s")
+# THE FAMILY LEDGER (B9 PART 2a, 2026-12-01): ONE ROW PER EXPERIMENT VERSION, WRITTEN BY NICOLAS BEFORE ITS FIRST RUN
+FAMILY_LEDGER_REL_STR = "records/family_ledger.csv"
+FAMILY_LEDGER_COLUMN_LIST = ["family", "idea", "experiment", "protocol_version", "variant"]
+# AT MOST 3 IDEAS PER FAMILY, 5 VARIANTS (PROTOCOL VERSIONS) PER IDEA (docs/STAGE1_RESEARCH_PLAN.md SECTION 4)
+FAMILY_MAX_IDEA_COUNT = 3
+IDEA_MAX_VARIANT_COUNT = 5
+# THE PACKAGE MARKER OF experiments/: EVERY DESIGN'S IMPORTS REACH IT, IT IS NOT ANOTHER EXPERIMENT'S CODE
+EXPERIMENTS_PACKAGE_MARKER_STR = "experiments/__init__.py"
 # THE AMENDMENT LABELS (2026-11-14): ONE OF THEM IN THE CHANGE-LOG ROW OF EVERY AMENDED VERSION
 AMENDMENT_LABEL_LIST = ["bug-fix", "data-dependent"]
 # THE RESET MARKER (2026-11-14): THE RECORDS A RESET WROTE, BY LF-NORMALIZED SHA-256
@@ -97,11 +122,12 @@ def get_protocol_missing_list(protocol_text_in):
         protocol_text_in (str): PROTOCOL.md content
 
     Returns:
-        list[str]: Required sections with no matching ## heading, plus "Derived from:" when that line is missing
+        list[str]: Required sections with no matching heading (any level, # to ######; B9 part 2a), plus "Derived
+            from:" when that line is missing
     """
     # HEADINGS ONLY, LOWER CASE
     heading_list = [line_str.lstrip("#").strip().lower() for line_str in str(protocol_text_in).splitlines()
-                    if line_str.startswith("## ")]
+                    if PROTOCOL_HEADING_PATTERN.match(line_str)]
     missing_list = [section_str for section_str in PROTOCOL_REQUIRED_SECTION_LIST
                     if not any(section_str in heading_str for heading_str in heading_list)]
     if not any(line_str.strip().lower().startswith(DERIVED_FROM_PREFIX_STR) for line_str in str(protocol_text_in).splitlines()):
@@ -459,10 +485,124 @@ def get_last_folder_commit_subject_str(design_folder_str_in, git_func_in=None):
     return str(git_func(["log", "-1", "--format=%s", "--", path_str])).strip()
 
 
+# FUNCTION: THE FAMILY LEDGER OF THIS WORKSPACE (IN A RUN: THE WORKTREE OF THE DEPLOYED JUDGE COMMIT)
+def get_family_ledger_path_str():
+    """
+    Returns:
+        str: <workspace>/records/family_ledger.csv
+    """
+    # THE SAME ROOT AS THE REGISTERED-VERSIONS FILE
+    return os.path.join(paths.WORKSPACE_PATH_STR, *FAMILY_LEDGER_REL_STR.split("/"))
+
+
+# FUNCTION: READ THE FAMILY LEDGER (FAILS CLOSED)
+def read_family_ledger_row_list(ledger_path_str_in):
+    """
+    Args:
+        ledger_path_str_in (str): records/family_ledger.csv
+
+    Returns:
+        list[dict]: Rows with FAMILY_LEDGER_COLUMN_LIST (family upper case, variant int); ValueError when the file is
+            missing, lacks a column, or holds a row that cannot be read
+    """
+    # A MISSING OR MALFORMED LEDGER IS NEVER READ AS EMPTY
+    import csv
+    if not os.path.isfile(ledger_path_str_in):
+        raise ValueError(f"no family ledger at {ledger_path_str_in}: Nicolas adds the experiment's row in the selection "
+                         f"pull request (docs/STAGE1_RESEARCH_PLAN.md section 4), merged and deployed before the run.")
+    with open(ledger_path_str_in, "r", encoding="utf-8", newline="") as ledger_file:
+        reader = csv.DictReader(ledger_file)
+        missing_list = [name_str for name_str in FAMILY_LEDGER_COLUMN_LIST if name_str not in (reader.fieldnames or [])]
+        if missing_list:
+            raise ValueError(f"the family ledger {ledger_path_str_in} lacks columns {missing_list}.")
+        row_list = []
+        for raw_dict in reader:
+            row_dict = {name_str: str(raw_dict.get(name_str) or "").strip() for name_str in FAMILY_LEDGER_COLUMN_LIST}
+            if not all(row_dict.values()) or not row_dict["variant"].isdigit():
+                raise ValueError(f"the family ledger {ledger_path_str_in} has an incomplete row: {raw_dict}")
+            row_dict["family"] = row_dict["family"].upper()
+            row_dict["variant"] = int(row_dict["variant"])
+            row_list.append(row_dict)
+    return row_list
+
+
+# FUNCTION: THE FAMILY BUDGET OF A FIRST RUN (B9 PART 2a, 2026-12-01)
+def check_family_ledger_dict(family_dict_in, experiment_str_in, version_str_in, ledger_path_str_in=None):
+    """
+    Args:
+        family_dict_in (dict | None): get_family_line_dict of the protocol
+        experiment_str_in (str): EXPERIMENT_NAME
+        version_str_in (str): PROTOCOL_VERSION
+        ledger_path_str_in (str | None): Ledger (None = get_family_ledger_path_str())
+
+    Returns:
+        dict: The matching ledger row (ValueError with the reason when the budget refuses the run)
+    """
+    # THE ROW OF THIS VERSION, THEN THE IDEA'S VARIANTS, THEN THE FAMILY'S IDEAS
+    ledger_path_str = ledger_path_str_in or get_family_ledger_path_str()
+    row_list = read_family_ledger_row_list(ledger_path_str)
+    if family_dict_in is None:
+        raise ValueError("the protocol has no valid Family: line.")
+    own_list = [row_dict for row_dict in row_list if row_dict["experiment"] == str(experiment_str_in)
+                and row_dict["protocol_version"] == str(version_str_in)]
+    if len(own_list) != 1:
+        raise ValueError(f"the family ledger {FAMILY_LEDGER_REL_STR} has {len(own_list)} rows for {experiment_str_in} "
+                         f"version {version_str_in} (exactly one needed, added by Nicolas before the run).")
+    own_dict = own_list[0]
+    line_tuple = (str(family_dict_in["family"]).upper(), str(family_dict_in["idea"]), int(family_dict_in["variant"]))
+    if (own_dict["family"], own_dict["idea"], own_dict["variant"]) != line_tuple:
+        raise ValueError(f"the Family line ({family_dict_in.get('line')}) differs from its ledger row (family "
+                         f"{own_dict['family']}, idea {own_dict['idea']}, variant {own_dict['variant']}).")
+    idea_list = [row_dict for row_dict in row_list if row_dict["family"] == own_dict["family"]
+                 and row_dict["idea"] == own_dict["idea"]]
+    variant_list = [row_dict["variant"] for row_dict in idea_list]
+    if len(set(variant_list)) != len(variant_list) or max(variant_list) > IDEA_MAX_VARIANT_COUNT or min(variant_list) < 1:
+        raise ValueError(f"idea {own_dict['idea']} of family {own_dict['family']} has variants {sorted(variant_list)} "
+                         f"(unique, 1 to {IDEA_MAX_VARIANT_COUNT}).")
+    if own_dict["variant"] != len(idea_list):
+        raise ValueError(f"{experiment_str_in} version {version_str_in} is variant {own_dict['variant']} of idea "
+                         f"{own_dict['idea']}, which has {len(idea_list) - 1} other rows: the next variant is "
+                         f"{len(idea_list)} (variants run in order).")
+    idea_set = {row_dict["idea"] for row_dict in row_list if row_dict["family"] == own_dict["family"]}
+    if len(idea_set) > FAMILY_MAX_IDEA_COUNT:
+        raise ValueError(f"family {own_dict['family']} holds {len(idea_set)} ideas {sorted(idea_set)} (at most "
+                         f"{FAMILY_MAX_IDEA_COUNT}).")
+    return own_dict
+
+
+# FUNCTION: FILES OF OTHER EXPERIMENT FOLDERS A DESIGN IMPORTS (B9 PART 2a, 2026-12-01; REVIEW 2026-11-17 A4)
+def get_other_experiment_import_list(design_folder_str_in, workspace_path_str_in=None):
+    """
+    Args:
+        design_folder_str_in (str): Design folder (its design.py is walked as the run walks it)
+        workspace_path_str_in (str | None): Workspace root (None = this workspace)
+
+    Returns:
+        list[str]: Repo-relative paths (sorted) under experiments/ outside the design folder, the package marker
+            experiments/__init__.py excepted; [] when the folder has no design.py
+    """
+    # THE PREFLIGHT'S OWN WALK
+    workspace_str = os.path.abspath(workspace_path_str_in or paths.WORKSPACE_PATH_STR)
+    design_file_str = os.path.join(design_folder_str_in, "design.py")
+    if not os.path.isfile(design_file_str):
+        return []
+    folder_str = os.path.normcase(os.path.abspath(design_folder_str_in))
+    experiments_str = os.path.normcase(os.path.join(workspace_str, "experiments"))
+    other_set = set()
+    for path_str in get_design_follow_path_list(design_file_str):
+        abs_str = os.path.normcase(os.path.abspath(path_str))
+        if abs_str.startswith(folder_str + os.sep) or not abs_str.startswith(experiments_str + os.sep):
+            continue
+        rel_str = os.path.relpath(os.path.abspath(path_str), workspace_str).replace("\\", "/")
+        if rel_str != EXPERIMENTS_PACKAGE_MARKER_STR:
+            other_set.add(rel_str)
+    return sorted(other_set)
+
+
 # FUNCTION: REFUSE A DEVELOPMENT RUN THAT BREAKS PRE-REGISTRATION
 def check_preregistration_dict(design_module_in, design_folder_str_in, design_folder_hash_str_in, trial_log_path_str_in,
                                git_func_in=None, helper_hash_str_in=None, registered_path_str_in=None,
-                               accepted_folder_hash_set_in=None):
+                               accepted_folder_hash_set_in=None, family_ledger_path_str_in=None):
     """
     Args:
         design_module_in (module): Design (EXPERIMENT_NAME, PROTOCOL_VERSION)
@@ -476,6 +616,8 @@ def check_preregistration_dict(design_module_in, design_folder_str_in, design_fo
         accepted_folder_hash_set_in (set[str] | None): Seals of the folder a logged seal may equal (B9 part 1,
             2026-12-01: run.get_design_folder_hash_set, the line-end-neutral seal and the legacy raw-byte one);
             None = design_folder_hash_str_in only
+        family_ledger_path_str_in (str | None): Family ledger (None = records/family_ledger.csv of this workspace;
+            B9 part 2a)
 
     Returns:
         dict: status_str ("rerun" or "first_run"), experiment, protocol_version, derived_from_str
@@ -545,6 +687,14 @@ def check_preregistration_dict(design_module_in, design_folder_str_in, design_fo
     if "preregister" not in subject_str.lower():
         raise ValueError(f"the last commit of {design_folder_str_in} is not a preregister commit ({subject_str!r}); "
                          f"commit PROTOCOL.md, config.py, design.py and tests with 'preregister {experiment_str}' first.")
+    # (8) NO CODE FROM ANOTHER EXPERIMENT FOLDER (B9 PART 2a)
+    other_import_list = get_other_experiment_import_list(design_folder_str_in)
+    if other_import_list:
+        raise ValueError(f"{experiment_str} version {version_str} imports another experiment's folder "
+                         f"({', '.join(other_import_list[:5])}); its version lock would not cover that code: copy what "
+                         f"it needs into its own folder.")
+    # (9) THE FAMILY BUDGET (B9 PART 2a)
+    check_family_ledger_dict(get_family_line_dict(protocol_text_str), experiment_str, version_str, family_ledger_path_str_in)
     return {"status_str": "first_run", "experiment": experiment_str, "protocol_version": version_str,
             "derived_from_str": derived_from_str, "helper_hash": helper_hash_str_in,
             "family_dict": get_family_line_dict(protocol_text_str), "amendment_label_str": amendment_label_str}

@@ -13,6 +13,10 @@ helper sitting next to the design file. The runner itself may use these names; a
 # ATTRIBUTE NAMES THAT REACH PAST THE VIEW
 BANNED_ATTR_SET = {"base", "__closure__", "__self__", "__globals__", "__dict__", "_getframe", "load", "fromfile",
                    "loadtxt", "genfromtxt"}
+# FRAMES AND TRACEBACKS (REVIEW 2026-11-14 R1; B9 PART 2a, 2026-12-01): A DESIGN THAT RAISES, OR HOLDS A GENERATOR OR
+# COROUTINE, COULD WALK UP TO THE LOOP'S FRAME AND READ ITS LOCALS (THE FULL BAR ARRAYS) THROUGH THESE ATTRIBUTES
+BANNED_ATTR_SET |= {"__traceback__", "tb_frame", "tb_next", "f_back", "f_locals", "f_globals", "f_builtins", "f_code",
+                    "gi_frame", "cr_frame", "ag_frame"}
 # BARE NAMES THAT LOAD ESCAPE HATCHES OR OPEN FILES
 BANNED_NAME_SET = {"gc", "inspect", "ctypes", "open", "eval", "exec", "__import__", "vars", "setattr", "delattr",
                    "globals", "compile", "breakpoint"}

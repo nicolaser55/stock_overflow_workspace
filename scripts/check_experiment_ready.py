@@ -14,6 +14,7 @@ sys.path.insert(0, str(WORKSPACE_PATH))
 from so import paths
 from so.core.multiple_testing import get_experiment_family_str
 from so.runner.preregistration import (REGISTERED_VERSIONS_REL_STR, RUNNER_MAX_PROTOCOL_VERSION_COUNT,
+                                       check_family_ledger_dict, get_other_experiment_import_list,
                                        get_amendment_label_str, get_candidate_collision_list, get_family_line_dict,
                                        get_family_version_set, get_last_folder_commit_subject_str,
                                        get_logged_version_dict, get_merged_set_dict, get_protocol_missing_list,
@@ -42,12 +43,15 @@ trial log), HAND (a person compares) or INFO:
     design loads              the design is loaded the way the run loads it (scripts/run_development.py), behind the
                               design-code guard; nothing is loaded when the preflight failed
     folder name               the folder is experiments/<EXPERIMENT_NAME>
-    protocol lint             so.runner.preregistration.get_protocol_missing_list (## headings only: keep the
-                              template's "## 3.1 Data sources" as written); INFO for a rerun of a registered version
-                              (below)
+    protocol lint             so.runner.preregistration.get_protocol_missing_list (a heading at any level since B9
+                              part 2a, 2026-12-01); INFO for a rerun of a registered version (below)
     DRAFT marker              no "DRAFT" left in PROTOCOL.md
-    Family line               the line, shown next to its row of docs/STAGE1_RESEARCH_PLAN.md section 4 (hand check:
-                              the idea, and that the variant is the next free one)
+    Family line               so.runner.preregistration.check_family_ledger_dict: the line against its row of
+                              records/family_ledger.csv (the idea's variants unique, at most 5, this one the next; at
+                              most 3 ideas per family; B9 part 2a, a runner check since 2026-12-01), shown next to the
+                              family's row of docs/STAGE1_RESEARCH_PLAN.md section 4; INFO for a registered rerun
+    imports                   so.runner.preregistration.get_other_experiment_import_list: no file of another
+                              experiment folder (B9 part 2a); INFO for a registered rerun
     candidates                CANDIDATE_LIST printed (hand check against the protocol's table; about 3-5 per version)
     versions                  the version against records/legacy/registered_versions.csv (and the trial log when
                               readable): a registered version may rerun only with a folder hash already logged; a new
@@ -367,10 +371,7 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
                                               f"a rerun of its code (the runner does not lint a rerun either); missing: "
                                               f"{missing_list}")
     else:
-        deep_heading_list = [line_str.strip() for line_str in protocol_text_str.splitlines()
-                             if line_str.startswith("###") and any(section_str.lower() in line_str.lower() for section_str in missing_list)]
-        hint_str = (f"\nthese headings would match as '## ' headings: {deep_heading_list}" if deep_heading_list else "")
-        report.add(FAIL_STR, "protocol lint", f"missing: {missing_list}{hint_str}")
+        report.add(FAIL_STR, "protocol lint", f"missing: {missing_list}")
     # 5. NO DRAFT MARKER
     draft_line_list = [f"line {idx + 1}: {line_str.strip()[:100]}" for idx, line_str in enumerate(protocol_text_str.splitlines())
                        if DRAFT_PATTERN.search(line_str)]
@@ -378,14 +379,32 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
         report.add(PASS_STR, "DRAFT marker", "none in PROTOCOL.md")
     else:
         report.add(PENDING_STR if draft_bool_in else FAIL_STR, "DRAFT marker", "\n".join(draft_line_list[:5]))
-    # 6. THE FAMILY LINE NEXT TO THE LEDGER ROW (HAND CHECK)
+    # 6. THE FAMILY LINE AGAINST records/family_ledger.csv (THE RUNNER'S CHECK SINCE B9 PART 2a, 2026-12-01; A FIRST-RUN CHECK)
     family_dict = get_family_line_dict(protocol_text_str)
-    if family_dict is not None:
-        ledger_row_str = get_family_ledger_row_str(family_dict["family"])
-        report.add(HAND_STR, "Family line vs plan section 4",
-                   f"protocol: {family_dict['line']}\nsection 4: {ledger_row_str or '(no row for family ' + family_dict['family'] + ')'}\n"
-                   f"check: the idea is eligible in this family, and variant {family_dict['variant']} is the next free "
-                   f"variant of idea {family_dict['idea']} (versions already used by the idea, across experiments)")
+    plan_row_str = get_family_ledger_row_str(family_dict["family"]) if family_dict is not None else ""
+    plan_note_str = f"\nsection 4: {plan_row_str}" if plan_row_str else ""
+    if registered_rerun_bool:
+        report.add(INFO_STR, "Family line vs records/family_ledger.csv",
+                   f"not applied: {experiment_str} {version_str} is a registered version and this is a rerun of its code")
+    else:
+        try:
+            ledger_dict = check_family_ledger_dict(family_dict, experiment_str, version_str)
+            report.add(PASS_STR, "Family line vs records/family_ledger.csv",
+                       f"protocol: {family_dict['line']}\nledger: family {ledger_dict['family']}, idea {ledger_dict['idea']}, "
+                       f"variant {ledger_dict['variant']}{plan_note_str}")
+        except ValueError as error:
+            report.add(PENDING_STR if draft_bool_in else FAIL_STR, "Family line vs records/family_ledger.csv",
+                       f"{error}{plan_note_str}")
+    # 6b. NO CODE FROM ANOTHER EXPERIMENT FOLDER (THE RUNNER'S CHECK SINCE B9 PART 2a; A FIRST-RUN CHECK)
+    other_import_list = get_other_experiment_import_list(str(folder_path))
+    if not other_import_list:
+        report.add(PASS_STR, "imports from other experiment folders", "none")
+    elif registered_rerun_bool:
+        report.add(INFO_STR, "imports from other experiment folders",
+                   f"not applied (a rerun of a registered version): {other_import_list}")
+    else:
+        report.add(FAIL_STR, "imports from other experiment folders",
+                   f"{other_import_list}: copy what the design needs into its own folder")
     # 7. THE CANDIDATES (HAND CHECK AGAINST THE PROTOCOL'S TABLE)
     candidate_list = []
     if design_module is not None:

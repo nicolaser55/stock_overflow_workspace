@@ -730,7 +730,8 @@ def make_judge_test_repo():
     under experiments/. Branch bad_none deletes experiments/.
 
     Returns:
-        dict: repo path, git function, commits (judge1, judge2, design, bad_outside, bad_link, bad_none)
+        dict: repo path, git function, commits (judge1, judge2, design, design_a (changes exp_a only), bad_outside,
+            bad_link, bad_none)
     """
     # A SCRIPT THAT PRINTS WHAT THE RUN SEES
     repo_str = tempfile.mkdtemp(prefix="so_judge_repo_")
@@ -769,6 +770,10 @@ def make_judge_test_repo():
     write_file("experiments/exp_a/design.py", "design v2\n"); write_file("experiments/exp_b/design.py", "design b\n")
     git_func(["add", "-A"]); git_func(["commit", "-q", "-m", "design"])
     commit_dict["design"] = git_func(["rev-parse", "HEAD"]).strip()
+    git_func(["checkout", "-q", "-b", "design_a", judge1_str])
+    write_file("experiments/exp_a/design.py", "design v2\n")
+    git_func(["add", "-A"]); git_func(["commit", "-q", "-m", "design a only"])
+    commit_dict["design_a"] = git_func(["rev-parse", "HEAD"]).strip()
     git_func(["checkout", "-q", "-b", "bad_outside", judge1_str])
     write_file("so/helper.py", "judge forged\n"); write_file("experiments/exp_a/design.py", "design v2\n")
     git_func(["add", "-A"]); git_func(["commit", "-q", "-m", "bad outside"])
@@ -795,6 +800,140 @@ def make_judge_test_repo():
     commit_dict["judge2"] = git_func(["rev-parse", "HEAD"]).strip()
     return {"repo": repo_str, "git": git_func, "commit": commit_dict}
 
+
+# FUNCTION: A STALE JOB IS REJECTED BEFORE ANY PROCESS STARTS (B9 PART 2a, 2026-12-01; REVIEW 2026-11-17 A1)
+def test_queue_stale_job_refused():
+    """
+    claude/RULE_2026-12-01_b9_part2a_check.md, item 1: the run takes all of experiments/ from the job commit, so (a) a
+    job whose experiments/ differs from the deployed judge outside its own folder, and (b) a job commit older than the
+    judge whose own folder differs from the judge's copy, are refused; a job at the judge commit, a branch that changes
+    only its own folder, and an older commit whose experiments/ equals the judge's are accepted. Without a design
+    folder (an old caller) only the earlier checks apply.
+
+    Returns:
+        None
+    """
+    # THE TEST REPOSITORY, PLUS: main CHANGES exp_a AFTER judge2 (judge3); A BRANCH THAT CHANGES ONLY exp_a
+    repo_dict = make_judge_test_repo()
+    git_func, commit_dict = repo_dict["git"], repo_dict["commit"]
+    def write_file(relative_str_in, text_str_in):
+        file_path = Path(repo_dict["repo"], relative_str_in)
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text(text_str_in, encoding="utf-8")
+    git_func(["checkout", "-q", "main"])
+    write_file("experiments/exp_a/design.py", "design v3\n")
+    git_func(["add", "-A"]); git_func(["commit", "-q", "-m", "judge3"])
+    judge3_str = git_func(["rev-parse", "HEAD"]).strip()
+    git_func(["checkout", "-q", "-b", "only_a", judge3_str])
+    write_file("experiments/exp_a/design.py", "design v4\n")
+    git_func(["add", "-A"]); git_func(["commit", "-q", "-m", "only a"])
+    only_a_str = git_func(["rev-parse", "HEAD"]).strip()
+    git_func(["checkout", "-q", "main"])
+
+    def refusal_str(judge_str_in, job_str_in, design_str_in):
+        try:
+            run_queue.make_composite_commit_str(judge_str_in, job_str_in, git_func, design_str_in=design_str_in)
+        except ValueError as error:
+            return str(error)
+        return ""
+    # ACCEPTED: THE JUDGE ITSELF, A BRANCH OF ITS OWN FOLDER, AN OLDER COMMIT WITH THE SAME experiments/ (judge1 -> judge2)
+    assert refusal_str(judge3_str, judge3_str, "experiments/exp_a") == ""
+    assert refusal_str(judge3_str, only_a_str, "experiments/exp_a") == ""
+    assert refusal_str(commit_dict["judge2"], commit_dict["judge1"], "experiments/exp_a") == ""
+    # (b) OLDER THAN THE JUDGE, ITS OWN FOLDER CHANGED SINCE: REFUSED (BEFORE 2026-12-01 IT RAN THE OLD COPY)
+    assert "older than the deployed judge" in refusal_str(judge3_str, commit_dict["judge2"], "experiments/exp_a")
+    assert "older than the deployed judge" in refusal_str(judge3_str, commit_dict["judge1"], "experiments/exp_a/")
+    # (a) ANOTHER EXPERIMENT FOLDER DIFFERS FROM THE JUDGE'S: REFUSED (A BRANCH THAT ALSO ADDS exp_b; AN OLD COMMIT SEEN
+    # FROM ANOTHER FOLDER)
+    assert "outside experiments/exp_a/" in refusal_str(commit_dict["judge2"], commit_dict["design"], "experiments/exp_a")
+    assert "outside experiments/exp_b/" in refusal_str(judge3_str, commit_dict["judge2"], "experiments/exp_b")
+    # NO DESIGN FOLDER GIVEN: ONLY THE EARLIER CHECKS (THE OLD BEHAVIOUR, KEPT FOR THOSE CALLERS)
+    run_queue.make_composite_commit_str(judge3_str, commit_dict["judge2"], git_func)
+    # THE QUEUE PASSES THE JOB'S FOLDER: prepare_run_commit_str REFUSES, SO THE JOB IS REJECTED, NOT RUN
+    job_dict = {"judge_commit": judge3_str, "commit": commit_dict["judge2"], "design": "experiments/exp_a", "run_id": "stale_run"}
+    try:
+        run_queue.prepare_run_commit_str(job_dict, git_func)
+        raise AssertionError("a stale job was prepared")
+    except ValueError as error:
+        assert "stale job" in str(error)
+    assert run_queue.prepare_run_commit_str({**job_dict, "commit": judge3_str}, git_func)
+    passed("stale job: other experiment folders must equal the judge's, an older commit also its own folder (rejected "
+           "before any process); the judge's own commit, an own-folder branch and an unchanged older commit accepted")
+
+
+# FUNCTION: AN INDEX FAILURE LEAVES THE JOB FILED ONCE (B9 PART 2a, 2026-12-01; REVIEW 2026-11-17 A9)
+def test_queue_index_failure_files_once():
+    """
+    claude/RULE_2026-12-01_b9_part2a_check.md, item 2: the job is filed, its claim removed, then the run-index row
+    appended. When the append fails the job stays filed once (no claim left, so no resume and no second email), its
+    record says the row is missing, and the next queue pass appends it once. A record whose row is already in the index
+    (a stop between the append and the flag) is not appended again. add --commit looks for design.py in the commit.
+
+    Returns:
+        None
+    """
+    import subprocess
+    import pandas as pd
+    zone_str = tempfile.mkdtemp(prefix="so_zone_", dir=os.environ["SO_DATA_PATH"])
+    path_dict = run_queue.get_queue_path_dict(zone_str)
+    run_queue.make_runner_folder_list(path_dict)
+    sent_list = []
+    def send_func(path_dict_in, run_id_str_in, subject_str_in, body_str_in):
+        sent_list.append(subject_str_in)
+        return {"sent_bool": True, "detail": "fake"}
+    job_dict = run_queue.add_job_dict(path_dict, DESIGN_STR, "index fails", git_func_in=CLEAN_GIT_FUNC)
+    real_append_func = run_queue.append_run_index_row
+    def failing_append_func(path_dict_in, result_dict_in):
+        raise OSError("run_index.csv is held open")
+    run_queue.append_run_index_row = failing_append_func
+    try:
+        result_list = run_fake_queue_list(path_dict, get_fake_run_func(path_dict, False), send_func)
+        assert len(result_list) == 1 and result_list[0]["status"] == "done" and len(sent_list) == 1
+        assert not os.listdir(path_dict["running"]) and not os.listdir(path_dict["pending"])
+        filed_str = os.path.join(path_dict["done"], f"{job_dict['job_id']}.json")
+        assert run_queue.read_json(filed_str)[run_queue.RUN_INDEX_ROW_KEY_STR] is False
+        assert not os.path.isfile(path_dict["run_index"])
+        # STILL FAILING: THE NEXT PASS RESUMES NOTHING AND EMAILS NOTHING
+        assert run_fake_queue_list(path_dict, get_fake_run_func(path_dict, False), send_func) == [] and len(sent_list) == 1
+        assert run_queue.read_json(filed_str)[run_queue.RUN_INDEX_ROW_KEY_STR] is False
+    finally:
+        run_queue.append_run_index_row = real_append_func
+    # THE INDEX WORKS AGAIN: THE NEXT PASS APPENDS THE ROW ONCE
+    assert run_fake_queue_list(path_dict, get_fake_run_func(path_dict, False), send_func) == []
+    index_pdf = pd.read_csv(path_dict["run_index"], dtype=str, keep_default_na=False)
+    assert list(index_pdf["job_id"]) == [job_dict["job_id"]] and len(sent_list) == 1
+    assert run_queue.read_json(filed_str)[run_queue.RUN_INDEX_ROW_KEY_STR] is True
+    # A STOP BETWEEN THE APPEND AND THE FLAG: THE ROW IS NOT APPENDED TWICE
+    run_queue.write_json_atomic(filed_str, {**run_queue.read_json(filed_str), run_queue.RUN_INDEX_ROW_KEY_STR: False})
+    assert run_queue.append_missing_run_index_row_list(path_dict) == [job_dict["job_id"]]
+    assert len(pd.read_csv(path_dict["run_index"], dtype=str, keep_default_na=False)) == 1
+    assert run_queue.read_json(filed_str)[run_queue.RUN_INDEX_ROW_KEY_STR] is True
+    # A RECORD FILED BEFORE THE RULE (NO FLAG) IS LEFT ALONE
+    old_str = os.path.join(path_dict["done"], "20261001120000000000_aaaaaa_old_job.json")
+    run_queue.write_json_atomic(old_str, {**run_queue.read_json(filed_str), "job_id": "20261001120000000000_aaaaaa_old_job",
+                                          "run_id": "old_run"})
+    old_dict = run_queue.read_json(old_str)
+    old_dict.pop(run_queue.RUN_INDEX_ROW_KEY_STR)
+    run_queue.write_json_atomic(old_str, old_dict)
+    assert run_queue.append_missing_run_index_row_list(path_dict) == []
+    assert len(pd.read_csv(path_dict["run_index"], dtype=str, keep_default_na=False)) == 1
+    # add --commit: design.py IS LOOKED FOR IN THE COMMIT, NOT IN THE WORKING TREE
+    def commit_git_func(arg_list_in):
+        if arg_list_in[0] == "cat-file":
+            if arg_list_in[-1].startswith(FAKE_COMMIT_STR + ":experiments/only_on_branch/"):
+                return ""
+            raise subprocess.CalledProcessError(1, ["git"] + arg_list_in, output="")
+        return FAKE_COMMIT_STR + "\n"
+    branch_dict = run_queue.add_job_dict(path_dict, "experiments/only_on_branch", "fetched branch", commit_str_in=FAKE_COMMIT_STR,
+                                         git_func_in=commit_git_func)
+    assert branch_dict["commit"] == FAKE_COMMIT_STR
+    try:
+        run_queue.add_job_dict(path_dict, DESIGN_STR, "not in that commit", commit_str_in=FAKE_COMMIT_STR, git_func_in=commit_git_func)
+        raise AssertionError("a commit without the design was queued")
+    except ValueError as error:
+        assert "no design.py in commit" in str(error)
+    passed("index failure: the job filed once with no claim (no resume, one email), the row appended once by the next pass, "
+           "an old record left alone; add --commit checks the commit's own design.py")
 
 # FUNCTION: THE RUN COMMIT TAKES THE JUDGE FROM MAIN AND THE DESIGN FROM THE JOB
 def test_queue_judge_from_main_run_commit():
@@ -856,7 +995,11 @@ def test_queue_judge_from_main_run_commit():
     zone_str = tempfile.mkdtemp(prefix="so_zone_", dir=os.environ["SO_DATA_PATH"])
     path_dict = run_queue.get_queue_path_dict(zone_str)
     run_queue.make_runner_folder_list(path_dict)
-    job_dict = get_valid_job_dict("00000b", {"design": "experiments/exp_a", "commit": commit_dict["design"]})
+    # (THE JOB CHANGES exp_a ONLY: SINCE B9 PART 2a THE QUEUE REFUSES A JOB WHOSE OTHER EXPERIMENT FOLDERS DIFFER FROM THE
+    # JUDGE'S, AS commit_dict["design"] DOES WITH exp_b; test_queue_stale_job_refused)
+    run_commit_str = run_queue.make_composite_commit_str(commit_dict["judge2"], commit_dict["design_a"], git_func,
+                                                         design_str_in="experiments/exp_a")
+    job_dict = get_valid_job_dict("00000b", {"design": "experiments/exp_a", "commit": commit_dict["design_a"]})
     run_queue.write_job_file(os.path.join(path_dict["pending"], f"{job_dict['job_id']}.json"), job_dict)
     worktree_root_str = tempfile.mkdtemp(prefix="so_worktrees_")
     environment_update_dict = {"SO_QUEUE_WORKTREE_ROOT": worktree_root_str, "SO_TEST_RUNS_PATH": path_dict["runs"],
@@ -879,7 +1022,7 @@ def test_queue_judge_from_main_run_commit():
     assert len(result_list[0]["judge_hash_before"]) == 64 and result_list[0]["judge_hash_after"] == result_list[0]["judge_hash_before"]
     assert result_list[0]["judge_problem"] is None
     # DESIGN CODE THAT CHANGES A JUDGE FILE DURING THE RUN: THE RUN IS FILED AS FAILED, WITH THE REASON
-    tamper_job_dict = get_valid_job_dict("00000c", {"design": "experiments/exp_a", "commit": commit_dict["design"]})
+    tamper_job_dict = get_valid_job_dict("00000c", {"design": "experiments/exp_a", "commit": commit_dict["design_a"]})
     run_queue.write_job_file(os.path.join(path_dict["pending"], f"{tamper_job_dict['job_id']}.json"), tamper_job_dict)
     environment_update_dict = {"SO_QUEUE_WORKTREE_ROOT": worktree_root_str, "SO_TEST_RUNS_PATH": path_dict["runs"],
                                "SO_TEST_TAMPER": "1"}
@@ -2033,6 +2176,8 @@ if __name__ == "__main__":
     test_queue_claim_resume_and_give_up()
     test_queue_heartbeat_and_child_environment()
     test_queue_judge_from_main_run_commit()
+    test_queue_stale_job_refused()
+    test_queue_index_failure_files_once()
     test_queue_waits_for_deployed_judge()
     test_queue_windows_robustness()
     test_random_timing_tail_script()

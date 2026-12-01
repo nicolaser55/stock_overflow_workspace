@@ -648,6 +648,20 @@ def get_banned_snippet_list():
         ("pandas.io_import", "from pandas.io import parsers\n" + header_str + "        return 1.0\n"),
         ("pandas.io_attr", "import pandas as pd\n" + header_str + "        x = pd.io\n        return 1.0\n"),
         ("getattr_base", header_str + "        getattr(view_in.get_bar_array_dict()['close_arr'], 'base')\n        return 1.0\n"),
+        # FRAMES AND TRACEBACKS (REVIEW 2026-11-14 R1; B9 PART 2a, 2026-12-01): RAISE, CATCH, WALK UP TO THE LOOP
+        ("__traceback__", header_str + "        try:\n            1 / 0\n        except ZeroDivisionError as error:\n"
+                                       "            x = error.__traceback__\n        return 1.0\n"),
+        ("tb_frame", header_str + "        x = self.tb.tb_frame\n        return 1.0\n"),
+        ("tb_next", header_str + "        x = self.tb.tb_next\n        return 1.0\n"),
+        ("f_back", header_str + "        x = self.frame.f_back\n        return 1.0\n"),
+        ("f_locals", header_str + "        x = self.frame.f_locals\n        return 1.0\n"),
+        ("f_globals", header_str + "        x = self.frame.f_globals\n        return 1.0\n"),
+        ("f_builtins", header_str + "        x = self.frame.f_builtins\n        return 1.0\n"),
+        ("f_code", header_str + "        x = self.frame.f_code\n        return 1.0\n"),
+        ("gi_frame", header_str + "        x = (i for i in []).gi_frame\n        return 1.0\n"),
+        ("cr_frame", header_str + "        x = self.coroutine.cr_frame\n        return 1.0\n"),
+        ("ag_frame", header_str + "        x = self.agen.ag_frame\n        return 1.0\n"),
+        ("getattr_f_back", header_str + "        getattr(self.frame, 'f_back')\n        return 1.0\n"),
     ]
 
 

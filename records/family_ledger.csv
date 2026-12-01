@@ -1,0 +1,12 @@
+family,idea,experiment,protocol_version,variant
+T,exp04,exp04_trend_exit,1.0,1
+T,exp06,exp06_capped_regret_reentry,1.0,1
+T,exp07,exp07_warning_lights_exit,1.0,1
+V,exp05,exp05_vol_scaled_exposure,1.0,1
+V,exp12,exp12_vix_fear_reentry,1.0,1
+V,exp12,exp13_e1m1_robustness,1.0,2
+L,exp01,exp01_minute_entry,1.0,1
+L,exp02,exp02_stop_reentry,1.0,1
+X,exp03,exp03_ath_exit,1.0,1
+C,C2,exp15_pre_tom_exit,1.0,1
+I,I1,exp14_last_half_hour_exit,1.0,1

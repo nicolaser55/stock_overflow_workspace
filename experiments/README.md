@@ -39,18 +39,21 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
    rules, the complete candidate list, selection rule, baselines, stopping rule, limitations, trial budget, the
    "Derived from:" line and the "Family:" line (`Family: C, idea C1, variant 1 of 5`; a variant is a protocol version,
    at most 5 per idea), about 3-5 candidates, and the prediction line of section 1 (expected direction, the part of
-   the verdict most likely to fail). Keep the template's `## ` headings as they are, including `## 3.1 Data
-   sources`: the runner looks for `## ` headings only, and a `###` heading crashed exp14 twice. The first run of a
-   new version is refused unless these sections and lines exist and the last
-   commit of the folder is a `preregister` commit; a changed folder may not rerun an already-run version; at most three
-   versions per family, whatever the experiment name (`so/runner/preregistration.py`).
+   the verdict most likely to fail). A required section may be a heading at any level
+   (`## 3.1 Data sources` or `### 3.1 Data sources`; since B9 part 2a, 2026-12-01). The first run of a new version is
+   refused unless these sections and lines exist, the last commit of the folder is a `preregister` commit, the design
+   imports nothing from another experiment's folder, and `records/family_ledger.csv` holds the version's row, equal to
+   the "Family:" line (the idea's next variant, at most 5; at most 3 ideas per family); a changed folder may not rerun an
+   already-run version; at most three versions per family, whatever the experiment name
+   (`so/runner/preregistration.py`).
 3. Fill `config.py` (`EXPERIMENT_NAME`, `PROTOCOL_VERSION = "1.0"`, every constant; shared constants are read from
    `so.config`, never copied).
 4. Write `design.py`. Declare every source in `DATA_SOURCE_LIST` (registered in `so.core.point_in_time`).
 5. Tests and the registry line first, in their own pull request: tests (synthetic data: rule mechanics, no look-ahead
    of new features, the design on a short runner loop) in `tests/test_experiments.py` or a new suite listed in
    `tests/run_all_tests.py` (named `test_expNN_*`, the design added to `DESIGN_LIST`). The family-ledger row
-   (`docs/STAGE1_RESEARCH_PLAN.md` section 4) and the idea's status come earlier, in Nicolas's selection pull request,
+   (`records/family_ledger.csv`, which the runner checks, and the table of `docs/STAGE1_RESEARCH_PLAN.md` section 4) and
+   the idea's status come earlier, in Nicolas's selection pull request,
    before the agent starts (protected files never go in the agent's pull requests). The agent opens the pull request
    as `nicolaser55-agent`; Nicolas runs `tests\run_all_tests.py --experiment expNN`, approves and merges it
    (`scripts\nico_merge.ps1 -Pr <n>`) and deploys (on so-vm, STOP set:

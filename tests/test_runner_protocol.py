@@ -73,6 +73,23 @@ def get_full_protocol_str():
             "| 1.3 | 2026-11-17 | data-dependent: a fourth version |\n")
 
 
+# FUNCTION: A TEMPORARY FAMILY LEDGER (records/family_ledger.csv FORMAT; B9 PART 2a)
+def write_family_ledger_str(name_str_in, row_list_in):
+    """
+    Args:
+        name_str_in (str): File name under the temporary root
+        row_list_in (list[tuple]): (family, idea, experiment, protocol_version, variant) rows
+
+    Returns:
+        str: The file's path
+    """
+    # THE HEADER OF THE REAL LEDGER, THEN THE ROWS
+    from so.runner.preregistration import FAMILY_LEDGER_COLUMN_LIST
+    path_str = os.path.join(TEMP_ROOT_STR, name_str_in)
+    pd.DataFrame([list(row_tuple) for row_tuple in row_list_in], columns=FAMILY_LEDGER_COLUMN_LIST).to_csv(path_str, index=False)
+    return path_str
+
+
 # FUNCTION: THE GUARD KEEPS ITS MEMORY ACROSS A RESET (records/legacy/registered_versions.csv; 2026-11-09)
 def test_registered_versions_survive_reset():
     """
@@ -190,7 +207,9 @@ def test_preregistration_guard():
     assert refused_bool(lambda: check_preregistration_dict(module_new, folder_str, "hash_two", log_path_str,
                                                            git_func_factory("tweak expZZ after results")))
     first_dict = check_preregistration_dict(module_new, folder_str, "hash_two", log_path_str,
-                                            git_func_factory("preregister expZZ v1.1"))
+                                            git_func_factory("preregister expZZ v1.1"),
+                                            family_ledger_path_str_in=write_family_ledger_str(
+                                                "guard_family_ledger.csv", [("C", "C1", "expZZ_test", "1.1", 1)]))
     assert first_dict["status_str"] == "first_run" and first_dict["derived_from_str"] == "none"
     # A FOURTH VERSION
     write_log([row_dict, {**row_dict, "protocol_version": "1.1"}, {**row_dict, "protocol_version": "1.2"}])
@@ -383,7 +402,8 @@ def test_new_versions_are_counted():
     with open(os.path.join(folder_str, "PROTOCOL.md"), "w", encoding="utf-8") as file_obj:
         file_obj.write(get_full_protocol_str())
     git_func = lambda arg_list_in: "preregister expQQ v1.1\n"
-    call_dict = {"git_func_in": git_func, "registered_path_str_in": registered_str}
+    call_dict = {"git_func_in": git_func, "registered_path_str_in": registered_str,
+                 "family_ledger_path_str_in": write_family_ledger_str("amend_family_ledger.csv", [("C", "C1", "expQQ_amend", "1.1", 1)])}
 
     def refusal_str(call_in):
         try:
@@ -438,7 +458,8 @@ def test_new_versions_are_counted():
         assert "does not match EXPERIMENT_NAME" in refusal_str(lambda: check_preregistration_dict(
             module_rr, wrong_folder_str, "r1", log_path_str, **call_dict))
         module_ok = types.SimpleNamespace(EXPERIMENT_NAME="expRR_other", PROTOCOL_VERSION="1.0", CANDIDATE_LIST=["a"])
-        ok_dict = check_preregistration_dict(module_ok, wrong_folder_str, "r1", log_path_str, **call_dict)
+        ok_dict = check_preregistration_dict(module_ok, wrong_folder_str, "r1", log_path_str, **{
+            **call_dict, "family_ledger_path_str_in": write_family_ledger_str("rr_family_ledger.csv", [("C", "C1", "expRR_other", "1.0", 1)])})
         assert ok_dict["status_str"] == "first_run" and ok_dict["amendment_label_str"] is None
     finally:
         paths.WORKSPACE_PATH_STR = real_workspace_str
@@ -566,6 +587,104 @@ def refused_bool_seal(call_in):
     return False
 
 
+# FUNCTION: THE FIRST-RUN CHECKS OF B9 PART 2a (HEADING LEVELS, FAMILY LEDGER, IMPORTS FROM ANOTHER EXPERIMENT FOLDER)
+def test_b9_part2a_first_run_checks():
+    """
+    claude/RULE_2026-12-01_b9_part2a_check.md, A2: "### 3.1 Data sources" passes the lint; each family-ledger rule
+    refuses (no file, missing column, no row, two rows, a Family line that differs, a variant that is not the next, a
+    repeated variant, a sixth variant, a fourth idea in the family) and a correct row passes; a design that imports
+    another experiment's folder is refused on a first run and still reruns as a registered version; the seeded ledger
+    of the repository is consistent for every version it lists.
+
+    Returns:
+        None
+    """
+    # THE LINT: ANY HEADING LEVEL, BUT STILL A HEADING
+    from so.runner.preregistration import (check_family_ledger_dict, get_family_line_dict, get_other_experiment_import_list,
+                                          read_family_ledger_row_list)
+    deep_str = get_full_protocol_str().replace("## 3.1 Data sources", "### 3.1 Data sources")
+    assert get_protocol_missing_list(deep_str) == []
+    assert get_protocol_missing_list(get_full_protocol_str().replace("## 3.1 Data sources", "#### Data sources")) == []
+    assert "data sources" in get_protocol_missing_list(get_full_protocol_str().replace("## 3.1 Data sources", "3.1 Data sources"))
+    assert "data sources" in get_protocol_missing_list(get_full_protocol_str().replace("## 3.1 Data sources", "#3.1 Data sources"))
+
+    def refusal_str(call_in):
+        try:
+            call_in()
+        except ValueError as error:
+            return str(error)
+        return ""
+    # THE FAMILY LEDGER
+    family_dict = get_family_line_dict("Family: C, idea C1, variant 2 of 5")
+    good_list = [("C", "C1", "expAA_one", "1.0", 1), ("C", "C1", "expAA_two", "1.0", 2), ("C", "C2", "expAA_other", "1.0", 1)]
+    good_str = write_family_ledger_str("b9_ledger_good.csv", good_list)
+    assert check_family_ledger_dict(family_dict, "expAA_two", "1.0", good_str)["variant"] == 2
+    assert "no family ledger" in refusal_str(lambda: check_family_ledger_dict(family_dict, "expAA_two", "1.0",
+                                                                              os.path.join(TEMP_ROOT_STR, "no_ledger.csv")))
+    bad_column_str = os.path.join(TEMP_ROOT_STR, "b9_ledger_column.csv")
+    pd.DataFrame([{"family": "C", "idea": "C1", "experiment": "expAA_two", "protocol_version": "1.0"}]).to_csv(bad_column_str, index=False)
+    assert "lacks columns" in refusal_str(lambda: check_family_ledger_dict(family_dict, "expAA_two", "1.0", bad_column_str))
+    assert "0 rows" in refusal_str(lambda: check_family_ledger_dict(family_dict, "expAA_two", "1.1", good_str))
+    two_str = write_family_ledger_str("b9_ledger_two.csv", good_list + [("C", "C1", "expAA_two", "1.0", 3)])
+    assert "2 rows" in refusal_str(lambda: check_family_ledger_dict(family_dict, "expAA_two", "1.0", two_str))
+    assert "differs from its ledger row" in refusal_str(lambda: check_family_ledger_dict(
+        get_family_line_dict("Family: C, idea C2, variant 2 of 5"), "expAA_two", "1.0", good_str))
+    assert "no valid Family" in refusal_str(lambda: check_family_ledger_dict(None, "expAA_two", "1.0", good_str))
+    assert "the next variant is 2" in refusal_str(lambda: check_family_ledger_dict(
+        get_family_line_dict("Family: C, idea C1, variant 1 of 5"), "expAA_one", "1.0", good_str))
+    repeat_str = write_family_ledger_str("b9_ledger_repeat.csv", [("C", "C1", "expAA_one", "1.0", 1), ("C", "C1", "expAA_two", "1.0", 1)])
+    assert "variants [1, 1]" in refusal_str(lambda: check_family_ledger_dict(
+        get_family_line_dict("Family: C, idea C1, variant 1 of 5"), "expAA_two", "1.0", repeat_str))
+    six_list = [("C", "C1", f"expAA_v{index_int}", "1.0", index_int) for index_int in range(1, 7)]
+    six_str = write_family_ledger_str("b9_ledger_six.csv", six_list)
+    assert "1 to 5" in refusal_str(lambda: check_family_ledger_dict(
+        {"family": "C", "idea": "C1", "variant": 6, "line": "(variant 6)"}, "expAA_v6", "1.0", six_str))
+    five_str = write_family_ledger_str("b9_ledger_five.csv", six_list[:5])
+    assert check_family_ledger_dict(get_family_line_dict("Family: C, idea C1, variant 5 of 5"), "expAA_v5", "1.0", five_str)["variant"] == 5
+    four_str = write_family_ledger_str("b9_ledger_four.csv", [("R", f"R{index_int}", f"expAA_r{index_int}", "1.0", 1) for index_int in range(1, 5)])
+    assert "at most 3" in refusal_str(lambda: check_family_ledger_dict(
+        get_family_line_dict("Family: R, idea R4, variant 1 of 5"), "expAA_r4", "1.0", four_str))
+    # THE REPOSITORY'S LEDGER: EVERY ROW IS ITS IDEA'S LATEST OR AN EARLIER ONE, VARIANTS UNIQUE, AT MOST 3 IDEAS A FAMILY
+    real_list = read_family_ledger_row_list(os.path.join(WORKSPACE_PATH_STR, "records", "family_ledger.csv"))
+    assert len(real_list) == 11 and {row_dict["experiment"] for row_dict in real_list} >= {"exp04_trend_exit", "exp15_pre_tom_exit"}
+    for family_str in {row_dict["family"] for row_dict in real_list}:
+        assert len({row_dict["idea"] for row_dict in real_list if row_dict["family"] == family_str}) <= 3, family_str
+    for idea_tuple in {(row_dict["family"], row_dict["idea"]) for row_dict in real_list}:
+        variant_list = sorted(row_dict["variant"] for row_dict in real_list if (row_dict["family"], row_dict["idea"]) == idea_tuple)
+        assert variant_list == list(range(1, len(variant_list) + 1)), idea_tuple
+    # IMPORTS FROM ANOTHER EXPERIMENT FOLDER: exp13 IMPORTS exp12 (A REGISTERED VERSION); exp04 IMPORTS NOTHING ELSE
+    assert get_other_experiment_import_list(os.path.join(WORKSPACE_PATH_STR, "experiments", "exp13_e1m1_robustness")) == [
+        "experiments/exp12_vix_fear_reentry/__init__.py", "experiments/exp12_vix_fear_reentry/config.py",
+        "experiments/exp12_vix_fear_reentry/design.py"]
+    assert get_other_experiment_import_list(os.path.join(WORKSPACE_PATH_STR, "experiments", "exp04_trend_exit")) == []
+    folder_str = tempfile.mkdtemp(prefix="so_prereg_imports_", dir=TEMP_ROOT_STR)
+    with open(os.path.join(folder_str, "PROTOCOL.md"), "w", encoding="utf-8") as file_obj:
+        file_obj.write(get_full_protocol_str())
+    with open(os.path.join(folder_str, "design.py"), "w", encoding="utf-8") as file_obj:
+        file_obj.write("from experiments.exp12_vix_fear_reentry import config as other_config\n")
+    log_path_str = os.path.join(TEMP_ROOT_STR, "imports_trial_log.csv")
+    registered_str = os.path.join(TEMP_ROOT_STR, "imports_registered_versions.csv")
+    pd.DataFrame(columns=REGISTERED_VERSION_COLUMN_LIST).to_csv(registered_str, index=False)
+    module = types.SimpleNamespace(EXPERIMENT_NAME="expTT_imports", PROTOCOL_VERSION="1.0", CANDIDATE_LIST=["tt_one"])
+    call_dict = {"git_func_in": lambda arg_list_in: "preregister expTT_imports\n", "registered_path_str_in": registered_str,
+                 "family_ledger_path_str_in": write_family_ledger_str("imports_ledger.csv", [("C", "C1", "expTT_imports", "1.0", 1)])}
+    assert "imports another experiment's folder" in refusal_str(lambda: check_preregistration_dict(
+        module, folder_str, "t1", log_path_str, **call_dict))
+    # THE SAME FOLDER AS A REGISTERED VERSION (ITS SEAL LOGGED) STILL RERUNS
+    pd.DataFrame([{"experiment": "expTT_imports", "protocol_version": "1.0", "stage": "validation", "metric_json": "{}",
+                   "setting_json": json.dumps({"candidate": "tt_one", "design_folder_hash": "t1"})}]).to_csv(log_path_str, index=False)
+    assert check_preregistration_dict(module, folder_str, "t1", log_path_str, **call_dict)["status_str"] == "rerun"
+    os.remove(log_path_str)
+    with open(os.path.join(folder_str, "design.py"), "w", encoding="utf-8") as file_obj:
+        file_obj.write("X = 1\n")
+    assert check_preregistration_dict(module, folder_str, "t1", log_path_str, **call_dict)["status_str"] == "first_run"
+    # A FIRST RUN WITHOUT ITS LEDGER ROW IS REFUSED, AFTER EVERY EARLIER CHECK PASSED
+    assert "0 rows" in refusal_str(lambda: check_preregistration_dict(module, folder_str, "t1", log_path_str, **{
+        **call_dict, "family_ledger_path_str_in": good_str}))
+    passed("B9 part 2a first-run checks: heading at any level, the family ledger (every refusal, a correct row, the "
+           "repository's seed), imports from another experiment folder refused on a first run, rerun kept")
+
+
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY DATA ROOT
     try:
@@ -575,6 +694,7 @@ if __name__ == "__main__":
         test_reset_marker()
         test_helper_hash()
         test_design_folder_seal_line_endings()
+        test_b9_part2a_first_run_checks()
         test_cost_sensitivity_in_report()
         print("\nAll runner protocol tests passed ✅")
     finally:

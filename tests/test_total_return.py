@@ -286,6 +286,59 @@ def test_cash_spread_bundle():
     passed("cash-rate sensitivity: each night loses the spread over its calendar days, floored at 0; prices and dividends unchanged")
 
 
+# FUNCTION: THE HOLDOUT-BOUNDARY CHECKS RAISE, ALSO UNDER python -O (D8; B9 PART 2a, 2026-12-01)
+def test_holdout_guards_raise_under_optimize():
+    """
+    The row checks of so/core/external_data.py and so/features/vix_features.py were assert statements, which python -O
+    (or PYTHONOPTIMIZE) removes. They are ValueError raises now: no assert is left in either module, and in a child
+    process under -O, with the holdout boundary moved before the rows (the only way past the cutoff check), both raise.
+
+    Returns:
+        None
+    """
+    # NO assert STATEMENT LEFT IN EITHER MODULE
+    import ast
+    import subprocess
+    workspace_str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for rel_str in ["so/core/external_data.py", "so/features/vix_features.py"]:
+        with open(os.path.join(workspace_str, *rel_str.split("/")), encoding="utf-8") as file_obj:
+            tree = ast.parse(file_obj.read())
+        assert not any(isinstance(node, ast.Assert) for node in ast.walk(tree)), rel_str
+    # UNDER -O: A T-BILL FILE AND VIX BARS DATED AFTER A (MOVED) BOUNDARY
+    folder_str = tempfile.mkdtemp(prefix="so_d8_", dir=TEMP_ROOT_STR)
+    pd.DataFrame([{"date": "2010-06-01", "available_ts": "2010-06-01T20:00:00Z", "observation_date": "2010-05-28",
+                   "value_pct": "0.15", "vintage_realtime_start": "2010-06-01", "vintage_kind": "first_seen",
+                   "ingest_run_id": "r1"}], columns=TBILL_3M_COLUMN_STR_LIST).to_csv(os.path.join(folder_str, "dtb3.csv"), index=False)
+    script_str = (
+        "import sys, datetime\n"
+        f"sys.path.insert(0, {workspace_str!r})\n"
+        "import pandas as pd\n"
+        "import so.core.holdout as holdout_module\n"
+        "holdout_module.get_replay_boundary_date = lambda *args_in: datetime.date(2010, 1, 1)\n"
+        "from so.core.external_data import read_external_text_pdf, TBILL_3M_COLUMN_STR_LIST\n"
+        "from so.features.vix_features import check_vix_bar_pdf\n"
+        "if sys.flags.optimize != 1:\n"
+        "    raise SystemExit('not optimized')\n"
+        "outcome_list = []\n"
+        "try:\n"
+        f"    read_external_text_pdf({folder_str!r} + '/', 'dtb3.csv', TBILL_3M_COLUMN_STR_LIST, datetime.date(2011, 1, 1), 't', True)\n"
+        "    outcome_list.append('external accepted')\n"
+        "except ValueError as error:\n"
+        "    outcome_list.append('external raised' if 'holdout boundary' in str(error) else 'external other')\n"
+        "bar_pdf = pd.DataFrame({'date': [datetime.date(2010, 6, 1)], 'ny_date': [datetime.date(2010, 6, 1)]})\n"
+        "for cutoff_date in [datetime.date(2011, 1, 1), datetime.date(2010, 5, 1)]:\n"
+        "    try:\n"
+        "        check_vix_bar_pdf(bar_pdf, cutoff_date, 'v', True)\n"
+        "        outcome_list.append('vix accepted')\n"
+        "    except ValueError as error:\n"
+        "        outcome_list.append('vix raised')\n"
+        "print(' | '.join(outcome_list))\n")
+    result = subprocess.run([sys.executable, "-O", "-c", script_str], capture_output=True, text=True, encoding="utf-8",
+                            errors="replace")
+    assert result.returncode == 0 and result.stdout.strip() == "external raised | vix raised | vix raised", (result.stdout, result.stderr)
+    passed("the holdout-boundary checks raise ValueError, also under python -O (no assert left in either module; D8)")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_schedule_rules()
@@ -298,4 +351,5 @@ if __name__ == "__main__":
     test_bundle_helpers_and_loaders()
     test_report_basis_line()
     test_cash_spread_bundle()
+    test_holdout_guards_raise_under_optimize()
     print("\nAll total-return tests passed ✅")
