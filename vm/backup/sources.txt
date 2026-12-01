@@ -3,6 +3,8 @@
 # 2026-11-30: the raw zone is nicodesktop's (backed up there by "SO Backup") and is only mounted here on demand
 # (vm/so_raw.sh); the VM's own part of the quarantine (the refresh logs and the executed pipeline notebooks) is saved,
 # while store02/store03 (about 51 GB, rebuilt from raw by the pipeline) and the raw zone are excluded (excludes.txt).
+# 2026-12-01: /srv/so/_evidence (the 11-28 rerun copy of store04) is gone after B9 part 1; a missing source stops the
+# backup, so the line was removed on so-vm first (/etc/so/backup/sources.txt) and here in B9 part 2a.
 /srv/so/data/store04_experiments
 /srv/so/data/control
 /srv/so/runner_workspace/.git
@@ -10,5 +12,4 @@
 /home/nico/workspace/records
 /srv/so/holdout
 /srv/so/quarantine
-/srv/so/_evidence
 /etc/so

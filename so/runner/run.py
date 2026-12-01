@@ -37,7 +37,7 @@ from so.runner.checkpoint import (prune_finished_run_folder, get_run_folder_str,
                                   write_score_row_list, read_score_row_list, write_done_marker, get_done_bool,
                                   write_run_identity_dict, read_run_identity_dict, set_runs_root_str)
 from so.runner.baselines import get_runner_baseline_dict, get_random_timing_tail_dict
-from so.core.multiple_testing import get_tried_design_count_dict, read_v_reference_dict
+from so.core.multiple_testing import get_tried_design_count_dict, read_pinned_v_reference_dict
 from so.runner.preregistration import check_preregistration_dict, get_design_helper_dict, check_reset_marker_dict
 from so.runner.judge_identity import get_judge_hash_dict
 from so.runner.guard import design_code_guard, call_design_func, get_module_snapshot_dict, check_module_snapshot
@@ -1030,11 +1030,12 @@ def run_development_dict(design_module_in, ohlcv_array_dict_in, data_context_in=
         check_development_view()
         # THE RECORDS THIS JUDGE READS MUST BE THE ONES THE LAST RESET WROTE (2026-11-14; FAILS CLOSED ON A MISMATCH)
         check_reset_marker_dict()
-    # THE FROZEN V (R4d): A RUN ON THE REAL DEVELOPMENT VIEW NEEDS IT, READ ONCE BEFORE ANY STREAM (FAILS CLOSED);
-    # SYNTHETIC TESTS (check_view_bool_in False) USE THE LIVE SPREAD UNLESS THEY PASS ONE
+    # THE FROZEN V (R4d): A RUN ON THE REAL DEVELOPMENT VIEW NEEDS IT, READ ONCE BEFORE ANY STREAM (FAILS CLOSED), AND
+    # ITS FILE MUST BE THE PINNED ONE (D7, B9 PART 2a); SYNTHETIC TESTS (check_view_bool_in False) USE THE LIVE SPREAD
+    # UNLESS THEY PASS ONE
     v_reference_dict = v_reference_dict_in
     if v_reference_dict is None and check_view_bool_in:
-        v_reference_dict = read_v_reference_dict()
+        v_reference_dict = read_pinned_v_reference_dict()
     period_pdf = period_pdf_in
     if period_pdf is None:
         period_pdf, _fold_pdf = get_development_run_period_pdf(design_module_in, ohlcv_array_dict_in["session_date_list"])

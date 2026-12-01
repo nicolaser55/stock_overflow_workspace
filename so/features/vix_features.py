@@ -174,12 +174,14 @@ def check_vix_bar_pdf(bar_pdf_in, cutoff_date_in, label_str_in, enforce_holdout_
     """
     # IMPORT THE HOLDOUT BOUNDARY HERE (THE SAME DATE check_cutoff_date USES)
     from so.core.holdout import get_replay_boundary_date
-    # ASSERT THAT NO ROW IS AFTER THE CUTOFF
-    assert not (bar_pdf_in["ny_date"] > cutoff_date_in).any() and not (bar_pdf_in["date"] > cutoff_date_in).any(), f"❌ {label_str_in}: a row after the cutoff {cutoff_date_in}"
-    # ASSERT THAT NO ROW REACHES THE HOLDOUT WHEN THE GUARD IS ON
+    # RAISE IF A ROW IS AFTER THE CUTOFF (raise, NOT assert: python -O WOULD REMOVE AN assert; D8, B9 PART 2a, 2026-12-01)
+    if (bar_pdf_in["ny_date"] > cutoff_date_in).any() or (bar_pdf_in["date"] > cutoff_date_in).any():
+        raise ValueError(f"❌ {label_str_in}: a row after the cutoff {cutoff_date_in}")
+    # RAISE IF A ROW REACHES THE HOLDOUT WHEN THE GUARD IS ON
     if enforce_holdout_bool_in:
         boundary_date = get_replay_boundary_date(None)
-        assert not (bar_pdf_in["ny_date"] >= boundary_date).any() and not (bar_pdf_in["date"] >= boundary_date).any(), f"❌ {label_str_in}: a row on or after the holdout boundary {boundary_date}"
+        if (bar_pdf_in["ny_date"] >= boundary_date).any() or (bar_pdf_in["date"] >= boundary_date).any():
+            raise ValueError(f"❌ {label_str_in}: a row on or after the holdout boundary {boundary_date}")
     # RAISE IF A DATE DIFFERS FROM THE NEW YORK DATE OF ITS TIMESTAMP
     mismatch_count = int((bar_pdf_in["date"] != bar_pdf_in["ny_date"]).sum())
     if mismatch_count:
@@ -525,7 +527,8 @@ def get_vix_daily_feature_dict(daily_pdf_in, cutoff_date_str_in, variant_str_lis
     raise_if_direct_read_blocked()
     # CHECK THE CUTOFF AND THE SPY TABLE
     cutoff_date = check_cutoff_date(cutoff_date_str_in, enforce_holdout_bool_in=enforce_holdout_bool_in)
-    assert max(daily_pdf_in["date"]) <= cutoff_date, "❌ The SPY table runs past the VIX cutoff"
+    if max(daily_pdf_in["date"]) > cutoff_date:
+        raise ValueError("❌ The SPY table runs past the VIX cutoff")
     # COLLECT THE OVERRIDES
     raw_path_dict = raw_path_dict_in or {}
     # LOAD THE DAILY BARS

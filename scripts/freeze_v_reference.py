@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 # IMPORT THE REFERENCE BUILDER, THE QUEUE PATHS AND THE KILL-SWITCH RULE OF THE RESET
 from so import paths
-from so.core.multiple_testing import (VReferenceError, build_v_reference_dict, get_v_reference_path_str,
-                                      read_v_reference_dict)
+from so.core.multiple_testing import (VReferenceError, build_v_reference_dict, get_file_sha256_str,
+                                      get_v_reference_path_str, read_v_reference_dict)
 from run_queue import get_queue_path_dict
 from reset_records import get_stop_flag_refusal_str
 
@@ -38,6 +38,10 @@ the same folder. The reset (scripts/reset_records.py) does not move this folder.
 hashes; no market data and no data dates.
 
 Stage 1 refreshes the reference only at a reset; the policy from R6 is decided before R6.
+
+The pin (D7; B9 part 2a, 2026-12-01): runs on the real view and holdout evaluations also require the file's sha256 to
+equal so/config.py V_REFERENCE_FILE_SHA256 (so.core.multiple_testing.read_pinned_v_reference_dict). After a write this
+script prints the new file's sha256; every run stops until a pull request sets the pin to it and is deployed.
 """
 
 # THE LOG BESIDE THE REFERENCE
@@ -90,13 +94,14 @@ def freeze_v_reference_dict(path_dict_in, confirm_bool_in=False, note_str_in="",
         built_by_str_in (str | None): Builder (None = the Windows user)
 
     Returns:
-        dict: reference_dict, refused_str, done_bool, reference_path_str, replaced_path_str
+        dict: reference_dict, refused_str, done_bool, reference_path_str, replaced_path_str, file_sha256 (of the
+            written file: the value to pin in so/config.py, D7)
     """
     # THE PLAN FIRST (A REFUSED RUN STILL SHOWS IT)
     trial_log_path_str = trial_log_path_str_in or paths.LOCAL_TRIAL_LOG_FILE_PATH_STR
     reference_path_str = reference_path_str_in or get_v_reference_path_str()
     result_dict = {"reference_dict": None, "refused_str": "", "done_bool": False, "reference_path_str": reference_path_str,
-                   "replaced_path_str": ""}
+                   "replaced_path_str": "", "file_sha256": ""}
     try:
         result_dict["reference_dict"] = build_v_reference_dict(trial_log_path_str, built_by_str_in or getpass.getuser(),
                                                                note_str_in, now_in)
@@ -128,6 +133,8 @@ def freeze_v_reference_dict(path_dict_in, confirm_bool_in=False, note_str_in="",
         json_file.write("\n")
     os.replace(temporary_path_str, reference_path_str)
     read_v_reference_dict(reference_path_str)
+    # THE VALUE TO PIN (D7, B9 PART 2a): RUNS STOP UNTIL so/config.py V_REFERENCE_FILE_SHA256 HOLDS IT AND IS DEPLOYED
+    result_dict["file_sha256"] = get_file_sha256_str(reference_path_str)
     log_path_str = os.path.join(folder_str, V_REFERENCE_LOG_NAME_STR)
     new_log_bool = not os.path.isfile(log_path_str)
     with open(log_path_str, "a", encoding="utf-8", newline="") as log_file:
@@ -168,6 +175,8 @@ if __name__ == "__main__":
     if outcome_dict["done_bool"]:
         if outcome_dict["replaced_path_str"]:
             print(f"previous reference kept as {outcome_dict['replaced_path_str']}")
-        print("done; every new run on the development view uses this V")
+        print(f"file sha256 {outcome_dict['file_sha256']}")
+        print("done; runs on the development view stop until this value is pinned: set so/config.py "
+              "V_REFERENCE_FILE_SHA256 to it in a pull request, merge and deploy (D7)")
     else:
         print("dry run: nothing written (add --confirm to write)")

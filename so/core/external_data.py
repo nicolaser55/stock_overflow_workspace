@@ -110,7 +110,9 @@ def read_external_text_pdf(folder_path_str_in, file_name_str_in, column_str_list
     if enforce_holdout_bool_in and len(text_pdf):
         from so.core.holdout import get_replay_boundary_date
         boundary_date = get_replay_boundary_date(None)
-        assert not (text_pdf["date"] >= boundary_date).any(), f"❌ {label_str_in}: a row on or after the holdout boundary {boundary_date}"
+        # A raise, NOT AN assert: python -O OR PYTHONOPTIMIZE WOULD REMOVE AN assert (D8; B9 PART 2a, 2026-12-01)
+        if (text_pdf["date"] >= boundary_date).any():
+            raise ValueError(f"❌ {label_str_in}: a row on or after the holdout boundary {boundary_date}")
     return text_pdf
 
 # FUNCTION: READ THE SPY DIVIDENDS

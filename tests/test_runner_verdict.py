@@ -9,6 +9,7 @@ SO_HOLDOUT_PATH and SO_HOLDOUT_EVALUATION_TOKEN are not set. No real-data run.
 """
 
 import json
+import re
 import os
 import sys
 import tempfile
@@ -917,6 +918,15 @@ def test_v_reference():
         json.dump({**reference_dict, "variance": reference_dict["variance"] * 2}, json_file)
     expect_reference_error(lambda: read_v_reference_dict(edited_path_str), "content hash")
     expect_reference_error(lambda: read_v_reference_dict(os.path.join(TEMP_ROOT_STR, "no_such_reference.json")), "no V reference")
+    # THE PIN (D7; B9 PART 2a, 2026-12-01): THE RUN'S READER ALSO REQUIRES THE FILE'S SHA-256 TO BE THE PINNED ONE
+    from so.core.multiple_testing import read_pinned_v_reference_dict
+    from so import config as so_config
+    assert re.fullmatch(r"[0-9a-f]{64}", so_config.V_REFERENCE_FILE_SHA256)
+    assert read_pinned_v_reference_dict(reference_path_str, read_dict["file_sha256"])["variance"] == reference_dict["variance"]
+    assert read_pinned_v_reference_dict(reference_path_str, read_dict["file_sha256"].upper())["file_sha256"] == read_dict["file_sha256"]
+    expect_reference_error(lambda: read_pinned_v_reference_dict(reference_path_str, "0" * 64), "not the pinned")
+    expect_reference_error(lambda: read_pinned_v_reference_dict(reference_path_str), "not the pinned")
+    expect_reference_error(lambda: read_pinned_v_reference_dict(edited_path_str, read_dict["file_sha256"]), "content hash")
     small_str = write_v_trial_log_str("v_small_log.csv", {(f"c{idx}", "run_a", "2026-11-11T01:00:00"): base_dict[f"c{idx}"] for idx in range(4)})
     expect_reference_error(lambda: build_v_reference_dict(small_str, "tester"), "gives no spread")
     short_str = write_v_trial_log_str("v_short_log.csv", {(f"c{idx}", "run_a", "2026-11-11T01:00:00"): base_dict[f"c{idx}"][:3] for idx in range(6)})

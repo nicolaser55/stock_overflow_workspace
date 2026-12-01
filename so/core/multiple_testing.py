@@ -49,7 +49,9 @@ has a "multiple testing" part that raises the bar with N, the number of distinct
                       Nicolas builds, with scripts/freeze_v_reference.py, from the trial log: one entry per design key,
                       each design's latest run only (a rerun does not count twice), designs of at least
                       MT_MIN_PERIOD_COUNT quarters, at least MT_MIN_DESIGN_COUNT designs. The file carries its own
-                      content hash; a missing, unreadable or inconsistent file stops the run (read_v_reference_dict).
+                      content hash; a missing, unreadable or inconsistent file stops the run (read_v_reference_dict),
+                      and since B9 part 2a (2026-12-01, D7) so does a file whose sha256 is not the one pinned in
+                      so/config.py V_REFERENCE_FILE_SHA256 (read_pinned_v_reference_dict).
                       The report records the reference's variance, design count, build time and file SHA-256, and the
                       live spread (latest run per design) beside it as information. Stage 1 refreshes the reference
                       only at a reset; the policy from R6 is decided before R6. N is unchanged by this.
@@ -441,6 +443,31 @@ def read_v_reference_dict(reference_path_str_in=None):
     if design_count_int < int(reference_dict["min_design_count"]) or design_count_int != len(reference_dict["quarter_count_list"]):
         raise VReferenceError(f"the V reference {path_str} has an inconsistent design count")
     return {**reference_dict, "file_sha256": get_file_sha256_str(path_str), "path_str": path_str}
+
+
+# FUNCTION: READ THE REFERENCE AND CHECK IT AGAINST THE PIN (D7; B9 PART 2a, 2026-12-01)
+def read_pinned_v_reference_dict(reference_path_str_in=None, pinned_sha256_str_in=None):
+    """
+    read_v_reference_dict checks the file against its own content hash, which any rebuild satisfies (review 2026-11-14,
+    D7). The runs on the real view and the holdout evaluation also require the file's sha256 to equal the value pinned in
+    so/config.py (protected, part of the judge hash), so a rebuilt V reaches the verdict only through a pull request and
+    a deploy.
+
+    Args:
+        reference_path_str_in (str | None): File (None = get_v_reference_path_str())
+        pinned_sha256_str_in (str | None): Expected sha256 (None = config.V_REFERENCE_FILE_SHA256; tests)
+
+    Returns:
+        dict: read_v_reference_dict's result (VReferenceError when the file's sha256 is not the pinned one)
+    """
+    # THE USUAL CHECKS FIRST, THEN THE PIN
+    reference_dict = read_v_reference_dict(reference_path_str_in)
+    pinned_str = str(pinned_sha256_str_in if pinned_sha256_str_in is not None else config.V_REFERENCE_FILE_SHA256).strip().lower()
+    if reference_dict["file_sha256"] != pinned_str:
+        raise VReferenceError(f"the V reference {reference_dict['path_str']} has sha256 {reference_dict['file_sha256']}, not the "
+                              f"pinned {pinned_str} (so/config.py V_REFERENCE_FILE_SHA256): a rebuilt V needs a pull request "
+                              f"that changes the pin, and a deploy")
+    return reference_dict
 
 
 # FUNCTION: THE DEFLATED SHARPE RATIO

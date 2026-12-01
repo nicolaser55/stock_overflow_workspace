@@ -369,7 +369,7 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   **Done (2026-11-18):** agent PRs #58 and #59 (exp15) approved as nicolaser55 and merged through `nico_merge.ps1`;
   every agent commit authored and committed by `nicolaser55-agent`; ruleset checked before this tick (required
   approvals 1, stale approvals dismissed, approval of the most recent push, repository admin bypass).
-- [ ] **B9 part 1, judge pull request for the VM's loose ends** (split from B9 by Nicolas on 2026-12-01; rule
+- [x] **B9 part 1, judge pull request for the VM's loose ends** (split from B9 by Nicolas on 2026-12-01; rule
   `claude/RULE_2026-12-01_b9_part1_check.md`, decided before any code): `scripts/check_equivalence.py` enforces the
   readings of 2026-11-24 (decisions 6-7): no outcome (grade, failed parts, label, verdict, the multiple-testing passes)
   and no input of V is ever "explained by N"; under `--tolerance` a float the tolerance absorbs is printed once, as
@@ -383,19 +383,30 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   queue the reruns of the pre-lint protocols. **Done when** the rule's checks A-C pass (the tool
   reproduces the 11 saved rerun outputs and the smoke output byte for byte; after the deploy `11 designs, 0 FAIL`;
   exp04 and exp05 rerun exactly equivalent to their VM reruns with `--expect-n 270`); then `/srv/so/_evidence` may go.
-- [ ] **B9 part 2, one judge pull request before the agents** (review 2026-11-17, proposal B9; a later chat, before
-  R5), with one equivalence check on exp04 and exp05:
-  - the runner rejects a job whose commit is older than the deployed judge when its design folder differs (today such
-    a job is accepted and runs the old copy of the design); `run_queue.py add` runs the pre-registration check;
-  - the protocol lint accepts a section heading at any level (`### 3.1 Data sources` crashed exp14 twice);
-  - the family budget enforced from a record in `records/` (today the "Family:" line is checked for format only);
-  - the V reference hash pinned in a protected record (D7); `assert` replaced by `raise` in
-    `so/core/external_data.py` (D8);
-  - report lines: an early-stopped random-timing p-value printed as a bound with the plain count; for intraday
-    designs the number of non-base sessions instead of daily switches; the distance to the bar (section 1.1, point 3);
-  - the holdout report's own label under the holdout rule (section 1.1, point 5);
-  - imports from another experiment folder covered by the version lock (or refused for new versions);
-  - a job's claim removed before the run-index append, so an index failure cannot file a finished run twice.
+  **Done (2026-12-01):** checks A-C passed (`claude/RESULT_2026-12-01_b9_part1.md`): PR #73 (merge `37e07693`, judge
+  `b0493690…`, 67 files) and PR #74 (merge `6a7bcb87`, deployed); exp04 and exp05 EQUIVALENT with `--expect-n 270`.
+  `/srv/so/_evidence` deleted the same day (and removed from the VM backup's sources in B9 part 2a).
+- [ ] **B9 part 2, the judge pull requests before the agents** (review 2026-11-17, proposal B9; split by Nicolas on
+  2026-12-01 into 2a and 2b, each with its own pre-stated rule and its own equivalence check on exp04 and exp05):
+  - [ ] **2a, refusals and guards** (rule `claude/RULE_2026-12-01_b9_part2a_check.md`; no report field changes, no
+    declared change):
+    - the runner rejects a stale job: its experiments/ must equal the deployed judge's outside its own folder, and a
+      job commit older than the judge must also have the judge's copy of its own folder (until then such a job was
+      accepted and ran the old copy); `add --commit` checks `design.py` in that commit. ("`run_queue.py add` runs the
+      pre-registration check" is dropped: `vm/so_queue.py` runs the readiness check with the trial log before `add`);
+    - the protocol lint accepts a section heading at any level (`### 3.1 Data sources` crashed exp14 twice);
+    - the family budget enforced from `records/family_ledger.csv` (seeded with the eleven versions run so far);
+    - imports from another experiment folder refused for new versions (registered versions still rerun);
+    - the V reference hash pinned in `so/config.py` (D7); `assert` replaced by `raise` in `so/core/external_data.py`
+      and the holdout checks of `so/features/vix_features.py` (D8); frame and traceback attributes added to the
+      preflight's banned names (review 2026-11-14, R1);
+    - a job's claim removed before the run-index append, so an index failure cannot file a finished run twice.
+  - [ ] **2b, report lines** (its own rule, with one declared change, after 2a):
+    - an early-stopped random-timing p-value printed as a bound with the plain count; for intraday designs the number
+      of non-base sessions instead of daily switches; the distance to the bar (section 1.1, point 3: one new
+      `report.json` number, the quarterly excess Sharpe ratio at which the deflated Sharpe probability reaches its
+      minimum);
+    - the holdout report's own label under the holdout rule (section 1.1, point 5; report only, no ledger column).
 
 ## R4b. Total returns: dividends and T-bill interest (decided 2026-10-29; before any agent runs)
 
@@ -431,7 +442,8 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   nicodesktop the task "SO queue runner", the accounts so_runner and so_agent with their profiles, the groups
   so_grade_readers and so_status_readers and their permission entries, `runner_workspace` and `agent_workspace`
   removed; Windows store04 renamed `store04_experiments_retired_20261129`; the Windows backup's sources updated.
-  `windows-tests` stays (Nicolas runs the suites on Windows). `/srv/so/_evidence` stays until B9 part 1.
+  `windows-tests` stays (Nicolas runs the suites on Windows). `/srv/so/_evidence` stayed until B9 part 1 (deleted
+  2026-12-01).
 - [x] **The raw data on the VM: a read-only, on-demand mount instead of the nightly push** (decided 2026-11-29,
   replaces design section 8's push): the Windows ingest stays the only writer of the raw zone; nicodesktop shares that
   one folder (`stock_overflow_infra/vm_share/`: share `so_raw`, account `so_vmraw`, read-only, encrypted) and so-vm

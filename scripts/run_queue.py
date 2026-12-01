@@ -132,6 +132,8 @@ RUN_INDEX_COLUMN_LIST = ["run_id", "attempt", "job_id", "design", "commit", "jud
                          "verdict_label", "email_worthy", "failed_list", "strategy_total_return",
                          "buy_hold_total_return", "look_ahead", "design_count", "judge_hash", "added_by", "added_ts",
                          "finished_ts"]
+# THE KEY OF A FILED JOB'S RECORD THAT SAYS WHETHER ITS RUN-INDEX ROW IS WRITTEN (B9 PART 2a, 2026-12-01)
+RUN_INDEX_ROW_KEY_STR = "run_index_row_bool"
 # THE CODE add REQUIRES TO BE COMMITTED (ONLY THE DESIGN FOLDER: THE JUDGE CODE OF A RUN IS THE DEPLOYED COMMIT)
 GUARDED_ADD_FOLDER_LIST = []
 # DEFAULT TIME LIMIT OF ONE JOB (exp01 TAKES 11-14 HOURS)
@@ -924,11 +926,19 @@ def add_job_dict(path_dict_in, design_str_in, note_str_in="", n_jobs_in=None, no
     Returns:
         dict: The job
     """
-    # THE FOLDER MUST BE A DESIGN; THE COMMIT IS FIXED NOW
+    # THE FOLDER MUST BE A DESIGN; THE COMMIT IS FIXED NOW. A NAMED COMMIT IS CHECKED ITSELF, NOT THE WORKING TREE
+    # (B9 PART 2a, 2026-12-01; REVIEW 2026-11-17 A10: A DESIGN ONLY ON A FETCHED BRANCH WAS REFUSED)
     design_str = str(design_str_in).replace("\\", "/").rstrip("/")
-    if not (WORKSPACE_PATH / design_str / "design.py").is_file():
-        raise ValueError(f"{design_str} has no design.py")
-    commit_str = get_add_commit_str(design_str, commit_str_in, git_func_in)
+    if commit_str_in:
+        commit_str = get_add_commit_str(design_str, commit_str_in, git_func_in)
+        try:
+            (git_func_in or run_git_str)(["cat-file", "-e", f"{commit_str}:{design_str}/design.py"])
+        except subprocess.CalledProcessError:
+            raise ValueError(f"{design_str} has no design.py in commit {commit_str}")
+    else:
+        if not (WORKSPACE_PATH / design_str / "design.py").is_file():
+            raise ValueError(f"{design_str} has no design.py")
+        commit_str = get_add_commit_str(design_str, commit_str_in, git_func_in)
     # THE WINDOWS UPDATE GUARD: A JOB ADDED NOW SHOULD NOT MEET AN UPDATE RESTART (2026-11-11)
     guard_dict = get_checked_update_guard_dict()
     if not guard_dict["safe_bool"]:
@@ -1450,7 +1460,7 @@ def fetch_origin(git_func_in=None):
 
 
 # FUNCTION: THE COMMIT A RUN EXECUTES: THE JUDGE'S TREE WITH THE JOB'S experiments/ TREE
-def make_composite_commit_str(judge_commit_str_in, design_commit_str_in, git_func_in=None):
+def make_composite_commit_str(judge_commit_str_in, design_commit_str_in, git_func_in=None, design_str_in=None):
     """
     Everything outside experiments/ is the judge commit's. experiments/ is the design commit's. The new commit has
     both as parents (so one ref keeps both alive), a fixed author and date (the same pair always gives the same hash,
@@ -1459,10 +1469,18 @@ def make_composite_commit_str(judge_commit_str_in, design_commit_str_in, git_fun
     A design commit that changes anything outside experiments/ (compared with where it branched from the judge), or
     holds a symlink or a submodule under experiments/, or has no experiments/ at all, is refused.
 
+    A stale job (B9 part 2a, 2026-12-01; review 2026-11-17 A1) is refused too, when the job's design folder is given:
+    the run takes ALL of experiments/ from the job commit, so (a) every path under experiments/ outside the job's own
+    folder must equal the judge's copy, and (b) a job commit that is a strict ancestor of the judge (older than the
+    deployed commit) must also have the judge's copy of its own folder. Until then a job on an older commit was accepted
+    and ran an old copy of the design (the three-dot diff below is empty for an ancestor).
+
     Args:
         judge_commit_str_in (str): Judge commit
         design_commit_str_in (str): Job commit
         git_func_in (callable | None): Injected git; it must accept input_str_in and environment_dict_in
+        design_str_in (str | None): The job's design folder, repo-relative (experiments/<name>); None = no stale-job
+            check (the queue always gives it)
 
     Returns:
         str: The new commit's hash
@@ -1479,6 +1497,27 @@ def make_composite_commit_str(judge_commit_str_in, design_commit_str_in, git_fun
                          f"{judge_commit_str_in[:8]} (core changes need a pull request; main commits that are not deployed "
                          "yet need vm/so_deploy.py first): " + ", ".join(outside_list[:10])
                          + (" ..." if len(outside_list) > 10 else ""))
+    # A STALE JOB: OTHER EXPERIMENT FOLDERS AS THE JUDGE HAS THEM; AN OLDER COMMIT ALSO WITH THE JUDGE'S OWN FOLDER
+    if design_str_in is not None and judge_commit_str_in != design_commit_str_in:
+        design_prefix_str = str(design_str_in).replace("\\", "/").strip("/") + "/"
+        try:
+            differ_list = [path_str for path_str in git_func(["diff", "--name-only", "-z", judge_commit_str_in,
+                                                               design_commit_str_in, "--", "experiments"]).split("\0")
+                           if path_str.strip()]
+            base_str = git_func(["merge-base", judge_commit_str_in, design_commit_str_in]).strip()
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"the job commit cannot be compared with the judge commit ({(error.output or '').strip()[:200]})")
+        other_list = sorted(path_str for path_str in differ_list if not path_str.startswith(design_prefix_str))
+        if other_list:
+            raise ValueError(f"stale job: the job commit's experiments/ differs from the deployed judge "
+                             f"{judge_commit_str_in[:8]} outside {design_prefix_str} (the run would use those copies): "
+                             + ", ".join(other_list[:10]) + (" ..." if len(other_list) > 10 else "")
+                             + "; queue the deployed commit (vm/so_queue.py)")
+        own_list = [path_str for path_str in differ_list if path_str.startswith(design_prefix_str)]
+        if base_str == design_commit_str_in and own_list:
+            raise ValueError(f"stale job: the job commit {design_commit_str_in[:8]} is older than the deployed judge "
+                             f"{judge_commit_str_in[:8]} and its {design_prefix_str} differs from the judge's copy: "
+                             + ", ".join(own_list[:10]) + "; queue the deployed commit (vm/so_queue.py)")
     # THE DESIGN SIDE: A TREE WITHOUT LINKS
     try:
         experiments_tree_str = git_func(["rev-parse", "--verify", f"{design_commit_str_in}:experiments"]).strip()
@@ -1623,7 +1662,8 @@ def prepare_run_commit_str(job_dict_in, git_func_in=None):
     """
     # REFUSED HERE, BEFORE ANY PROCESS STARTS: THE JOB IS REJECTED, NOT FAILED
     git_func = git_func_in or run_git_str
-    run_commit_str = make_composite_commit_str(job_dict_in["judge_commit"], job_dict_in["commit"], git_func)
+    run_commit_str = make_composite_commit_str(job_dict_in["judge_commit"], job_dict_in["commit"], git_func,
+                                               design_str_in=job_dict_in["design"])
     git_func(["update-ref", f"refs/runs/{job_dict_in['run_id']}", run_commit_str])
     return run_commit_str
 
@@ -1760,6 +1800,89 @@ def append_run_index_row(path_dict_in, result_dict_in):
                 "added_ts": result_dict_in.get("added_ts", ""), "finished_ts": result_dict_in.get("finished_ts", ""),
                 **get_report_number_dict(path_dict_in, result_dict_in["run_id"])}
     return append_csv_record_pdf(pd.DataFrame([row_dict]), path_dict_in["run_index"], RUN_INDEX_COLUMN_LIST)
+
+
+# FUNCTION: THE INDEX ROW OF A FILED JOB, ONCE (B9 PART 2a, 2026-12-01)
+def append_filed_run_index_row(path_dict_in, filed_path_str_in, result_dict_in):
+    """
+    The job's record in done/ or failed/ carries RUN_INDEX_ROW_KEY_STR: False until its run-index row is written, then
+    True. A failed append is a warning, not an error: the job stays filed once, and the next queue pass appends the row
+    (append_missing_run_index_row_list). A row already in the index (a stop between the append and the flag) is not
+    appended again.
+
+    Args:
+        path_dict_in (dict): Queue paths
+        filed_path_str_in (str): The job's record in done/ or failed/
+        result_dict_in (dict): The job's result
+
+    Returns:
+        bool: True when the index holds the row now
+    """
+    # THE INDEX ROW, THEN THE FLAG
+    try:
+        if not get_run_index_has_row_bool(path_dict_in, result_dict_in):
+            append_run_index_row(path_dict_in, result_dict_in)
+        write_json_atomic(filed_path_str_in, {**result_dict_in, RUN_INDEX_ROW_KEY_STR: True})
+        return True
+    except Exception as error:
+        print(f"warning: the run-index row of {result_dict_in.get('job_id')} was not written ({type(error).__name__}: "
+              f"{error}); the job is filed once, and the next queue pass appends the row", flush=True)
+        return False
+
+
+# FUNCTION: WHETHER THE RUN INDEX ALREADY HOLDS A JOB ATTEMPT'S ROW
+def get_run_index_has_row_bool(path_dict_in, result_dict_in):
+    """
+    Args:
+        path_dict_in (dict): Queue paths
+        result_dict_in (dict): A job's result (run_id, job_id, attempt)
+
+    Returns:
+        bool: True when a row has the same run id, job id and attempt
+    """
+    # A MISSING OR EMPTY INDEX HOLDS NOTHING
+    import pandas as pd
+    index_str = path_dict_in["run_index"]
+    if not os.path.isfile(index_str) or os.path.getsize(index_str) == 0:
+        return False
+    index_pdf = pd.read_csv(index_str, dtype=str, keep_default_na=False)
+    key_tuple = (str(result_dict_in["run_id"]), str(result_dict_in["job_id"]), str(int(result_dict_in.get("attempt") or 1)))
+    return any(tuple(row_tuple) == key_tuple for row_tuple in
+               zip(index_pdf.get("run_id", []), index_pdf.get("job_id", []), index_pdf.get("attempt", [])))
+
+
+# FUNCTION: APPEND THE INDEX ROWS A FAILED APPEND LEFT OUT (EACH QUEUE PASS; B9 PART 2a)
+def append_missing_run_index_row_list(path_dict_in):
+    """
+    Only records that carry RUN_INDEX_ROW_KEY_STR set to False are looked at (records filed before 2026-12-01 have no
+    such key and are left alone).
+
+    Args:
+        path_dict_in (dict): Queue paths
+
+    Returns:
+        list[str]: Job ids whose row is in the index now
+    """
+    # done/ AND failed/, OLDEST NAME FIRST
+    appended_list = []
+    for folder_key_str in ["done", "failed"]:
+        folder_str = path_dict_in[folder_key_str]
+        if not os.path.isdir(folder_str):
+            continue
+        for name_str in sorted(os.listdir(folder_str)):
+            if not name_str.endswith(".json"):
+                continue
+            filed_path_str = os.path.join(folder_str, name_str)
+            try:
+                record_dict = read_json(filed_path_str)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(record_dict, dict) or record_dict.get(RUN_INDEX_ROW_KEY_STR) is not False:
+                continue
+            result_dict = {key_str: value for key_str, value in record_dict.items() if key_str != RUN_INDEX_ROW_KEY_STR}
+            if append_filed_run_index_row(path_dict_in, filed_path_str, result_dict):
+                appended_list.append(str(record_dict.get("job_id")))
+    return appended_list
 
 
 # FUNCTION: A NUMBER AS A PERCENT FOR THE EMAIL
@@ -2047,17 +2170,20 @@ def run_job_dict(path_dict_in, job_dict_in, run_func_in=None, send_func_in=None,
     else:
         subject_str, body_str = get_finished_run_email_tuple(path_dict_in, result_dict, manifest_dict)
         result_dict["email"] = send_func(path_dict_in, run_id_str, subject_str, body_str)
+    # FILED, THEN THE CLAIM GOES, THEN THE INDEX ROW (B9 PART 2a, 2026-12-01; REVIEW 2026-11-17 A9): UNTIL THEN AN INDEX
+    # FAILURE LEFT THE JOB IN done/ AND running/, SO IT WAS RESUMED, EMAILED AGAIN AND IN THE END FILED AS "GAVE UP"
     target_folder_str = path_dict_in["done"] if ok_bool else path_dict_in["failed"]
     os.makedirs(target_folder_str, exist_ok=True)
-    write_json_atomic(os.path.join(target_folder_str, f"{job_dict_in['job_id']}.json"), result_dict)
-    append_run_index_row(path_dict_in, result_dict)
-    # WHAT AGENTS SEE (ROADMAP R4): THE GRADE (PLANNER) AND THE TECHNICAL STATUS (CODER), BOTH WITHOUT NUMBERS
-    write_agent_view_dict(path_dict_in, result_dict, process_dict)
+    filed_path_str = os.path.join(target_folder_str, f"{job_dict_in['job_id']}.json")
+    write_json_atomic(filed_path_str, {**result_dict, RUN_INDEX_ROW_KEY_STR: False})
     # THE JOB IS FILED: THE CLAIM AND ANY LEFTOVER PENDING FILE GO
     for folder_key_str in ["running", "pending"]:
         leftover_str = os.path.join(path_dict_in[folder_key_str], f"{job_dict_in['job_id']}.json")
         if os.path.isfile(leftover_str):
             os.remove(leftover_str)
+    append_filed_run_index_row(path_dict_in, filed_path_str, result_dict)
+    # WHAT AGENTS SEE (ROADMAP R4): THE GRADE (PLANNER) AND THE TECHNICAL STATUS (CODER), BOTH WITHOUT NUMBERS
+    write_agent_view_dict(path_dict_in, result_dict, process_dict)
     write_state_dict(path_dict_in, None, result_dict)
     return result_dict
 
@@ -2156,6 +2282,9 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
 
     try:
         upgrade_run_index_file(path_dict_in)
+        # INDEX ROWS A FAILED APPEND LEFT OUT (B9 PART 2a): A WARNING AGAIN IF THE INDEX STILL CANNOT BE WRITTEN
+        for job_id_str in append_missing_run_index_row_list(path_dict_in):
+            print(f"run-index row appended late for {job_id_str}", flush=True)
         # THE KILL SWITCH AND THE WINDOWS UPDATE GUARD ARE CHECKED BEFORE EVERY JOB; A RECOVERED JOB STAYS IN running/
         # UNTIL BOTH ALLOW IT
         guard_dict = get_checked_update_guard_dict()
