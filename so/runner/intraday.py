@@ -404,6 +404,33 @@ def get_base_pattern(pattern_list_in):
     return unique_list[count_list.index(max_count)]
 
 
+# FUNCTION: HOW MANY SESSIONS AND SPELLS OF THE PATH ARE NOT AT THE BASE PATTERN (B9 PART 2b, REVIEW A6; REPORTED ONLY)
+def get_non_base_count_tuple(pattern_list_in):
+    """
+    The sessions and spells get_random_pattern_list moves: a spell is a maximal run of non-base sessions.
+
+    Args:
+        pattern_list_in (list[tuple]): Path patterns
+
+    Returns:
+        tuple[int, int]: (non-base session count, spell count); (0, 0) for no sessions
+    """
+    # ONE PASS, THE BASE MATCHED AT THE NUMERIC TOLERANCE
+    if len(pattern_list_in) == 0:
+        return 0, 0
+    base_pattern = get_base_pattern(pattern_list_in)
+    session_int, spell_int, inside_bool = 0, 0, False
+    for pattern in pattern_list_in:
+        if get_pattern_equal_bool(pattern, base_pattern):
+            inside_bool = False
+            continue
+        session_int += 1
+        if not inside_bool:
+            spell_int += 1
+            inside_bool = True
+    return session_int, spell_int
+
+
 # FUNCTION: A RANDOM PLACEMENT OF THE PATH'S NON-BASE SPELLS OF SESSIONS
 def get_random_pattern_list(pattern_list_in, seed_in):
     """

@@ -55,6 +55,19 @@ LOOK_AHEAD_STATUS_SET = {LOOK_AHEAD_PENDING_STR, LOOK_AHEAD_PASS_STR, LOOK_AHEAD
 # VERDICT LABELS (2026-11-14; BEFORE: "email-worthy" / "not email-worthy")
 VERDICT_PASS_STR = "pass"
 VERDICT_FAIL_STR = "fail"
+# B9 PART 2b: THE INTRADAY baseline_dict FIELDS THE REPORT CARRIES (INTRADAY DESIGNS ONLY; REVIEW A6)
+INTRADAY_REPORT_KEY_LIST = ["random_timing_non_base_session_count", "random_timing_spell_count",
+                            "random_timing_intraday_skip_count"]
+# B9 PART 2b: DECIMALS OF THE DISTANCE-TO-THE-BAR LINE (DECIDED 2026-12-01; report.json KEEPS THE FULL VALUE)
+BAR_DECIMALS_INT = 3
+# B9 PART 2b: THE HOLDOUT LABEL (STAGE 1 PLAN SECTION 1.1 POINT 5; REVIEW A12)
+HOLDOUT_LABEL_CONFIRMED_STR = "confirmed"
+HOLDOUT_LABEL_NOT_CONFIRMED_STR = "not confirmed"
+HOLDOUT_LABEL_INVALID_STR = "invalid"
+HOLDOUT_RULE_STR = ("Rule (docs/STAGE1_RESEARCH_PLAN.md section 1.1 point 5): a valid evaluation (look-ahead pass, no "
+                    "undeclared source) is confirmed when its total return after costs is strictly above buy-and-hold "
+                    "and strictly above constant exposure over the window; the development verdict above cannot pass "
+                    "on one year and is not the holdout rule.")
 
 
 # FUNCTION: JSON-SAFE SCALARS AND NESTED STRUCTURES
@@ -291,7 +304,8 @@ def get_baseline_verdict_dict(strategy_total_return_in, baseline_dict_in, beat_s
             "random_timing_switch_count": int(baseline_dict_in.get("random_timing_switch_count", 0)),
             "random_timing_seed_list": list(baseline_dict_in.get("random_timing_seed_list") or []),
             "buy_hold_total_return": float(baseline_dict_in.get("buy_hold_total_return", np.nan)),
-            "exposure_source_str": str(baseline_dict_in.get("exposure_source_str", "decision_target"))}
+            "exposure_source_str": str(baseline_dict_in.get("exposure_source_str", "decision_target")),
+            **{key_str: int(baseline_dict_in[key_str]) for key_str in INTRADAY_REPORT_KEY_LIST if key_str in baseline_dict_in}}
 
 
 # FUNCTION: THE LOOK-AHEAD PART OF THE VERDICT
@@ -397,6 +411,110 @@ def get_report_payload_dict(verdict_dict_in, extra_dict_in=None):
     return payload_dict
 
 
+# FUNCTION: THE PLAIN RANDOM-TIMING COUNT OF THE REGISTERED DRAWS (report.md ONLY)
+def get_registered_at_or_above_tuple(multiple_dict_in, baseline_dict_in):
+    """
+    The plain random-timing count (B9 part 2b, review A5): the registered draws (baseline_dict's list) at or above the
+    path return the multiple-testing count used (the tail's path_return_used; a NaN draw counts as at or above, as there).
+
+    Args:
+        multiple_dict_in (dict): multiple_testing_dict of a report
+        baseline_dict_in (dict): baseline_dict of a report
+
+    Returns:
+        tuple[int, int] | None: (at or above, registered draws); None when the path return or the draws are missing
+    """
+    # THE SAME COMPARISON AS so.core.multiple_testing.get_random_timing_count_dict
+    tail_dict = multiple_dict_in.get("random_timing_tail_dict") or {}
+    path_value = tail_dict.get("path_return_used")
+    draw_list = list(baseline_dict_in.get("random_timing_return_list") or [])
+    if path_value is None or not np.isfinite(float(path_value)) or not draw_list:
+        return None
+    path_float = float(path_value)
+    at_or_above_int = int(sum(not (value is not None and np.isfinite(float(value)) and float(value) < path_float)
+                              for value in draw_list))
+    return at_or_above_int, int(len(draw_list))
+
+
+# FUNCTION: THE DISTANCE-TO-THE-BAR LINE OF report.md (B9 PART 2b; STAGE 1 PLAN SECTION 1.1 POINT 3)
+def get_bar_line_str(multiple_dict_in, baseline_dict_in):
+    """
+    Args:
+        multiple_dict_in (dict): multiple_testing_dict of a report
+        baseline_dict_in (dict): baseline_dict of a report
+
+    Returns:
+        str: One line: the path's quarterly excess Sharpe, the bar (3 decimals), and the plain random-timing count
+    """
+    # NaN AND None (JSON) BOTH SHOW AS n/a
+    def get_three_str(value_in):
+        return f"{float(value_in):.{BAR_DECIMALS_INT}f}" if value_in is not None and np.isfinite(float(value_in)) else "n/a"
+    bar_value = multiple_dict_in.get("bar_quarter_excess_sharpe")
+    bar_str = get_three_str(bar_value)
+    if bar_str == "n/a":
+        bar_str = "n/a (undefined or unreachable)"
+    count_tuple = get_registered_at_or_above_tuple(multiple_dict_in, baseline_dict_in)
+    if count_tuple is None:
+        count_str = "plain random-timing count: n/a"
+    else:
+        count_str = (f"plain random-timing count: {count_tuple[0]} of {count_tuple[1]} registered draws at or above the "
+                     f"path (plain p (k + 1) / (draws + 1) = {(count_tuple[0] + 1) / (count_tuple[1] + 1):.2f})")
+    return (f"Distance to the bar (reported only; changes no verdict or grade): path quarterly excess Sharpe "
+            f"{get_three_str(multiple_dict_in.get('quarter_excess_sharpe'))}, bar {bar_str} (the Sharpe at which the "
+            f"deflated Sharpe probability reaches {get_report_float_str(multiple_dict_in.get('deflated_sharpe_min', np.nan))}"
+            f" with this path's {multiple_dict_in.get('quarter_count')} quarters, skew and kurtosis, N "
+            f"{multiple_dict_in.get('design_count')} and the same V); {count_str}.")
+
+
+# FUNCTION: THE HOLDOUT LABEL (B9 PART 2b; STAGE 1 PLAN SECTION 1.1 POINT 5; REVIEW A12)
+def get_holdout_label_dict(look_ahead_status_str_in, undeclared_bool_in, return_dict_in=None, baseline_dict_in=None):
+    """
+    The written holdout rule: a valid evaluation (look-ahead pass, no undeclared source) whose total return after
+    costs is strictly above buy-and-hold and strictly above constant exposure over the window is "confirmed". The
+    development verdict cannot pass on one year (24 rolling windows, the DSR at this N), so it is not the holdout rule.
+
+    Args:
+        look_ahead_status_str_in (str): The evaluation's look-ahead status (only pass is valid)
+        undeclared_bool_in (bool): An undeclared source was read
+        return_dict_in (dict | None): The verdict's return part (pass_bool: strictly above buy-and-hold)
+        baseline_dict_in (dict | None): The verdict's baseline part (constant_pass_bool: strictly above)
+
+    Returns:
+        dict: label_str (confirmed / not confirmed / invalid), valid_bool, return_above_buy_hold_bool,
+            above_constant_exposure_bool, rule_str
+    """
+    # INVALID FIRST; THEN BOTH COMPARISONS STRICTLY ABOVE
+    valid_bool = bool(str(look_ahead_status_str_in) == LOOK_AHEAD_PASS_STR and not undeclared_bool_in)
+    return_bool = bool((return_dict_in or {}).get("pass_bool", False))
+    constant_bool = bool((baseline_dict_in or {}).get("constant_pass_bool", False))
+    if not valid_bool:
+        label_str = HOLDOUT_LABEL_INVALID_STR
+    elif return_bool and constant_bool:
+        label_str = HOLDOUT_LABEL_CONFIRMED_STR
+    else:
+        label_str = HOLDOUT_LABEL_NOT_CONFIRMED_STR
+    return {"label_str": label_str, "valid_bool": valid_bool, "return_above_buy_hold_bool": return_bool,
+            "above_constant_exposure_bool": constant_bool, "rule_str": HOLDOUT_RULE_STR}
+
+
+# FUNCTION: THE HOLDOUT LABEL AS ONE LINE (report.md AND scripts/holdout_evaluate.py)
+def get_holdout_label_line_str(holdout_label_dict_in):
+    """
+    Args:
+        holdout_label_dict_in (dict): Output of get_holdout_label_dict
+
+    Returns:
+        str: One line
+    """
+    # THE LABEL, THEN EACH CONDITION
+    label_dict = holdout_label_dict_in or {}
+    yes_no = lambda value_in: "yes" if value_in else "no"
+    return (f"Holdout rule: {str(label_dict.get('label_str', '')).upper()} (valid: {yes_no(label_dict.get('valid_bool'))}; "
+            f"total return above buy-and-hold after costs: {yes_no(label_dict.get('return_above_buy_hold_bool'))}; "
+            f"above constant exposure: {yes_no(label_dict.get('above_constant_exposure_bool'))}). "
+            f"{label_dict.get('rule_str', '')}")
+
+
 # FUNCTION: A SHORT MARKDOWN SUMMARY OF THE VERDICT
 def get_report_markdown_str(report_dict_in):
     """
@@ -425,6 +543,9 @@ def get_report_markdown_str(report_dict_in):
         line_list.append("## Verdict: PASS, audit pending")
         line_list.append("")
         line_list.append("Every part passed. A pass means \"not rejected\", not \"proven\"; the audit and the holdout follow.")
+    holdout_label_dict = report_dict_in.get("holdout_label_dict") or {}
+    if holdout_label_dict:
+        line_list.extend(["", get_holdout_label_line_str(holdout_label_dict)])
     grade_dict = report_dict_in.get("grade_dict") or {}
     if grade_dict:
         line_list.extend(["", f"Grade (what the planner sees): {grade_dict.get('grade_str')}; "
@@ -487,10 +608,19 @@ def get_report_markdown_str(report_dict_in):
     )
     random_share_str = (get_report_float_str(baseline_dict["random_timing_beaten_share"])
                         if np.isfinite(baseline_dict["random_timing_beaten_share"]) else "n/a")
+    if INTRADAY_REPORT_KEY_LIST[0] in baseline_dict:
+        # INTRADAY DESIGNS (B9 PART 2b, REVIEW A6): THE DRAWS MOVE SESSIONS AND SPELLS, NOT DAILY SWITCHES
+        how_str = (f"the path's non-base sessions moved as whole spells; path has "
+                   f"{baseline_dict['random_timing_non_base_session_count']} non-base sessions in "
+                   f"{baseline_dict['random_timing_spell_count']} spells; "
+                   f"{baseline_dict.get('random_timing_intraday_skip_count', 0)} draw entries could not be placed "
+                   f"(skipped)")
+    else:
+        how_str = (f"switch count may differ from the path only at the two window edges; path has "
+                   f"{baseline_dict['random_timing_switch_count']} switches")
     line_list.append(
         f"Random timing ({baseline_dict['random_timing_count']} seeds; same time at each weight as the path; "
-        f"switch count may differ from the path only at the two window edges; path has "
-        f"{baseline_dict['random_timing_switch_count']} switches): path above "
+        f"{how_str}): path above "
         f"{baseline_dict['random_timing_beaten_count']} of {baseline_dict['random_timing_count']} "
         f"({random_share_str}; need {get_report_float_str(baseline_dict['random_timing_min_share'])}): "
         f"{'pass' if baseline_dict['random_pass_bool'] else 'fail'}."
@@ -524,6 +654,10 @@ def get_report_markdown_str(report_dict_in):
     multiple_dict = report_dict_in.get("multiple_testing_dict") or {}
     if multiple_dict:
         line_list.extend(["", "### Multiple testing", ""])
+        # B9 PART 2b (REVIEW A5): AFTER AN EARLY STOP THE p-VALUE IS A LOWER BOUND, NOT AN ESTIMATE
+        stopped_early_bool = bool((multiple_dict.get("random_timing_tail_dict") or {}).get("stopped_early_bool"))
+        p_prefix_str = "at least " if stopped_early_bool else ""
+        p_suffix_str = " (stopped early: a bound, not an estimate)" if stopped_early_bool else ""
         line_list.append(
             f"Designs tried on the development data (the verdict's N, pilot included: the trial log and "
             f"records/legacy/pilot_designs.csv): {multiple_dict['design_count']} (counted once each; "
@@ -531,7 +665,7 @@ def get_report_markdown_str(report_dict_in):
             f"{get_report_float_str(multiple_dict['deflated_sharpe_probability'])} over {multiple_dict['quarter_count']} "
             f"quarters (need {get_report_float_str(multiple_dict['deflated_sharpe_min'])}; trial spread from "
             f"{str(multiple_dict['trial_sharpe_variance_source_str']).replace('_', ' ')}). Random-timing p-value "
-            f"{multiple_dict['random_timing_p']:.2e} (need at most {multiple_dict['random_timing_p_max']:.2e}): "
+            f"{p_prefix_str}{multiple_dict['random_timing_p']:.2e}{p_suffix_str} (need at most {multiple_dict['random_timing_p_max']:.2e}): "
             f"{'pass' if multiple_dict['pass_bool'] else 'fail'}.")
         tail_dict = multiple_dict.get("random_timing_tail_dict") or {}
         if tail_dict:
@@ -547,6 +681,7 @@ def get_report_markdown_str(report_dict_in):
                 f"Random timing counted, not fitted: {tail_dict.get('at_or_above_count')} of "
                 f"{tail_dict.get('draw_count')} draws at or above the path (budget {tail_dict.get('draw_target')} draws, "
                 f"at most {tail_dict.get('at_or_above_max')} allowed; {how_str}); p = (k + 1) / (budget + 1).")
+        line_list.append(get_bar_line_str(multiple_dict, baseline_dict))
     unread_dict = report_dict_in.get("unread_dict") or {}
     if unread_dict:
         line_list.extend(["", "### Never-read tail", ""])

@@ -1916,6 +1916,42 @@ def test_check_equivalence():
     number_declared_dict["return_dict"]["strategy_total_return"] = 0.4322
     assert not check_equivalence.get_equivalence_dict(baseline_str, make_run_str("declared_number", number_declared_dict, [1.0, 0.0]),
                                                       "pre-research-2026-11-14")["equivalent_bool"]
+    # B9 PART 2b (DECLARED 2026-12-02): THE NEW BAR EXPLAINED ONCE; WITHOUT THE NAME A DIFFERENCE; A CHANGED BAR, ANOTHER
+    # NEW FIELD OR A NEW FIELD ON A DIFFERENT N UNDER --expect-n STILL COUNT; THE INTRADAY COUNTS ONLY WHEN PRESENT
+    part2b_str = "b9-part2b-2026-12-02"
+    assert check_equivalence.DECLARED_CHANGE_DICT[part2b_str][0] == r"multiple_testing_dict\.bar_quarter_excess_sharpe: only in the new run"
+    assert len(check_equivalence.DECLARED_CHANGE_DICT[part2b_str]) == 4
+    bar_dict = copy.deepcopy(same_dict)
+    bar_dict["multiple_testing_dict"]["bar_quarter_excess_sharpe"] = 0.6077
+    bar_str = make_run_str("bar", bar_dict, [1.0, 0.0])
+    assert not check_equivalence.get_equivalence_dict(baseline_str, bar_str, expect_n_in=300)["equivalent_bool"]
+    bar_outcome_dict = check_equivalence.get_equivalence_dict(baseline_str, bar_str, part2b_str, expect_n_in=300)
+    assert bar_outcome_dict["equivalent_bool"], bar_outcome_dict
+    assert bar_outcome_dict["declared_difference_list"] == ["multiple_testing_dict.bar_quarter_excess_sharpe: only in the new run"]
+    assert check_equivalence.get_equivalence_dict(baseline_str, make_run_str("bar_same", same_dict, [1.0, 0.0]),
+                                                  part2b_str)["declared_difference_list"] == []
+    bar_base_str = make_run_str("bar_base", bar_dict, [1.0, 0.0])
+    bar_moved_dict = copy.deepcopy(bar_dict)
+    bar_moved_dict["multiple_testing_dict"]["bar_quarter_excess_sharpe"] = 0.6078
+    assert not check_equivalence.get_equivalence_dict(bar_base_str, make_run_str("bar_moved", bar_moved_dict, [1.0, 0.0]),
+                                                      part2b_str)["equivalent_bool"]
+    bar_other_dict = copy.deepcopy(bar_dict)
+    bar_other_dict["multiple_testing_dict"]["bar_other_field"] = 1.0
+    assert not check_equivalence.get_equivalence_dict(baseline_str, make_run_str("bar_other", bar_other_dict, [1.0, 0.0]),
+                                                      part2b_str)["equivalent_bool"]
+    bar_n_dict = copy.deepcopy(bar_dict)
+    bar_n_dict["multiple_testing_dict"]["design_count"] = 301
+    assert not check_equivalence.get_equivalence_dict(baseline_str, make_run_str("bar_n", bar_n_dict, [1.0, 0.0]),
+                                                      part2b_str, expect_n_in=300)["equivalent_bool"]
+    intraday_base_dict = copy.deepcopy(report_dict)
+    intraday_base_dict["baseline_dict"] = {"random_timing_count": 100}
+    intraday_new_dict = copy.deepcopy(bar_dict)
+    intraday_new_dict["baseline_dict"] = {"random_timing_count": 100, "random_timing_non_base_session_count": 37,
+                                          "random_timing_spell_count": 12, "random_timing_intraday_skip_count": 0}
+    intraday_outcome_dict = check_equivalence.get_equivalence_dict(
+        make_run_str("intraday_base", intraday_base_dict, [1.0, 0.0]), make_run_str("intraday_new", intraday_new_dict, [1.0, 0.0]),
+        part2b_str)
+    assert intraday_outcome_dict["equivalent_bool"] and len(intraday_outcome_dict["declared_difference_list"]) == 4
     # R4f (2026-11-15): THE LIVE V IS INFORMATION ONLY, WITH OR WITHOUT A CHANGED V INPUT
     live_base_dict = copy.deepcopy(report_dict)
     live_base_dict["multiple_testing_dict"].update({"trial_sharpe_variance": 0.0131, "v_reference_sha256": "f" * 64,
@@ -1933,7 +1969,7 @@ def test_check_equivalence():
                                                       make_run_str("used_v", used_v_dict, [1.0, 0.0]))["equivalent_bool"]
     passed("equivalence check (identities ignored, any scoring number, decision or candidate difference fails, N changes "
            "explained except an outcome or a V input; --expect-n; a changed V input is named and fails (V frozen); the trial "
-           "log's own count is information; a declared change explains only its own lines)")
+           "log's own count is information; a declared change explains only its own lines, B9 part 2b's included)")
 
 
 # FUNCTION: THE EQUIVALENCE CHECK WITH THE TOLERANCE (2026-11-23)

@@ -46,7 +46,8 @@ A judge change that renames or adds reported fields without changing any number 
 DECLARED_CHANGE_DICT, before its check runs: --declared-change <name> files exactly those lines (each an exact pattern)
 under "explained by the declared change" instead of DIFFERENT. Every other line still counts. The first one is
 "pre-research-2026-11-14" (the verdict labels pass / fail, the "beats buy-and-hold" return rule, the reported 90% flag,
-calendar years and cash-rate row; project doc claude/DESIGN_2026-11-14_pre_research_fixes.md).
+calendar years and cash-rate row; project doc claude/DESIGN_2026-11-14_pre_research_fixes.md). The second is
+"b9-part2b-2026-12-02" (the reported-only bar_quarter_excess_sharpe, and three intraday counts in intraday reports).
 
 Tolerance (decided by Nicolas on 2026-11-23, for the reruns on so-vm, a different operating system and build of the
 same package versions): with --tolerance the exact comparison runs first and prints in full, as without it; when it is
@@ -118,6 +119,15 @@ DECLARED_CHANGE_DICT = {
         # ADDED BEFORE THE R4f RERUN OF THE NINE (2026-11-15): A COST LEVEL WHOSE RETURN SAT IN THE 90-100% BAND WITH A
         # BETTER SHARPE OR DRAWDOWN PASSED BEFORE R4e AND FAILS NOW (ITS NUMBERS AND REASON STAY IDENTICAL)
         r"cost_sensitivity_list\[\d+\]\.return_pass_bool: True -> False",
+    ],
+    # B9 PART 2b (DECLARED 2026-12-02, BEFORE ANY RUN; PROJECT DOC claude/RULE_2026-12-02_b9_part2b_check.md): THE
+    # REPORTED-ONLY DISTANCE TO THE BAR IN EVERY REPORT, AND THREE INTRADAY COUNTS IN INTRADAY REPORTS ONLY (A DAILY
+    # RERUN SHOWS ONLY THE FIRST LINE)
+    "b9-part2b-2026-12-02": [
+        r"multiple_testing_dict\.bar_quarter_excess_sharpe: only in the new run",
+        r"baseline_dict\.random_timing_non_base_session_count: only in the new run",
+        r"baseline_dict\.random_timing_spell_count: only in the new run",
+        r"baseline_dict\.random_timing_intraday_skip_count: only in the new run",
     ],
 }
 

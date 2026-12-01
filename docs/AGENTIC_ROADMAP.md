@@ -388,7 +388,7 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   `/srv/so/_evidence` deleted the same day (and removed from the VM backup's sources in B9 part 2a).
 - [ ] **B9 part 2, the judge pull requests before the agents** (review 2026-11-17, proposal B9; split by Nicolas on
   2026-12-01 into 2a and 2b, each with its own pre-stated rule and its own equivalence check on exp04 and exp05):
-  - [ ] **2a, refusals and guards** (rule `claude/RULE_2026-12-01_b9_part2a_check.md`; no report field changes, no
+  - [x] **2a, refusals and guards** (rule `claude/RULE_2026-12-01_b9_part2a_check.md`; no report field changes, no
     declared change):
     - the runner rejects a stale job: its experiments/ must equal the deployed judge's outside its own folder, and a
       job commit older than the judge must also have the judge's copy of its own folder (until then such a job was
@@ -401,12 +401,25 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
       and the holdout checks of `so/features/vix_features.py` (D8); frame and traceback attributes added to the
       preflight's banned names (review 2026-11-14, R1);
     - a job's claim removed before the run-index append, so an index failure cannot file a finished run twice.
-  - [ ] **2b, report lines** (its own rule, with one declared change, after 2a):
-    - an early-stopped random-timing p-value printed as a bound with the plain count; for intraday designs the number
-      of non-base sessions instead of daily switches; the distance to the bar (section 1.1, point 3: one new
-      `report.json` number, the quarterly excess Sharpe ratio at which the deflated Sharpe probability reaches its
-      minimum);
-    - the holdout report's own label under the holdout rule (section 1.1, point 5; report only, no ledger column).
+
+    **Done (2026-12-01):** checks A-C passed (`claude/RESULT_2026-12-01_b9_part2a.md`): PR #75 (merge `9cf0439a`, judge
+    `d2dbc82d…`, 67 files, deployed); exp04 and exp05 EQUIVALENT with `--expect-n 270`. Nicolas's full suite run on
+    main (2026-12-02) passed after a stray worktree folder `~` in the Windows clone (a VM line run on Windows) was
+    removed: `test_holdout.py`'s flag scan had found its copies.
+  - [ ] **2b, report lines** (rule `claude/RULE_2026-12-02_b9_part2b_check.md`, declared change
+    `b9-part2b-2026-12-02`; no score, decision, verdict part or grade changes):
+    - an early-stopped random-timing p-value printed as a bound ("at least ..., stopped early"), with the plain count
+      of the registered draws at or above the path (report.md only);
+    - intraday designs: the path's non-base sessions and spells, and the draw entries that could not be placed,
+      instead of daily switches (`baseline_dict.random_timing_non_base_session_count`, `random_timing_spell_count`,
+      `random_timing_intraday_skip_count`, intraday reports only);
+    - the distance to the bar (section 1.1, point 3): `multiple_testing_dict.bar_quarter_excess_sharpe` in every
+      report, the smallest quarterly excess Sharpe ratio at or above SR0 at which the deflated Sharpe probability
+      reaches 0.95 with the path's T, skew and kurtosis and the verdict's V and N (`null` when undefined or
+      unreachable); report.md shows it to 3 decimals next to the path's Sharpe ratio and the plain count;
+    - the holdout label under the holdout rule (section 1.1, point 5): `holdout_label_dict` in holdout reports only
+      (confirmed / not confirmed / invalid), a line under the verdict in report.md and in the print of
+      `scripts/holdout_evaluate.py`; no ledger column.
 
 ## R4b. Total returns: dividends and T-bill interest (decided 2026-10-29; before any agent runs)
 

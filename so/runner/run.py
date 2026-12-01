@@ -44,7 +44,7 @@ from so.runner.guard import design_code_guard, call_design_func, get_module_snap
 from so.runner.verdict import (get_equity_daily_return_pdf, get_runner_verdict_dict, get_report_payload_dict,
                                write_run_report_dict, write_run_manifest_dict, get_view_stamp_dict, get_json_value,
                                LOOK_AHEAD_PENDING_STR, LOOK_AHEAD_FAIL_STR, REPORT_JSON_FILE_STR, REPORT_MD_FILE_STR,
-                               MANIFEST_FILE_STR)
+                               MANIFEST_FILE_STR, get_holdout_label_dict)
 from so.runner.lookahead import run_lookahead_check_dict, LOOKAHEAD_FILE_STR
 from so.runner.grade import get_run_grade_dict
 from so.runner.verdict import get_return_verdict_dict
@@ -1262,7 +1262,9 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
                        {}, True, fold_row_in={"test_start": reported_start, "test_end": reported_end},
                        note_str_in="invalid_undeclared", file_path_str_in=trial_log_path_str, alert_in=False)
         print(f"invalid_undeclared: {undeclared_error or undeclared_name_list}")
-        return {"ledger_row_dict": row_dict, "stream_dict": stream_dict, "precondition_dict": precondition_dict}
+        # B9 PART 2b: NO REPORT IS WRITTEN HERE; THE LABEL IS RETURNED FOR scripts/holdout_evaluate.py TO PRINT
+        return {"ledger_row_dict": row_dict, "stream_dict": stream_dict, "precondition_dict": precondition_dict,
+                "holdout_label_dict": get_holdout_label_dict(LOOK_AHEAD_PENDING_STR, True)}
     reported_path_dict = get_reported_path_dict(stream_dict["prior_only_dict"], reported_start, reported_end)
     unread_dict = get_unread_report_dict(reported_path_dict["daily_equity_pdf"], ohlcv_array_dict_in, reported_end)
     unread_count = unread_dict.get("unread_session_count")
@@ -1286,6 +1288,10 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
     finally:
         set_runs_root_str(None)
     look_ahead_status_str = finish_dict["verdict_dict"]["look_ahead_dict"]["status_str"]
+    # B9 PART 2b: THE HOLDOUT LABEL (PLAN SECTION 1.1 POINT 5) IN report.json AND report.md OF A HOLDOUT EVALUATION ONLY
+    holdout_label_dict = get_holdout_label_dict(look_ahead_status_str, False, finish_dict["report_dict"]["return_dict"],
+                                                finish_dict["report_dict"]["baseline_dict"])
+    finish_dict["report_dict"]["holdout_label_dict"] = holdout_label_dict
     if look_ahead_status_str == LOOK_AHEAD_FAIL_STR:
         row_dict["status"] = "invalid_lookahead"
         append_holdout_evaluation_dict(row_dict, ledger_path_str_in)
@@ -1296,6 +1302,7 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
         write_runner_result_files_dict(stream_dict, finish_dict)
         print("invalid_lookahead")
         return {**stream_dict, **finish_dict, "ledger_row_dict": row_dict, "reported_path_dict": reported_path_dict,
+                "holdout_label_dict": holdout_label_dict,
                 "unread_dict": unread_display_dict, "precondition_dict": precondition_dict,
                 "report_session_date_list": list(reported_path_dict["decision_session_list"])}
     ledger_fields_dict = get_holdout_ledger_fields_dict(
@@ -1314,5 +1321,6 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
     finish_dict["manifest_dict"]["quarantine_stamp"] = quarantine_stamp_dict
     write_runner_result_files_dict(stream_dict, finish_dict, reported_path_dict)
     return {**stream_dict, **finish_dict, "ledger_row_dict": row_dict, "reported_path_dict": reported_path_dict,
+            "holdout_label_dict": holdout_label_dict,
             "unread_dict": unread_display_dict, "precondition_dict": precondition_dict,
             "report_session_date_list": list(reported_path_dict["decision_session_list"])}

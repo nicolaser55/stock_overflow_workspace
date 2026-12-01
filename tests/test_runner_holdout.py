@@ -276,6 +276,14 @@ def test_holdout_matches_development_decisions():
             markdown_str = markdown_file.read()
         assert UNREAD_SANITY_CHECK_STR in markdown_str
         assert str(len(world_dict["window_session_list"])) in markdown_str
+        # B9 PART 2b: THE HOLDOUT LABEL (LOOK-AHEAD NOT RUN HERE, SO NOT VALID) IN THIS REPORT ONLY, AND THE BAR IN BOTH
+        label_dict = report_dict["holdout_label_dict"]
+        assert label_dict["label_str"] == "invalid" and label_dict["valid_bool"] is False, label_dict
+        assert label_dict == holdout_dict["holdout_label_dict"]
+        assert "Holdout rule: INVALID (valid: no;" in markdown_str and "Distance to the bar" in markdown_str
+        assert "bar_quarter_excess_sharpe" in report_dict["multiple_testing_dict"]
+        assert "holdout_label_dict" not in development_dict["report_dict"]
+        assert "bar_quarter_excess_sharpe" in development_dict["report_dict"]["multiple_testing_dict"]
         manifest_path_str = os.path.join(holdout_dict["run_folder_str"], MANIFEST_FILE_STR)
         with open(manifest_path_str, "r", encoding="utf-8") as manifest_file:
             manifest_dict = json.load(manifest_file)
@@ -551,6 +559,7 @@ def test_evaluate_script_runner_only():
     assert result.returncode != 0 and "has no get_candidate_design" in result.stderr, result.stderr
     script_text = open(script_path_str, encoding="utf-8").read()
     assert "run_holdout_dict(" in script_text and "run_holdout_evaluation" not in script_text
+    assert "get_holdout_label_line_str(result_dict[\"holdout_label_dict\"])" in script_text
     passed("holdout_evaluate.py evaluates runner designs only (a design without get_candidate_design is refused)")
 
 
