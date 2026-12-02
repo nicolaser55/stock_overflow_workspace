@@ -515,6 +515,66 @@ def get_deflated_sharpe_dict(sharpe_float_in, period_count_int_in, skew_float_in
             "variance_used": float(variance_float), "variance_source_str": variance_source_str}
 
 
+# FUNCTION: THE DISTANCE TO THE BAR (B9 PART 2b, STAGE 1 PLAN SECTION 1.1 POINT 3; REPORTED ONLY, NEVER DECIDES)
+def get_bar_quarter_excess_sharpe_float(period_count_int_in, skew_float_in, kurtosis_float_in, trial_variance_float_in,
+                                        design_count_int_in, min_probability_in=None):
+    """
+    The smallest quarterly excess Sharpe ratio SR >= SR0 at which get_deflated_sharpe_dict reaches min_probability_in
+    (RUNNER_DSR_MIN_PROBABILITY, 0.95), holding T, skew, kurtosis, V and N fixed (the path's and the verdict's). With
+    z* = Phi^-1(p), the crossing solves (SR - SR0)^2 (T - 1) = z*^2 (1 - skew SR + (kurt - 1) / 4 SR^2), a quadratic;
+    the smallest root at or above SR0 with a positive denominator is taken, then moved up by the last few floating-point
+    steps until the function itself gives at least p (so the bar would pass the DSR part, and a hair less would not).
+
+    Args:
+        period_count_int_in (int): T
+        skew_float_in, kurtosis_float_in (float): The path's skewness and (non-excess) kurtosis
+        trial_variance_float_in (float): V as given to the verdict (not finite or not positive: 1 / T, as there)
+        design_count_int_in (int): N
+        min_probability_in (float | None): p (None = RUNNER_DSR_MIN_PROBABILITY)
+
+    Returns:
+        float: The bar; NaN when T < 2, a moment is not finite, or p is unreachable (the probability levels off below
+            it as SR grows: very fat tails on few quarters)
+    """
+    # SR0 FROM THE SAME FUNCTION AS THE VERDICT (ANY FINITE SR GIVES IT)
+    period_count = int(period_count_int_in)
+    skew_float, kurtosis_float = float(skew_float_in), float(kurtosis_float_in)
+    min_probability = float(config.RUNNER_DSR_MIN_PROBABILITY if min_probability_in is None else min_probability_in)
+    if period_count < 2 or not (math.isfinite(skew_float) and math.isfinite(kurtosis_float)) or not 0.5 < min_probability < 1.0:
+        return float("nan")
+    probability_of = lambda sharpe: get_deflated_sharpe_dict(sharpe, period_count, skew_float, kurtosis_float,
+                                                             trial_variance_float_in, design_count_int_in)["probability"]
+    expected_max_float = float(get_deflated_sharpe_dict(0.0, period_count, skew_float, kurtosis_float,
+                                                        trial_variance_float_in, design_count_int_in)["expected_max_sharpe"])
+    if not math.isfinite(expected_max_float):
+        return float("nan")
+    # THE QUADRATIC a SR^2 + b SR + c = 0
+    scale_float = _STANDARD_NORMAL.inv_cdf(min_probability) ** 2 / (period_count - 1)
+    a_float = 1.0 - scale_float * (kurtosis_float - 1.0) / 4.0
+    b_float = -2.0 * expected_max_float + scale_float * skew_float
+    c_float = expected_max_float ** 2 - scale_float
+    root_list = []
+    if abs(a_float) < 1e-15:
+        if b_float != 0:
+            root_list = [-c_float / b_float]
+    else:
+        discriminant_float = b_float ** 2 - 4.0 * a_float * c_float
+        if discriminant_float >= 0:
+            root_float = math.sqrt(discriminant_float)
+            root_list = [(-b_float - root_float) / (2.0 * a_float), (-b_float + root_float) / (2.0 * a_float)]
+    # THE SMALLEST VALID CROSSING, CONFIRMED BY THE FUNCTION ITSELF
+    for root in sorted(root for root in root_list if math.isfinite(root) and root >= expected_max_float):
+        denominator_float = 1.0 - skew_float * root + (kurtosis_float - 1.0) / 4.0 * root ** 2
+        if denominator_float <= 0:
+            continue
+        bar_float = float(root)
+        for _ in range(64):
+            if probability_of(bar_float) >= min_probability:
+                return bar_float
+            bar_float = math.nextafter(bar_float, math.inf)
+    return float("nan")
+
+
 # FUNCTION: QUARTERLY EXCESS RETURNS OF A PATH OVER BUY-AND-HOLD
 def get_quarter_excess_arr(strategy_return_pdf_in, buy_hold_return_pdf_in):
     """
@@ -657,6 +717,11 @@ def get_multiple_testing_verdict_dict(strategy_return_pdf_in, buy_hold_return_pd
     random_p_float = float(tail_dict["p"])
     random_threshold_float = alpha_float / design_count
     dsr_pass_bool = dsr_dict["probability"] >= float(config.RUNNER_DSR_MIN_PROBABILITY)
+    # THE DISTANCE TO THE BAR (B9 PART 2b; REPORTED ONLY): NaN WHEN THE DSR ITSELF IS UNDEFINED
+    bar_float = float("nan")
+    if math.isfinite(dsr_dict["expected_max_sharpe"]):
+        bar_float = get_bar_quarter_excess_sharpe_float(len(excess_arr), skew_float, kurtosis_float,
+                                                        used_variance_float, design_count)
     random_pass_bool = bool(tail_dict["pass_bool"])
     reference_field_dict = {}
     if v_reference_dict_in is not None:
@@ -673,6 +738,7 @@ def get_multiple_testing_verdict_dict(strategy_return_pdf_in, buy_hold_return_pd
             "trial_sharpe_design_count": used_design_count_int,
             "deflated_sharpe_probability": float(dsr_dict["probability"]),
             "deflated_sharpe_min": float(config.RUNNER_DSR_MIN_PROBABILITY),
+            "bar_quarter_excess_sharpe": bar_float,
             "expected_max_sharpe": dsr_dict["expected_max_sharpe"], "trial_sharpe_variance": dsr_dict["variance_used"],
             "trial_sharpe_variance_source_str": dsr_dict["variance_source_str"], "dsr_pass_bool": bool(dsr_pass_bool),
             "random_timing_p": random_p_float, "random_timing_p_max": random_threshold_float,

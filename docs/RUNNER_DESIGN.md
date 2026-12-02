@@ -98,7 +98,10 @@ plus the daily loop, the replay, the baselines and the look-ahead check. Design 
   after 15:59) in place of its weight: spells of non-base sessions keep their time of day and are placed at random with
   the same gap rule; an entry moved to a session where it does not map is skipped and counted
   (`random_timing_intraday_skip_count`). Constant exposure uses the bar-weighted mean weight (the weight held through
-  each minute bar). The report says so (`exposure_basis_str`, `constant_exposure_weight_basis_str`).
+  each minute bar). The report says so (`exposure_basis_str`, `constant_exposure_weight_basis_str`). Since B9 part 2b
+  (2026-12-02, review A6) the report's `baseline_dict` carries `random_timing_non_base_session_count`,
+  `random_timing_spell_count` and `random_timing_intraday_skip_count` (intraday reports only), and report.md prints
+  them in place of the daily switch count, which is constant for an intraday-only design.
 - **Look-ahead check.** Session cuts as before (their comparison also covers the intraday records). In addition, for
   each candidate, intraday cuts: the first call of each random cut session and up to 10 calls where it acted. At each,
   `intraday_truncation` (every later bar flat at the cut bar's close, later source rows dropped) and
@@ -234,7 +237,12 @@ Intraday stops driven by daily decisions (exp02) use daily mode with the trailin
   and appends every build to `judge/v_reference_log.csv`. In stage 1 it is built only at a reset, under STOP and
   just before `reset_records.py`, from the trial log about to be moved (each design's latest run); the reset leaves
   it in place, so the rerun that follows uses the same V throughout. From R6, rebuilds at milestones Nicolas sets. The report gives the source (`"reference"`), the reference's hash and built time, and the
-  live V and design count next to it. `holdout_evaluate.py` passes the same reference. A reset does not move
+  live V and design count next to it. `holdout_evaluate.py` passes the same reference. **Reported only (B9 part 2b,
+  2026-12-02):** `multiple_testing_dict.bar_quarter_excess_sharpe`, the smallest quarterly excess Sharpe ratio at or
+  above the expected maximum at which the deflated Sharpe probability reaches 0.95, with the path's quarters, skew and
+  kurtosis and the same V and N (`null` when undefined or unreachable); report.md prints it to 3 decimals with the
+  path's Sharpe ratio and the plain random-timing count (the registered draws at or above the path), and after an
+  early stop prints the random-timing p-value as a bound ("at least"). None of it changes a verdict or a grade. A reset does not move
   `judge/`. Limitation: the reference is a judgement frozen at one moment; designs added later do not change V until
   the next rebuild, by design.
   **The random-timing
@@ -397,6 +405,12 @@ Implemented 2026-10-21: `so.runner.run_holdout_dict`. The old replay path in `so
 (`run_holdout_evaluation`, `get_prior_only_result_dict`) was deleted on 2026-10-25 (drop 4):
 `scripts/holdout_evaluate.py` evaluates runner designs only, so the development result and the holdout result always
 come from one code path.
+
+The holdout rule (`docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 5; B9 part 2b, 2026-12-02): the holdout report
+carries `holdout_label_dict` (`confirmed` when the evaluation is valid, look-ahead pass and no undeclared source, and
+its total return after costs is strictly above buy-and-hold and strictly above constant exposure; `not confirmed`
+otherwise; `invalid` when not valid), a line under the verdict in report.md, and the evaluation's print. The development
+verdict in the same report cannot pass on one year and is not the holdout rule. No ledger column.
 
 ## What a new experiment writes
 

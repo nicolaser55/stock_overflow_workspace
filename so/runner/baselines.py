@@ -16,7 +16,7 @@ from so.runner.loop import run_engine_decisions_dict
 # IMPORT THE INTRADAY PATTERNS (R4c)
 from so.runner.intraday import (get_validated_time_tuple, get_intraday_pattern_list, get_base_pattern,
                                 get_random_pattern_list, get_pattern_decision_list, get_window_bar_map_dict,
-                                get_bar_weighted_mean_weight_float)
+                                get_bar_weighted_mean_weight_float, get_non_base_count_tuple)
 from so.core.reentry_simulation import get_window_session_idx_arr
 
 """
@@ -568,7 +568,11 @@ def get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only
     family_dict = get_random_family_stat_dict("random_timing", random_return_list, path_return)
     intraday_field_dict = {}
     if intraday_exposure_dict is not None:
+        # B9 PART 2b (REVIEW A6): WHAT THE DRAWS MOVE, REPORTED IN PLACE OF THE DAILY SWITCH COUNT
+        non_base_session_int, spell_int = get_non_base_count_tuple(intraday_exposure_dict["pattern_list"])
         intraday_field_dict = {"exposure_basis_str": "intraday_pattern",
+                               "random_timing_non_base_session_count": int(non_base_session_int),
+                               "random_timing_spell_count": int(spell_int),
                                "constant_exposure_weight_basis_str": "bar_weighted",
                                "intraday_time_list": list(intraday_exposure_dict["time_tuple"]),
                                "random_timing_base_pattern": list(intraday_exposure_dict["base_pattern"]),

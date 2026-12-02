@@ -996,6 +996,139 @@ def test_calendar_years_and_report_text():
     passed("calendar years (non-overlapping, ties, partial years) and the PASS / FAIL report text")
 
 
+# FUNCTION: THE DISTANCE TO THE BAR (B9 PART 2b; RULE 2026-12-02 A2)
+def test_bar_quarter_excess_sharpe():
+    """
+    The bar is where the deflated Sharpe probability reaches 0.95 (within 1e-9, and below it a hair under); NaN when
+    T < 2, when the moments are not finite, when 0.95 is unreachable, and in the verdict when the path's Sharpe is NaN
+    (JSON null). It never changes a pass.
+
+    Returns:
+        None
+    """
+    # SEVERAL T, SKEW, KURTOSIS, V AND N (N = 1 IS THE PROBABILISTIC SHARPE RATIO; A NaN V FALLS BACK TO 1 / T)
+    from so.core.multiple_testing import get_bar_quarter_excess_sharpe_float, get_deflated_sharpe_dict, get_multiple_testing_verdict_dict
+    from so.runner.verdict import get_json_value
+    v_float = 0.013139771685914705
+    for period_int, skew_float, kurtosis_float, variance_float, design_int in [
+            (42, 0.0, 3.0, v_float, 270), (42, -0.8, 6.0, v_float, 270), (42, 0.5, 2.5, v_float, 1),
+            (5, 0.0, 3.0, v_float, 270), (42, 0.0, 3.0, float("nan"), 270), (3, 0.0, 3.0, v_float, 270)]:
+        bar_float = get_bar_quarter_excess_sharpe_float(period_int, skew_float, kurtosis_float, variance_float, design_int)
+        assert np.isfinite(bar_float), (period_int, skew_float, kurtosis_float)
+        at_dict = get_deflated_sharpe_dict(bar_float, period_int, skew_float, kurtosis_float, variance_float, design_int)
+        below_dict = get_deflated_sharpe_dict(bar_float - 1e-9, period_int, skew_float, kurtosis_float, variance_float, design_int)
+        assert at_dict["probability"] >= 0.95 and abs(at_dict["probability"] - 0.95) < 1e-9, at_dict
+        assert below_dict["probability"] < 0.95 and bar_float >= at_dict["expected_max_sharpe"]
+    assert abs(get_bar_quarter_excess_sharpe_float(42, 0.0, 3.0, v_float, 270) - 0.6077) < 1e-3
+    # UNDEFINED AND UNREACHABLE: NaN (T = 10, SKEW -2, KURTOSIS 40: THE PROBABILITY LEVELS OFF NEAR 0.83)
+    assert np.isnan(get_bar_quarter_excess_sharpe_float(1, 0.0, 3.0, v_float, 270))
+    assert np.isnan(get_bar_quarter_excess_sharpe_float(42, float("nan"), 3.0, v_float, 270))
+    assert np.isnan(get_bar_quarter_excess_sharpe_float(10, -2.0, 40.0, v_float, 270))
+    assert get_deflated_sharpe_dict(50.0, 10, -2.0, 40.0, v_float, 270)["probability"] < 0.95
+    # IN THE VERDICT DICT: FINITE ON A NORMAL PATH, NaN (JSON null) WHEN THE PATH'S SHARPE IS NaN (CONSTANT EXCESS)
+    empty_log_str = os.path.join(TEMP_ROOT_STR, "bar_trial_log.csv")
+    flat_pdf = get_month_return_pdf("2010-01-01", [0.0] * 36)
+    noisy_pdf = get_month_return_pdf("2010-01-01", list(np.random.default_rng(3).normal(0.002, 0.01, 36)))
+    noisy_dict = get_multiple_testing_verdict_dict(noisy_pdf, flat_pdf, 0.1, [0.0] * 100, empty_log_str, [])
+    assert np.isfinite(noisy_dict["bar_quarter_excess_sharpe"])
+    assert noisy_dict["bar_quarter_excess_sharpe"] == get_bar_quarter_excess_sharpe_float(
+        noisy_dict["quarter_count"], noisy_dict["quarter_excess_skew"], noisy_dict["quarter_excess_kurtosis"],
+        noisy_dict["trial_sharpe_variance"], noisy_dict["design_count"])
+    constant_dict = get_multiple_testing_verdict_dict(get_month_return_pdf("2010-01-01", [0.01] * 36), flat_pdf, 0.1,
+                                                      [0.0] * 100, empty_log_str, [])
+    assert np.isnan(constant_dict["bar_quarter_excess_sharpe"])
+    assert get_json_value(constant_dict)["bar_quarter_excess_sharpe"] is None
+    passed("distance to the bar: probability 0.95 at the bar and below just under it; NaN when undefined or unreachable")
+
+
+# FUNCTION: THE report.md LINES OF B9 PART 2b (RULE 2026-12-02 A2)
+def test_report_bound_count_bar_and_intraday_lines():
+    """
+    The p-value says "at least" only after an early stop; the plain count is the registered draws at or above the
+    tail's path return; the bar line shows 3 decimals; a daily report keeps the switch count and has no intraday field,
+    an intraday report shows non-base sessions and spells and carries the three fields.
+
+    Returns:
+        None
+    """
+    # A FAILING VERDICT WITH 40 OF 100 DRAWS AT OR ABOVE THE PATH (PATH RETURN 0.6; DRAWS 0.0 ... 0.99)
+    from so.runner.verdict import (get_runner_verdict_dict, get_report_payload_dict, get_report_markdown_str,
+                                   get_registered_at_or_above_tuple, get_json_value, INTRADAY_REPORT_KEY_LIST)
+    empty_log_str = os.path.join(TEMP_ROOT_STR, "report_lines_trial_log.csv")
+    date_list = list(pd.bdate_range("2010-01-04", "2014-12-31").date)
+    buy_hold_pdf = pd.DataFrame({"date": date_list, "daily_return": np.full(len(date_list), 0.0002)})
+    rng = np.random.default_rng(7)
+    strategy_pdf = pd.DataFrame({"date": date_list, "daily_return": 0.0002 + rng.normal(0.0, 0.003, len(date_list))})
+    baseline_dict = get_hand_baseline_dict(-0.5, 0.0, 100)
+    baseline_dict["random_timing_return_list"] = [index_int / 100 for index_int in range(100)]
+    verdict_dict = get_runner_verdict_dict(strategy_pdf, buy_hold_pdf, baseline_dict, LOOK_AHEAD_PASS_STR,
+                                           trial_log_path_str_in=empty_log_str, legacy_path_list_in=[])
+    report_dict = get_report_payload_dict(verdict_dict)
+    for key_str in INTRADAY_REPORT_KEY_LIST:
+        assert key_str not in report_dict["baseline_dict"]
+    tail_dict = report_dict["multiple_testing_dict"]["random_timing_tail_dict"]
+    tail_dict["path_return_used"] = 0.6
+    assert get_registered_at_or_above_tuple(report_dict["multiple_testing_dict"], report_dict["baseline_dict"]) == (40, 100)
+    markdown_str = get_report_markdown_str(report_dict)
+    assert "Random-timing p-value at least" not in markdown_str and "switches): path above" in markdown_str
+    assert "plain random-timing count: 40 of 100 registered draws at or above the path (plain p (k + 1) / (draws + 1) = 0.41)" in markdown_str
+    bar_float = report_dict["multiple_testing_dict"]["bar_quarter_excess_sharpe"]
+    assert np.isfinite(bar_float) and f"bar {bar_float:.3f} (the Sharpe at which" in markdown_str
+    assert re.search(r"Distance to the bar \(reported only; changes no verdict or grade\): path quarterly excess Sharpe "
+                     r"-?\d+\.\d{3}, bar \d+\.\d{3} ", markdown_str)
+    # AFTER AN EARLY STOP: A BOUND; THE SAME TEXT FROM THE JSON FORM (NaN AS null)
+    tail_dict["stopped_early_bool"] = True
+    markdown_str = get_report_markdown_str(report_dict)
+    assert "Random-timing p-value at least " in markdown_str and "(stopped early: a bound, not an estimate)" in markdown_str
+    json_report_dict = get_json_value(report_dict)
+    json_report_dict["multiple_testing_dict"]["bar_quarter_excess_sharpe"] = None
+    assert "bar n/a (undefined or unreachable)" in get_report_markdown_str(json_report_dict)
+    # AN INTRADAY BASELINE: THE THREE COUNTS IN THE REPORT AND IN ITS LINE
+    intraday_baseline_dict = {**baseline_dict, "random_timing_non_base_session_count": 37,
+                              "random_timing_spell_count": 12, "random_timing_intraday_skip_count": 2,
+                              "random_timing_base_pattern": [1.0, 1.0]}
+    intraday_dict = get_report_payload_dict(get_runner_verdict_dict(
+        strategy_pdf, buy_hold_pdf, intraday_baseline_dict, LOOK_AHEAD_PASS_STR, trial_log_path_str_in=empty_log_str,
+        legacy_path_list_in=[]))
+    assert {key_str: intraday_dict["baseline_dict"][key_str] for key_str in INTRADAY_REPORT_KEY_LIST} == {
+        "random_timing_non_base_session_count": 37, "random_timing_spell_count": 12, "random_timing_intraday_skip_count": 2}
+    assert "random_timing_base_pattern" not in intraday_dict["baseline_dict"]
+    intraday_markdown_str = get_report_markdown_str(intraday_dict)
+    assert "path has 37 non-base sessions in 12 spells; 2 draw entries could not be placed (skipped)" in intraday_markdown_str
+    assert "switches): path above" not in intraday_markdown_str
+    passed("report lines: p-value bound only after an early stop, plain count, bar to 3 decimals, intraday counts")
+
+
+# FUNCTION: THE HOLDOUT LABEL (B9 PART 2b; RULE 2026-12-02 A2)
+def test_holdout_label():
+    """
+    Confirmed only when valid (look-ahead pass, no undeclared source) and strictly above buy-and-hold and constant
+    exposure; invalid when the look-ahead failed or is pending or a source was undeclared.
+
+    Returns:
+        None
+    """
+    # EVERY CASE
+    from so.runner.verdict import get_holdout_label_dict, get_holdout_label_line_str
+    above_dict, below_dict = {"pass_bool": True}, {"pass_bool": False}
+    constant_above_dict, constant_below_dict = {"constant_pass_bool": True}, {"constant_pass_bool": False}
+    assert get_holdout_label_dict(LOOK_AHEAD_PASS_STR, False, above_dict, constant_above_dict)["label_str"] == "confirmed"
+    assert get_holdout_label_dict(LOOK_AHEAD_PASS_STR, False, below_dict, constant_above_dict)["label_str"] == "not confirmed"
+    assert get_holdout_label_dict(LOOK_AHEAD_PASS_STR, False, above_dict, constant_below_dict)["label_str"] == "not confirmed"
+    assert get_holdout_label_dict(LOOK_AHEAD_PASS_STR, False, below_dict, constant_below_dict)["label_str"] == "not confirmed"
+    for status_str, undeclared_bool in [(LOOK_AHEAD_FAIL_STR, False), (LOOK_AHEAD_PENDING_STR, False), (LOOK_AHEAD_PASS_STR, True)]:
+        label_dict = get_holdout_label_dict(status_str, undeclared_bool, above_dict, constant_above_dict)
+        assert label_dict["label_str"] == "invalid" and not label_dict["valid_bool"], (status_str, undeclared_bool)
+    label_dict = get_holdout_label_dict(LOOK_AHEAD_PASS_STR, False, above_dict, constant_below_dict)
+    assert set(label_dict) == {"label_str", "valid_bool", "return_above_buy_hold_bool", "above_constant_exposure_bool", "rule_str"}
+    assert label_dict["return_above_buy_hold_bool"] and not label_dict["above_constant_exposure_bool"]
+    line_str = get_holdout_label_line_str(label_dict)
+    assert line_str.startswith("Holdout rule: NOT CONFIRMED (valid: yes; total return above buy-and-hold after costs: yes; "
+                               "above constant exposure: no). Rule (docs/STAGE1_RESEARCH_PLAN.md section 1.1 point 5)")
+    assert get_holdout_label_dict(LOOK_AHEAD_PENDING_STR, True)["label_str"] == "invalid"
+    passed("holdout label: confirmed only when valid and above buy-and-hold and constant exposure; invalid otherwise")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE A TEMPORARY FOLDER THIS FILE CREATED
@@ -1006,6 +1139,9 @@ if __name__ == "__main__":
         test_pass_needs_every_part()
         test_calendar_years_and_report_text()
         test_multiple_testing_parts()
+        test_bar_quarter_excess_sharpe()
+        test_report_bound_count_bar_and_intraday_lines()
+        test_holdout_label()
         test_v_reference()
         test_random_timing_tail_count()
         test_baselines_reproducible_and_constant_one_equals_buy_hold()

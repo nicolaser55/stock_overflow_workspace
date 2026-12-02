@@ -122,3 +122,7 @@ if __name__ == "__main__":
     if row_dict["status"] == "valid":
         print(f"total return {row_dict['total_return']} vs buy-and-hold {row_dict['buy_hold_total_return']} "
               f"(primary_pass={row_dict['primary_pass']})")
+    # THE HOLDOUT LABEL (B9 PART 2b; docs/STAGE1_RESEARCH_PLAN.md SECTION 1.1 POINT 5): THE RULE, NOT THE DEVELOPMENT VERDICT
+    from so.runner.verdict import get_holdout_label_line_str
+    if result_dict.get("holdout_label_dict"):
+        print(get_holdout_label_line_str(result_dict["holdout_label_dict"]))

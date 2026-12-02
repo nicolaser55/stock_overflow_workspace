@@ -51,7 +51,7 @@ from so.runner.loop import DailyLoop, get_stream_loop, fill_bar_buffer_through_d
 from so.runner.view import get_sliced_bar_array_dict
 from so.runner.intraday import (INTRADAY_LIST_KEY_STR, get_validated_time_tuple, get_stream_intraday_time_tuple,
                                 get_session_call_list, get_intraday_pattern_list, get_random_pattern_list,
-                                get_pattern_equal_bool, get_base_pattern)
+                                get_pattern_equal_bool, get_base_pattern, get_non_base_count_tuple)
 from so.runner.baselines import get_runner_baseline_dict
 from so.runner.lookahead import INTRADAY_KIND_STR_LIST, KIND_STR_LIST, get_decision_equal_bool
 from synthetic_data import get_synthetic_ohlcv_pdf
@@ -391,6 +391,15 @@ def test_development_run_baselines_and_resume():
     assert baseline_dict["exposure_basis_str"] == "intraday_pattern"
     assert baseline_dict["constant_exposure_weight_basis_str"] == "bar_weighted"
     assert isinstance(baseline_dict["random_timing_intraday_skip_count"], int)
+    # B9 PART 2b (REVIEW A6): THE THREE COUNTS REACH report.json AND report.md OF AN INTRADAY RUN
+    assert baseline_dict["random_timing_non_base_session_count"] >= baseline_dict["random_timing_spell_count"] >= 0
+    report_baseline_dict = clean_dict["report_dict"]["baseline_dict"]
+    for key_str in ("random_timing_non_base_session_count", "random_timing_spell_count", "random_timing_intraday_skip_count"):
+        assert report_baseline_dict[key_str] == baseline_dict[key_str], key_str
+    with open(os.path.join(clean_dict["run_folder_str"], "report.md"), encoding="utf-8") as md_file:
+        md_str = md_file.read()
+    assert (f"path has {baseline_dict['random_timing_non_base_session_count']} non-base sessions in "
+            f"{baseline_dict['random_timing_spell_count']} spells") in md_str and "switches): path above" not in md_str
     assert len(baseline_dict["random_timing_return_list"]) == 4
     # THE PRIOR-ONLY PATH CARRIES THE INTRADAY RECORDS AND REPLAYS STRICTLY
     prior_list = clean_dict["prior_only_dict"]["decision_dict_list"]
@@ -433,6 +442,10 @@ def test_pattern_random_timing():
             assert sum(get_pattern_equal_bool(item, pattern) for item in random_list) == sum(get_pattern_equal_bool(item, pattern) for item in pattern_list)
         spell_pos = [idx for idx, item in enumerate(random_list) if get_pattern_equal_bool(item, cash_pattern)][0]
         assert get_pattern_equal_bool(random_list[spell_pos + 1], (0.0, 0.0, 1.0)), "a two-session spell was split"
+    # B9 PART 2b (REVIEW A6): 4 NON-BASE SESSIONS IN 3 SPELLS (THE TRAILING EXIT IS A SPELL OF ITS OWN); NONE, NO SESSIONS
+    assert get_non_base_count_tuple(pattern_list) == (4, 3)
+    assert get_non_base_count_tuple([base_pattern] * 5) == (0, 0) and get_non_base_count_tuple([]) == (0, 0)
+    assert get_non_base_count_tuple([exit_pattern] + [base_pattern] * 4 + [exit_pattern, cash_pattern]) == (3, 2)
     # THE PATTERNS OF RECORDED DECISIONS (KEEP CARRIES)
     decision_list = [{"target_weight": 1.0, INTRADAY_LIST_KEY_STR: (("12:00", float("nan")), ("15:30", 0.0))},
                      {"target_weight": float("nan"), INTRADAY_LIST_KEY_STR: (("12:00", float("nan")),)},

@@ -49,7 +49,9 @@ Taken before any design has passed the verdict. They are not amended after a res
    plain random-timing count (draws at or above the path, of the registered draws) and consistency.
 3. **A reported-only distance to the bar** in every report: the path's quarterly excess Sharpe ratio, the bar it was
    compared with, and the plain random-timing count. It changes no verdict and no grade; the grade file keeps its
-   no-digits rule. Not built yet (roadmap: the judge pull request before the agents).
+   no-digits rule. Built in B9 part 2b (2026-12-02): `multiple_testing_dict.bar_quarter_excess_sharpe`, the smallest
+   quarterly excess Sharpe ratio at which the deflated Sharpe probability reaches 0.95 with the path's quarters, skew
+   and kurtosis and the verdict's V and N (`null` when undefined or unreachable), and one report.md line.
 4. **A lower tier, "candidate for a small live test"** (decided 2026-11-17, before any result reached it; project doc
    `claude/RULE_2026-11-17_lower_tier.md`). Never called a pass; the full verdict stays the only pass; not part of the
    judge, not in the grades and not shown to agents. Nicolas reads it from `report.md` / `report.json`. A frozen design
@@ -77,7 +79,8 @@ Taken before any design has passed the verdict. They are not amended after a res
    dropped; there is no second evaluation of it, or of a version derived from it after the result. A design with no
    edge beats buy-and-hold in a given year about half the time, so a confirmation means "not contradicted by new
    data"; a failure is the more informative outcome. The holdout report still applies the development verdict, which
-   cannot pass on one year (consistency needs 24 decisive windows); its own label is to be built (roadmap).
+   cannot pass on one year (consistency needs 24 decisive windows); its own label (`holdout_label_dict`: confirmed,
+   not confirmed or invalid) is in the holdout report and the evaluation's print since B9 part 2b (2026-12-02).
 6. **Other indices confirm; they do not search.** A design that reaches the lower tier or passes is tested frozen,
    without re-tuning, on similar indices (QQQ, IWM and others). No "any stock" support is built until a second symbol
    is actually needed; experiments come first.
