@@ -517,6 +517,19 @@ those items are ticked here with where they live. The Windows-era wording is in 
 9. **Reviewed memory (Nicolas, 2026-12-02):** the agents become more efficient by proposing knowledge that Nicolas
    merges (design section 8): the map, the coder's component catalog and lessons, the planner's lessons. Stage 1, not
    R9.
+10. **The planner's brief and the coder's data dictionary (Nicolas, 2026-12-02, fourth R5 pull request; recorded in
+   `claude/DECISIONS_2026-12-02_r5_pr4.md`, project docs):** the brief is generated on so-vm by Nicolas
+   (`vm/so_brief.py`, a dry run with a diff and a hash, then `--apply --expect-hash`) from the repository and the
+   runner's records, and is not kept in git. Our numbers stay out of the planner's copy of the idea list through
+   nicolas-only blocks in `docs/IDEA_LIST.md`, an allow-list of the idea-entry fields and a scan that stops the build;
+   Nicolas reads the diff before installing. `RUNS.md` lists every graded run (no rejected jobs), one block per
+   experiment and protocol version with the latest run as the record and the reruns under it; failed parts use the
+   fixed sentences of `so/runner/grade.py`. **Published effect sizes may reach the planner** with their citation, sample
+   period and out-of-sample status (the overlap with our span is flagged), except figures from samples that run past
+   2024; never a number we computed. The planner's lessons live only in the brief (`PLANNER_LESSONS.md`, edited by
+   Nicolas). Refresh: by hand after each records pull request and each graded run. The data dictionary
+   (`docs/agents/DATA_DICTIONARY.md`, a separate pull request) is written by hand from the code, prints coverage and
+   development-span dates, lists ordinary columns one by one and families of columns as a pattern.
 
 **Items:**
 - [x] **Code-running agents have no general internet** (only GitHub through the push helper; a "protect the results"
@@ -543,10 +556,11 @@ those items are ticked here with where they live. The Windows-era wording is in 
   decision 5 done in the third R5 pull request (the "Designed by:" line in the template, `records/designing_models.csv`,
   the check in `scripts/check_experiment_ready.py` with its test; not in CI's lint, which cannot read the trial log);
   the manifest field later (a judge pull request).
-- [ ] **A numbers-free brief for the planner** (review 2026-11-04, point C): the idea list without numbers, the family
-  ledger (`records/family_ledger.csv`) and the failed parts of every graded run (decision 4), kept in the repository and
-  copied into `/home/so_planner/planner/brief`. `docs/STAGE1_RESEARCH_PLAN.md`, this roadmap and the results-log rows
-  stay Nicolas's records.
+- [~] **A numbers-free brief for the planner** (review 2026-11-04, point C): the idea list without numbers, the family
+  ledger (`records/family_ledger.csv`) and the failed parts of every graded run (decision 4), built on so-vm into
+  `/home/so_planner/planner/brief` by `vm/so_brief.py` (decision 10; fourth R5 pull request, with the nicolas-only
+  blocks in `docs/IDEA_LIST.md` and a test in `tests/test_tools.py`). Left: the first build and install by Nicolas.
+  `docs/STAGE1_RESEARCH_PLAN.md`, this roadmap and the results-log rows stay Nicolas's records.
 - [ ] **A data dictionary for the blind coder:** the columns, types and availability clocks of every registered source,
   without values (the coder cannot read the data folder).
 - [ ] **Ready-made components and short documentation** (Nicolas, 2026-12-02): shared helpers and a catalog of them, so
@@ -568,9 +582,10 @@ those items are ticked here with where they live. The Windows-era wording is in 
 - [~] **Reviewed memory** (decision 9; design section 8; moved here from R9 "Lessons and failure log"): the map
   `docs/agents/MAP.md`, the skeletons of `docs/agents/COMPONENT_CATALOG.md` and `docs/agents/CODER_LESSONS.md`, and
   the rules that every pull request ends with a "Lessons" section (third R5 pull request). Left: the catalog's entries
-  with the components work; the planner's lessons file with the brief (PR4); a usage baseline from the bake-off.
-- [ ] The VM backup also saves the plans (`/home/so_planner/planner/plans`, `/srv/so/plans`): `vm/backup/sources.txt`
-  and `install_backup.sh` again (small; with the next `vm/` pull request).
+  with the components work; a usage baseline from the bake-off. The planner's lessons file is created empty by the
+  first brief build (`PLANNER_LESSONS.md`, decision 10).
+- [~] The VM backup also saves the plans and the brief (`/home/so_planner/planner`, `/srv/so/plans`):
+  `vm/backup/sources.txt` (fourth R5 pull request); left: `install_backup.sh --apply` again on so-vm.
 - [ ] **Bake-off on synthetic data** (proposal 2026-10-29 section 6, reduced): one reuse task and one new-module task
   with Claude Code as so_agent, on a scratch branch that is never queued; it measures the work against the plan's usage
   limits and the fidelity to the plan before the first supervised cycle.
