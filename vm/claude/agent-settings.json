@@ -1,0 +1,19 @@
+{
+  "model": "claude-sonnet-5-5",
+  "permissions": {
+    "allow": [
+      "Bash",
+      "Read",
+      "Edit",
+      "NotebookEdit"
+    ],
+    "deny": [
+      "Edit(//home/so_agent/.claude/**)"
+    ]
+  },
+  "env": {
+    "HTTPS_PROXY": "http://127.0.0.1:3131",
+    "HTTP_PROXY": "http://127.0.0.1:3131",
+    "NO_PROXY": "127.0.0.1,localhost"
+  }
+}

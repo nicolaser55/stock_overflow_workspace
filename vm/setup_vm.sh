@@ -36,11 +36,12 @@
 #       receiver /usr/local/lib/so/so-host-status and so_host's key file (root-owned, outside its home).
 #    7. Python: uv (pinned, hash-checked) installs CPython 3.12.0 into /opt/so/python; the venv /opt/so/venvs/main gets
 #       requirements/venv_main_hashes_linux.txt with --require-hashes --no-deps.
-#    8. The allow-list proxies (so-proxy@planner, so-proxy@git) and the local mail relay (Postfix).
+#    8. The allow-list proxies (so-proxy@planner, so-proxy@git, so-proxy@agent) and the local mail relay (Postfix).
 #    9. No DNS and no tailscaled socket for the service accounts; then the nftables egress table.
 #   10. git: the mirror, the agent's inbox, the push helper and its sudo rule, the runner clone (core.autocrlf true)
 #       and the agent clone.
-#   11. Claude Code for so_planner (signed apt repository, pinned and held) and its managed settings.
+#   11. Claude Code for so_planner and so_agent (signed apt repository, pinned and held): the managed settings both
+#       share, and each account's own settings in a root-owned file it cannot replace (2026-12-02, roadmap R5).
 #   12. needrestart rule, the runner service (installed; its enabled state kept) and /etc/so/runner.env (with the
 #       job timeout of 48 hours, decision 1 of 2026-11-24).
 #   13. vm/check_vm_access.sh.
@@ -377,7 +378,7 @@ fi
 # -------------------------------------------------------------------------------------------------------------------
 step "8. Allow-list proxies and the mail relay"
 install -d -m 755 -o root -g root /etc/so/proxy
-for name_str in planner git; do
+for name_str in planner git agent; do
     install -m 644 -o root -g root "$VM_DIR/proxy/$name_str.conf" "/etc/so/proxy/$name_str.conf"
     install -m 644 -o root -g root "$VM_DIR/proxy/$name_str.allow" "/etc/so/proxy/$name_str.allow"
 done
@@ -404,12 +405,13 @@ wait_port() {
     { journalctl -u "$unit_str" --no-pager -n 30 2>&1 || true; } | sed 's/^/      /' || true
     die "$unit_str is not listening on 127.0.0.1:$port_str"
 }
-for name_str in planner git; do
+for name_str in planner git agent; do
     systemctl enable --quiet "so-proxy@$name_str.service"
     systemctl restart "so-proxy@$name_str.service"
 done
 wait_port 3129 so-proxy@planner.service
 wait_port 3130 so-proxy@git.service
+wait_port 3131 so-proxy@agent.service
 # Postfix: our own main.cf; the recipient list and the relay login are written here, never kept in the repository
 [ -f /etc/ssl/private/ssl-cert-snakeoil.key ] || make-ssl-cert generate-default-snakeoil
 if [ "$CI_MODE" -eq 1 ]; then relay_host=""; sasl_enable=no; tls_level=may
@@ -434,7 +436,7 @@ postfix check
 systemctl enable --quiet postfix.service
 systemctl restart postfix.service
 wait_port 25 postfix.service
-info "proxies so-proxy@planner (3129) and so-proxy@git (3130) running; postfix relay ${relay_host:-none (CI)} for $MAIL_TO"
+info "proxies so-proxy@planner (3129), so-proxy@git (3130) and so-proxy@agent (3131) running; postfix relay ${relay_host:-none (CI)} for $MAIL_TO"
 
 # -------------------------------------------------------------------------------------------------------------------
 step "9. No DNS and no tailscaled socket for the service accounts; nftables egress"
@@ -535,7 +537,7 @@ info "mirror main $main_commit; runner clone at $(as_user so_runner git -C "$RUN
 [ -s /etc/so/git/agent_token ] && info "agent token present" || info "agent token not installed yet (/etc/so/git/agent_token)"
 
 # -------------------------------------------------------------------------------------------------------------------
-step "11. Claude Code $CLAUDE_CODE_VERSION for so_planner"
+step "11. Claude Code $CLAUDE_CODE_VERSION for so_planner and so_agent"
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://downloads.claude.ai/keys/claude-code.asc -o /etc/apt/keyrings/claude-code.asc.new
 # (no early exit in awk: with pipefail, a writer cut off by SIGPIPE would end the script with code 141)
@@ -554,16 +556,30 @@ esac
 apt-mark hold claude-code >/dev/null
 install -d -m 755 -o root -g root /etc/claude-code
 install -m 644 -o root -g root "$VM_DIR/claude/managed-settings.json" /etc/claude-code/managed-settings.json
-# The planner cannot replace its own settings files: root-owned files in root-owned sticky folders it can write to
-for dir_str in /home/so_planner/.claude "$PLANNER_DIR/.claude"; do
-    install -d -m 1770 -o root -g so_planner "$dir_str"
-    chown root:so_planner "$dir_str" && chmod 1770 "$dir_str"
+# The managed file is one for the whole machine (what both agents share: no web tools, no connectors, no MCP servers,
+# no bypass mode, the allowed models). Each account's own rules, model and proxy are in its user settings file
+# (vm/claude/planner-settings.json, vm/claude/agent-settings.json; 2026-12-02): deny rules from any level apply, so the
+# planner's "no shell" holds. Neither agent can replace its own settings files: root-owned files in root-owned sticky
+# folders the account can write to (Claude Code keeps its sign-in and session files there).
+# so_claude_dir <folder> <group> [<settings.json source>]: the folder, settings.json (from the source, or {} when none
+# is given and the file is missing or not root's) and settings.local.json ({}), all root-owned
+so_claude_dir() {
+    local dir_str="$1" group_str="$2" source_str="${3:-}" file_str
+    install -d -m 1770 -o root -g "$group_str" "$dir_str"
+    chown "root:$group_str" "$dir_str" && chmod 1770 "$dir_str"
+    if [ -n "$source_str" ]; then
+        install -m 644 -o root -g root "$source_str" "$dir_str/settings.json"
+    fi
     for file_str in settings.json settings.local.json; do
         [ -f "$dir_str/$file_str" ] && [ "$(stat -c %U "$dir_str/$file_str")" = "root" ] \
             || { echo '{}' > "$dir_str/$file_str"; chown root:root "$dir_str/$file_str"; chmod 644 "$dir_str/$file_str"; }
     done
-done
-info "$(claude --version 2>/dev/null | awk 'NR == 1') (held); managed settings in /etc/claude-code/managed-settings.json"
+}
+so_claude_dir /home/so_planner/.claude so_planner "$VM_DIR/claude/planner-settings.json"
+so_claude_dir "$PLANNER_DIR/.claude" so_planner
+so_claude_dir /home/so_agent/.claude so_agent "$VM_DIR/claude/agent-settings.json"
+info "$(claude --version 2>/dev/null | awk 'NR == 1') (held); managed settings in /etc/claude-code/managed-settings.json;" \
+     "user settings: so_planner (Opus 5.5, proxy 3129), so_agent (Sonnet 5.5, proxy 3131)"
 
 # -------------------------------------------------------------------------------------------------------------------
 step "12. needrestart, the runner service (state kept), runner.env"

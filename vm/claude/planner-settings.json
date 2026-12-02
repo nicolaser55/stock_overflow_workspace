@@ -1,0 +1,25 @@
+{
+  "model": "claude-opus-5-5",
+  "permissions": {
+    "allow": [
+      "Read(//home/so_planner/planner/brief/**)",
+      "Read(//home/so_planner/planner/plans/**)",
+      "Read(//srv/so/data/store04_experiments/visible/grades/**)",
+      "Read(//srv/so/data/store04_experiments/visible/state.json)",
+      "Read(//srv/so/data/control/**)",
+      "Edit(//home/so_planner/planner/plans/**)"
+    ],
+    "deny": [
+      "Bash",
+      "Monitor",
+      "NotebookEdit",
+      "Edit(//home/so_planner/.claude/**)",
+      "Edit(//home/so_planner/planner/.claude/**)",
+      "Edit(//home/so_planner/planner/brief/**)"
+    ]
+  },
+  "env": {
+    "HTTPS_PROXY": "http://127.0.0.1:3129",
+    "HTTP_PROXY": "http://127.0.0.1:3129"
+  }
+}

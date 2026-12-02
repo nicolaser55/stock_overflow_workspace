@@ -5,7 +5,8 @@
 # nftables. Never restart or stop nftables on this VM (it flushes Tailscale's rules, gotcha #96).
 #
 #   so_runner   only the local mail relay, 127.0.0.1:25 (design code runs as so_runner: no internet, no DNS)
-#   so_agent    the VM's own loopback only, except the mail relay, the two proxies and the DNS stub; no internet
+#   so_agent    the VM's own loopback only (its proxy 127.0.0.1:3131 included: the four Anthropic hosts, 2026-12-02),
+#               except the mail relay, the planner's and git's proxies and the DNS stub; no internet
 #   so_planner  only its proxy, 127.0.0.1:3129 (allow-list: the four Anthropic hosts)
 #   so_git      only its proxy, 127.0.0.1:3130 (allow-list: github.com, api.github.com)
 #   tinyproxy   DNS through the local stub, and TCP 443 to public addresses

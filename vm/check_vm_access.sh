@@ -316,6 +316,7 @@ tcp refused so_runner 10.0.2.2 445 "VirtualBox host"
 tcp refused so_runner 100.100.100.100 80 "tailnet"
 tcp refused so_runner 192.168.10.1 80 "LAN"
 tcp refused so_runner 127.0.0.1 3129 "planner proxy"
+tcp refused so_runner 127.0.0.1 3131 "agent proxy"
 tcp refused so_runner 127.0.0.1 22 "loopback ssh"
 tcp refused so_agent 127.0.0.1 25 "mail relay"
 tcp refused so_agent 127.0.0.1 3129 "planner proxy"
@@ -325,8 +326,15 @@ tcp refused so_agent 10.0.2.2 445 "VirtualBox host"
 tcp refused so_agent 100.100.100.100 80 "tailnet"
 tcp allowed so_agent 127.0.0.1 22 "own loopback (Cursor's forward)"
 https refused so_agent https://github.com/ - "github.com direct"
+https refused so_agent https://api.anthropic.com/ - "api.anthropic.com direct"
+https allowed so_agent https://api.anthropic.com/ http://127.0.0.1:3131 "api.anthropic.com through its proxy"
+https allowed so_agent https://platform.claude.com/ http://127.0.0.1:3131 "platform.claude.com through its proxy"
+https refused so_agent https://example.com/ http://127.0.0.1:3131 "example.com through its proxy"
+https refused so_agent https://github.com/ http://127.0.0.1:3131 "github.com through its proxy"
+https refused so_agent https://pypi.org/ http://127.0.0.1:3131 "pypi.org through its proxy"
 tcp refused so_planner 127.0.0.1 25 "mail relay"
 tcp refused so_planner 127.0.0.1 3130 "git proxy"
+tcp refused so_planner 127.0.0.1 3131 "agent proxy"
 tcp refused so_planner 1.1.1.1 443 "internet"
 https allowed so_planner https://api.anthropic.com/ http://127.0.0.1:3129 "api.anthropic.com through its proxy"
 https allowed so_planner https://platform.claude.com/ http://127.0.0.1:3129 "platform.claude.com through its proxy"
@@ -339,7 +347,9 @@ https refused so_git https://raw.githubusercontent.com/ http://127.0.0.1:3130 "r
 https refused so_git https://pypi.org/ http://127.0.0.1:3130 "pypi.org through its proxy"
 https refused so_git https://github.com/ - "github.com direct"
 tcp refused so_git 127.0.0.1 3129 "planner proxy"
+tcp refused so_git 127.0.0.1 3131 "agent proxy"
 tcp refused so_host 1.1.1.1 443 "internet"
+tcp refused so_host 127.0.0.1 3131 "agent proxy"
 tcp refused so_host 127.0.0.1 25 "mail relay"
 tcp refused so_host 127.0.0.1 22 "loopback ssh"
 tcp refused so_host 100.100.100.100 80 "tailnet"
@@ -541,20 +551,53 @@ else
     fi
 fi
 
-section "Claude Code (planner)"
+section "Claude Code (planner and coder)"
 claude_version_str="$(claude --version 2>/dev/null | awk '{print $1}')"
 [ "$claude_version_str" = "$CLAUDE_CODE_VERSION" ] && ok "claude $claude_version_str" || fail "claude is '$claude_version_str', expected $CLAUDE_CODE_VERSION"
 apt-mark showhold | grep -qx claude-code && ok "claude-code held" || fail "claude-code is not held"
 settings_str=/etc/claude-code/managed-settings.json
 [ "$(stat -c '%U %a' $settings_str 2>/dev/null)" = "root 644" ] && ok "managed settings root-owned, 0644" || fail "managed settings: $(stat -c '%U %a' $settings_str 2>&1)"
-expect allowed so_planner read:$settings_str "managed settings"
-expect denied so_planner write:/etc/claude-code "managed settings folder"
-cmp -s $settings_str "$REPO_DIR/vm/claude/managed-settings.json" && ok "managed settings equal vm/claude/managed-settings.json" || fail "managed settings differ from the repository"
-for file_str in /home/so_planner/.claude/settings.json $PLANNER_DIR/.claude/settings.json; do
-    [ "$(stat -c %U "$file_str" 2>/dev/null)" = "root" ] && ok "$file_str root-owned" || fail "$file_str is not root-owned"
-    as_user so_planner sh -c 'mv "$1" "$1.x"' sh "$file_str" 2>/dev/null && { mv "$file_str.x" "$file_str"; fail "so_planner can replace $file_str"; } \
-        || ok "so_planner cannot replace $file_str"
+for user_str in so_planner so_agent; do
+    expect allowed $user_str read:$settings_str "managed settings"
+    expect denied $user_str write:/etc/claude-code "managed settings folder"
 done
+cmp -s $settings_str "$REPO_DIR/vm/claude/managed-settings.json" && ok "managed settings equal vm/claude/managed-settings.json" || fail "managed settings differ from the repository"
+# What both agents share (2026-12-02): no web tools, no bypass mode, only managed hooks and MCP servers, no connectors
+if python3 -I - "$settings_str" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+p = s.get("permissions", {})
+ok = ("WebSearch" in p.get("deny", []) and "WebFetch" in p.get("deny", [])
+      and p.get("disableBypassPermissionsMode") == "disable" and s.get("allowManagedHooksOnly") is True
+      and s.get("allowManagedMcpServersOnly") is True and s.get("allowedMcpServers") == []
+      and s.get("disableClaudeAiConnectors") is True and "HTTPS_PROXY" not in s.get("env", {}))
+sys.exit(0 if ok else 1)
+PY
+then ok "managed settings: WebSearch and WebFetch denied, bypass mode off, no hooks, MCP servers or connectors of the agents' own"
+else fail "managed settings lack a shared restriction (web tools, bypass mode, hooks, MCP servers, connectors) or set a proxy"
+fi
+# Each account's own settings: root-owned, equal to the repository, not replaceable by the account
+for pair_str in "so_planner:/home/so_planner/.claude/settings.json:planner-settings.json" \
+                "so_planner:$PLANNER_DIR/.claude/settings.json:" "so_agent:/home/so_agent/.claude/settings.json:agent-settings.json"; do
+    user_str="${pair_str%%:*}"; rest_str="${pair_str#*:}"; file_str="${rest_str%%:*}"; source_str="${rest_str#*:}"
+    [ "$(stat -c %U "$file_str" 2>/dev/null)" = "root" ] && ok "$file_str root-owned" || fail "$file_str is not root-owned"
+    if [ -n "$source_str" ]; then
+        cmp -s "$file_str" "$REPO_DIR/vm/claude/$source_str" && ok "$file_str equals vm/claude/$source_str" \
+            || fail "$file_str differs from vm/claude/$source_str"
+    fi
+    as_user "$user_str" sh -c 'mv "$1" "$1.x"' sh "$file_str" 2>/dev/null && { mv "$file_str.x" "$file_str"; fail "$user_str can replace $file_str"; } \
+        || ok "$user_str cannot replace $file_str"
+done
+if python3 -I - /home/so_planner/.claude/settings.json /home/so_agent/.claude/settings.json <<'PY'
+import json, sys
+planner, agent = (json.load(open(path_str)) for path_str in sys.argv[1:3])
+ok = ("Bash" in planner["permissions"]["deny"] and planner["env"]["HTTPS_PROXY"] == "http://127.0.0.1:3129"
+      and agent["env"]["HTTPS_PROXY"] == "http://127.0.0.1:3131" and "Bash" not in agent["permissions"].get("deny", []))
+sys.exit(0 if ok else 1)
+PY
+then ok "user settings: the planner has no shell and uses 3129; the coder uses 3131"
+else fail "user settings: the planner's shell is not denied, or a proxy is not the account's own"
+fi
 
 section "Raw share (vm/so_raw.sh, 2026-11-30)"
 # nicodesktop's raw zone, mounted read-only on demand at the quarantine's store01_rawzone; never at boot
@@ -623,7 +666,7 @@ else
     esac
 fi
 grep -qx "SO_QUEUE_JOB_TIMEOUT_HOURS=48" /etc/so/runner.env && ok "/etc/so/runner.env: job timeout 48 hours" || fail "/etc/so/runner.env has no SO_QUEUE_JOB_TIMEOUT_HOURS=48 line"
-for unit_str in so-proxy@planner so-proxy@git postfix; do
+for unit_str in so-proxy@planner so-proxy@git so-proxy@agent postfix; do
     systemctl is-active --quiet "$unit_str" && ok "$unit_str running" || fail "$unit_str not running"
 done
 [ -f /etc/needrestart/conf.d/so.conf ] && ok "needrestart rule for so-queue-runner present" || fail "needrestart rule missing"

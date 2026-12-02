@@ -1,0 +1,7 @@
+# so_agent (Claude Code, the coder; roadmap R5, 2026-12-02): the same four hosts as the planner, for model traffic and
+# sign-in. No GitHub (the push helper is the agent's only way there), no package index, no web.
+# One anchored POSIX basic regular expression per line, matched against the host name.
+^api\.anthropic\.com$
+^claude\.ai$
+^claude\.com$
+^platform\.claude\.com$

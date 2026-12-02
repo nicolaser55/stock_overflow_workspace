@@ -1,35 +1,26 @@
 {
   "permissions": {
-    "allow": [
-      "Read(//home/so_planner/planner/brief/**)",
-      "Read(//home/so_planner/planner/plans/**)",
-      "Read(//srv/so/data/store04_experiments/visible/grades/**)",
-      "Read(//srv/so/data/store04_experiments/visible/state.json)",
-      "Edit(//home/so_planner/planner/plans/**)"
-    ],
     "deny": [
-      "Bash",
-      "PowerShell",
-      "Monitor",
       "WebSearch",
       "WebFetch",
-      "NotebookEdit",
-      "Edit(//home/so_planner/.claude/**)",
-      "Edit(//home/so_planner/planner/.claude/**)",
-      "Edit(//home/so_planner/planner/brief/**)"
+      "PowerShell",
+      "Edit(//etc/claude-code/**)"
     ],
     "disableBypassPermissionsMode": "disable",
     "defaultMode": "default"
   },
-  "allowManagedPermissionRulesOnly": true,
+  "allowManagedPermissionRulesOnly": false,
   "allowManagedHooksOnly": true,
   "allowManagedMcpServersOnly": true,
   "allowedMcpServers": [],
   "disableClaudeAiConnectors": true,
   "enableArtifact": false,
+  "availableModels": [
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5"
+  ],
   "env": {
-    "HTTPS_PROXY": "http://127.0.0.1:3129",
-    "HTTP_PROXY": "http://127.0.0.1:3129",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",
