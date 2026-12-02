@@ -386,7 +386,7 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   **Done (2026-12-01):** checks A-C passed (`claude/RESULT_2026-12-01_b9_part1.md`): PR #73 (merge `37e07693`, judge
   `b0493690…`, 67 files) and PR #74 (merge `6a7bcb87`, deployed); exp04 and exp05 EQUIVALENT with `--expect-n 270`.
   `/srv/so/_evidence` deleted the same day (and removed from the VM backup's sources in B9 part 2a).
-- [ ] **B9 part 2, the judge pull requests before the agents** (review 2026-11-17, proposal B9; split by Nicolas on
+- [x] **B9 part 2, the judge pull requests before the agents** (review 2026-11-17, proposal B9; split by Nicolas on
   2026-12-01 into 2a and 2b, each with its own pre-stated rule and its own equivalence check on exp04 and exp05):
   - [x] **2a, refusals and guards** (rule `claude/RULE_2026-12-01_b9_part2a_check.md`; no report field changes, no
     declared change):
@@ -406,7 +406,7 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
     `d2dbc82d…`, 67 files, deployed); exp04 and exp05 EQUIVALENT with `--expect-n 270`. Nicolas's full suite run on
     main (2026-12-02) passed after a stray worktree folder `~` in the Windows clone (a VM line run on Windows) was
     removed: `test_holdout.py`'s flag scan had found its copies.
-  - [ ] **2b, report lines** (rule `claude/RULE_2026-12-02_b9_part2b_check.md`, declared change
+  - [x] **2b, report lines** (rule `claude/RULE_2026-12-02_b9_part2b_check.md`, declared change
     `b9-part2b-2026-12-02`; no score, decision, verdict part or grade changes):
     - an early-stopped random-timing p-value printed as a bound ("at least ..., stopped early"), with the plain count
       of the registered draws at or above the path (report.md only);
@@ -420,6 +420,10 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
     - the holdout label under the holdout rule (section 1.1, point 5): `holdout_label_dict` in holdout reports only
       (confirmed / not confirmed / invalid), a line under the verdict in report.md and in the print of
       `scripts/holdout_evaluate.py`; no ledger column.
+
+    **Done (2026-12-02):** checks A-C passed (`claude/RESULT_2026-12-02_b9_part2b.md`): PR #76 (merge `a8ddcb5a`, judge
+    `d2ea2bf5…`, 67 files, deployed); exp04 and exp05 EQUIVALENT with `--expect-n 270`, the only explained line being
+    the declared change (`multiple_testing_dict.bar_quarter_excess_sharpe`: only in the new run). B9 is complete.
 
 ## R4b. Total returns: dividends and T-bill interest (decided 2026-10-29; before any agent runs)
 
@@ -468,44 +472,85 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   11 reruns and the smoke run. The migration does not need numbers to match beyond what was checked (Nicolas,
   2026-11-29).
 
-## R5. Stage 1 build: planner and blind coder (decided)
+## R5. Stage 1 build: planner and blind coder (decided; restated for so-vm on 2026-12-02)
 
-- [ ] **Code-running agents have no general internet** (only GitHub and package mirrors), required before R6 (a
-  "protect the results" restriction, decided 2026-11-04, design 10.1): otherwise an agent could download SPY prices
-  elsewhere and test designs on them privately, uncounted. Container networking or the agent tool's own tool list,
-  decided with the isolation choice above.
-- [ ] Plan the training-cutoff evaluation with the model choice (design 11, decided 2026-11-04): every design records
-  its model and that model's training cutoff.
-- [ ] A numbers-free brief for the planner (review 2026-11-04, point C): the idea list, the family ledger and the
-  grades of the baseline runs; `docs/STAGE1_RESEARCH_PLAN.md`, the roadmap and the earlier results-log rows stay
-  Nicolas's records.
+*Restated by Nicolas and Claude at the start of R5 (2026-12-02). The Linux VM migration already built what the earlier
+text described for Windows (the planner's own account, the coder out of the grades group, per-account egress rules), so
+those items are ticked here with where they live. The Windows-era wording is in the git history.*
 
-- [ ] Trial rows and manifests record the model(s) that designed the experiment (moved from R3; design section 1).
-- [ ] The planner gets its own Windows account in `so_grade_readers` only; the coder (so_agent, renamed so_code) leaves
-  `so_grade_readers` (decided 2026-11-03; only memberships change).
-- [ ] A data dictionary for the blind coder: the columns, types and availability clocks of every registered source,
-  without values (the coder cannot read the data folder since R4).
+**Decisions (Nicolas, 2026-12-02):**
+1. **Runtime: both agents run in Claude Code on so-vm, signed in to Nicolas's Claude Pro plan** (no separate key and no
+   extra spending for now; the plan's extra usage stays off, so the plan is the hard spend limit). Planner: so_planner,
+   Claude Opus 5.5, interactive, as built on 2026-11-19. Coder: so_agent, **Claude Sonnet 5.5 pinned** (Opus 5.5 by
+   escalation for a shared module), interactive over SSH. This replaces the 2026-11-18 choice of Cursor for the coder:
+   Cursor's own web search, web fetch and browser run outside the VM (on Cursor's side or on nicosls), and only a
+   setting that the agent's user can change turns them off, while Claude Code's web tools are removed by the root-owned
+   managed settings. Cursor (legacy Pro plan) stays as the fallback coder. Planner, coder and Nicolas's own chats share the
+   plan's usage limits; extra spending is considered only if they prove too small (measured by the bake-off below).
+2. **Fallback, kept as an option (not built):** the system's own API key in a Claude Console organization used for
+   nothing else, with web search and web fetch switched off for the organization (refused on Anthropic's side) and a
+   provider-side monthly spend limit of USD 25 (design 10.2).
+3. **Accepted limit for stage 1:** the coder runs Python (its tests), so code it writes on purpose could use the plan's
+   sign-in to ask the provider's servers for a web search. The managed settings block it for accidental use; deliberate
+   use needs a script that Nicolas sees in the pull request; only the fallback (2) closes it.
+4. **Grades unchanged (no judge change):** the planner's brief lists every failed part of each run in words, no numbers,
+   generated on Nicolas's side from the reports, so a run graded "not better than buy-and-hold" whose random timing also
+   failed shows both. A reordered or richer grade waits for a later judge pull request (review 2026-11-17).
+5. **The designing model** is recorded as a "Designed by:" line in `PROTOCOL.md` (dated model ids and their training
+   cutoffs), sealed by the design-folder hash that every trial row carries, and linted by
+   `scripts/check_experiment_ready.py`. A manifest field waits for a later judge pull request.
+6. **A plan reaches the coder** only when Nicolas copies it into a folder that only he writes and so_agent reads; the
+   copy is his approval of the plan.
+7. **Isolation:** the so-vm accounts, groups, nftables egress rules, allow-list proxies and the push helper
+   (`vm/README.md`). The container option is dropped; the design-code sandbox stays in R7.
 
-- [ ] How agents are isolated, decided with the runtime (decided 2026-11-04): if the chosen agent tool runs in a
-  container, agents run in containers with only `visible\` (read-only), `queue\pending` and their own clone mounted,
-  and no network beyond GitHub and package mirrors; the Windows accounts and ACLs of R4 stay underneath as a second
-  layer. An editor-based tool on the Windows desktop keeps the Windows accounts. Containers stay the first choice for
-  the R7 network limits and the design-code sandbox. The agent's Python then needs a Linux copy of the package lock.
-- [ ] Choose the agent runtime and model (requirements in design section 12; options and a bake-off in
-  `claude/PROPOSAL_2026-10-29_models_and_setups.md`); provider-side monthly spend limit of **USD 25** on the system's
-  own key (decided 2026-10-28; revised when the workload is known).
+**Items:**
+- [~] **Code-running agents have no general internet** (only GitHub through the push helper; a "protect the results"
+  restriction, decided 2026-11-04, design 10.1): done on so-vm for every process the agent accounts run (checked
+  2026-11-21: so_agent has no network and no name lookups; so_planner reaches only its proxy to four Anthropic hosts,
+  with WebSearch and WebFetch denied). Left: the coder's Claude Code under managed settings without web tools, with its
+  own proxy to `api.anthropic.com` only (decision 1); the accepted limit (decision 3).
+- [x] **The planner has its own account and the coder is out of the grades group** (decided 2026-11-03): done by the
+  migration (`vm/setup_vm.sh`, 2026-11-19): so_planner is in `so_grade_readers` only, so_agent in `so_status_readers`
+  only, and so_agent cannot reach `queue/pending`.
+- [x] **How agents are isolated** (decided 2026-11-04): decision 7.
+- [x] **Agent runtime and model** (design section 12; `claude/PROPOSAL_2026-10-29_models_and_setups.md`): decision 1,
+  fallback decision 2.
+- [ ] **The `vm/` pull request for the coder:** Claude Code for so_agent (the managed settings file is one per machine,
+  so it holds what both accounts share and the planner's stricter rules go in a root-owned user settings file); its own
+  proxy to `api.anthropic.com`; Claude Code updated from 2.1.311 (recorded in `vm/versions.env`); the planner may read
+  `control/STOP`; `vm/check_vm_access.sh` checks for all of it.
+- [ ] **Training-cutoff evaluation** (design 11, decided 2026-11-04): Claude Opus 5.5 and Sonnet 5.5 were trained on
+  data up to June 2026 (Anthropic's model pages, checked 2026-12-02), so data from 2026-07-01 is clean for their
+  designs. Each design's window comes from its "Designed by:" line.
+- [ ] **Trial rows and manifests record the model(s) that designed the experiment** (moved from R3; design section 1):
+  decision 5 now; the manifest field later.
+- [ ] **A numbers-free brief for the planner** (review 2026-11-04, point C): the idea list without numbers, the family
+  ledger (`records/family_ledger.csv`) and the failed parts of every graded run (decision 4), kept in the repository and
+  copied into `/home/so_planner/planner/brief`. `docs/STAGE1_RESEARCH_PLAN.md`, this roadmap and the results-log rows
+  stay Nicolas's records.
+- [ ] **A data dictionary for the blind coder:** the columns, types and availability clocks of every registered source,
+  without values (the coder cannot read the data folder).
+- [ ] **Ready-made components and short documentation** (Nicolas, 2026-12-02): shared helpers and a catalog of them, so
+  an experiment is mostly assembly and costs the coder fewer turns. A shared helper is extended, never changed after a
+  design has run with it (a change gives every design that imports it a new helper hash and so a new protocol version).
 - [~] Idea list: drafted with sources, family ledger and data needs (`docs/STAGE1_RESEARCH_PLAN.md`, 2026-10-29);
   Nicolas edits it; existing experiments count against their family (decided 2026-10-29).
-- [ ] File formats: idea entry, plan file, job, technical status, graded summary (design section 12).
-- [ ] Planner prompt and rules: most promising first; budget 5 variants per idea, 3 ideas per family; grades only;
-  checks STOP before each step.
-- [ ] Coder prompt and rules: follow the plan exactly; tests; pull request on `agent/**`; technical status only;
-  checks STOP before each step.
-- [ ] `AGENTS.md` updated for the two roles.
-
-- [ ] Revisit the size of `scripts/run_queue.py` (about 2,000 lines; decided 2026-11-05 not to split it now: a split
-  changes the judge hash and moves code the tests and the setup checks rely on, for no change in behaviour). Split it
-  when R5 adds the container or account runner, if that work makes the file harder to review.
+- [ ] File formats: idea entry and plan file (design section 12; the job, the technical status and the graded summary
+  exist since R4).
+- [ ] Planner prompt and rules: most promising first; budget 5 variants per idea, 3 ideas per family; grades and failed
+  parts only; checks STOP before each step.
+- [ ] Coder prompt and rules: follow the plan exactly; tests; pull request on `agent/**` through `so-git`; technical
+  status only; checks STOP before each step. Claude Code reads them from the clone; the Cursor rules stay for the
+  fallback.
+- [ ] `AGENTS.md` updated for the two roles and for so-vm (paths, Python, `so-git`, no `queue/pending`).
+- [ ] **Bake-off on synthetic data** (proposal 2026-10-29 section 6, reduced): one reuse task and one new-module task
+  with Claude Code as so_agent, on a scratch branch that is never queued; it measures the work against the plan's usage
+  limits and the fidelity to the plan before the first supervised cycle.
+- [ ] Optional: a GitHub ruleset that lets non-admins create and update only `agent/**` branches (design 10.3), so the
+  rule holds on GitHub's side too.
+- [x] Revisit the size of `scripts/run_queue.py`: closed 2026-12-02. R5 adds no container or account runner, so there is
+  no reason to split it now (it stays an option for a later judge pull request).
 
 ## R6. Stage 1 supervised cycles
 
