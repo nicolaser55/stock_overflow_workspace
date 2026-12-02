@@ -13,3 +13,7 @@
 /srv/so/holdout
 /srv/so/quarantine
 /etc/so
+# 2026-12-02 (roadmap R5): the planner's folder (its brief with Nicolas's PLANNER_LESSONS.md, and its plans) and the plan
+# inbox (the approved plans). Both exist since the setup of 2026-12-02 (vm/setup_vm.sh).
+/home/so_planner/planner
+/srv/so/plans

@@ -29,8 +29,9 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `systemd/so-queue-runner.service` | `/etc/systemd/system/` | The judge on the VM: **enabled since the switch of 2026-11-29**; `setup_vm.sh` keeps its enabled state |
 | `so_deploy.py` | (run from nico's clone) | Deploy main to the judge (port of `scripts/deploy_runner.ps1`): STOP set and no job running required, mirror and runner clone to the expected commit, judge hash before and after (typed confirmation when it changes), `refs/deployed`, service restart; STOP stays set |
 | `so_queue.py` | (run from nico's clone) | Queue one run at the deployed commit (port of `scripts/nico_queue.ps1`): HEAD = origin/main = `refs/deployed`, readiness check with the trial log, typed experiment name, `run_queue.py add` |
+| `so_brief.py` | (run from nico's clone) | The planner's numbers-free brief (2026-12-02, roadmap R5): builds `IDEAS.md` (the idea list without its nicolas-only blocks, in the idea-entry format), `FAMILIES.md` and `FAMILY_LEDGER.csv`, `RUNS.md` (every graded run in words), the research briefs and a README into `~/brief_stage`, with a diff, a scan for result-like text and a hash; `--apply --expect-hash` installs that build in `/home/so_planner/planner/brief/`. `PLANNER_LESSONS.md` there is Nicolas's (created once, never rewritten). No STOP needed; the judge is not touched |
 | `check_imports.py` | (run from a clone) | Every third-party module of `so/`, `experiments/` and `scripts/` imports as so_runner (found from the import statements; run by `check_vm_access.sh`) |
-| `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; the research records, the runner clone's `.git`, `/etc/so` (not the agent token) (`_evidence` until 2026-12-01). Installed by `install_backup.sh` (no judge stop); a failed night emails |
+| `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; the research records, the runner clone's `.git`, `/etc/so` (not the agent token), and since 2026-12-02 the planner's folder (brief, lessons, plans) and the plan inbox `/srv/so/plans` (`_evidence` until 2026-12-01). Installed by `install_backup.sh` (no judge stop); a failed night emails |
 | `so_raw.sh` | `/usr/local/lib/so/so-raw`, settings in `/etc/so/smb/` | The raw share (2026-11-30; replaces the nightly quarantine push): nicodesktop's raw zone mounted read-only on demand at `/srv/so/quarantine/store01_rawzone` for the view refresh and holdout evaluation (`set-credentials`, `mount`, `check`, `umount`, `status`); the Windows side is `stock_overflow_infra/vm_share/` |
 | `needrestart/so.conf`, `apt/no-snapd.pref` | `/etc/needrestart/conf.d/`, `/etc/apt/preferences.d/` | Never auto-restart the runner; snapd and hwctl stay removed |
 
@@ -64,6 +65,13 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   and approves it by copying it into the inbox the coder reads, as nico:
   `install -m 640 /home/so_planner/planner/plans/P-YYYYMMDD-NN_<idea>.md /srv/so/plans/approved/`. Only nico writes
   `/srv/so/plans/approved/` (nico:so_agent 2750, under root-owned `/srv/so/plans`); so_agent only reads it.
+- **Refreshing the planner's brief (2026-12-02, roadmap R5).** After each records pull request and each graded run, as
+  nico: `cd ~/workspace && git pull --ff-only`, then `python3 -I vm/so_brief.py` (a dry run: the build in
+  `~/brief_stage`, the diff in `~/brief_stage.diff`, `BRIEF_HASH=`). Read the diff, then
+  `python3 -I vm/so_brief.py --apply --expect-hash <first 12 characters>`. A PROBLEM line stops the build (for example
+  our run numbers outside a nicolas-only block of `docs/IDEA_LIST.md`); a NOTE line is for reading. Accepted planner
+  lessons go into `/home/so_planner/planner/brief/PLANNER_LESSONS.md` by hand (`nano` as nico); the script never
+  rewrites that file.
 - **Host status feed.** The writer is nicodesktop's scheduled task "SO VM status" (SYSTEM, every 5 minutes; in the
   infra repository, `vm_status/`). The file `control/host_status/host_status.json` exists only on the VM:
   `data_manifest.py compare` lists what the VM holds there as INFO and does not compare it. The update guard on Linux (`scripts/run_queue.py`, judge PR

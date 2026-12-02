@@ -2250,6 +2250,134 @@ def test_vm_tools():
            "the permissions check accepts the runner's own writes (owner, ACL by what it grants) and nothing wider")
 
 
+def test_planner_brief():
+    """
+    vm/so_brief.py (roadmap R5, fourth R5 pull request): the nicolas-only blocks are removed (inline and across lines;
+    unpaired or nested markers are problems), idea entries are rewritten in the idea-entry format with only its fields
+    (an unknown field is a problem), the scan finds what looks like a result of our runs (and not a branch name), the
+    real docs/IDEA_LIST.md builds without a problem, every failed part of a made-up report gets its grade.py sentences,
+    reruns of a version are grouped under the latest run, and the lessons file is created once and never rewritten.
+    Nothing here calls git or reads real data.
+
+    Returns:
+        None
+    """
+    # LOAD THE SCRIPT AND grade.py BY PATH (vm/ IS NOT A PACKAGE)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("so_vm_so_brief", os.path.join(WORKSPACE_PATH_STR, "vm", "so_brief.py"))
+    so_brief = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(so_brief)
+    grade_module = so_brief.load_grade_module(Path(WORKSPACE_PATH_STR))
+    open_str, close_str = so_brief.OPEN_MARK_STR, so_brief.CLOSE_MARK_STR
+    # MARKERS: INLINE, ACROSS LINES, A LINE LEFT EMPTY IS DROPPED, UNPAIRED AND NESTED ARE PROBLEMS
+    text_str = (f"a{open_str} +5%{close_str} b.\n{open_str}whole line{close_str}\nc {open_str}x\ny{close_str} d\nkept\n")
+    public_dict = so_brief.get_public_text_dict(text_str)
+    assert public_dict["text_str"] == "a b.\nc d\nkept\n" and public_dict["problem_list"] == [], public_dict
+    assert so_brief.get_public_text_dict(f"a {open_str} b")["problem_list"]
+    assert so_brief.get_public_text_dict(f"a {close_str} b")["problem_list"]
+    assert so_brief.get_public_text_dict(f"{open_str}a{open_str}b{close_str}c{close_str}")["problem_list"]
+    # AN ENTRY: HEADER ON TWO LINES, FIELDS IN THE FORMAT'S ORDER, CONTINUATION LINES JOINED, AN UNKNOWN FIELD REFUSED
+    idea_str = ("#### Calendar (C)\n\n**C9. A test idea** · key `C:test` ·\n**Promise: low**\n"
+                "- *Caveats:* last\n- *Status (2026-12-02):* **eligible**\n- *Mechanism:* one\n  two\n"
+                f"- *Data:* none new{open_str} (ours: +3%){close_str}\n\nafter\n")
+    ideas_dict = so_brief.get_ideas_dict(idea_str)
+    assert ideas_dict["problem_list"] == [] and ideas_dict["entry_count"] == 1, ideas_dict
+    assert ("### C9. A test idea · key `C:test` · Promise: low\n- Status (2026-12-02): **eligible**\n- Mechanism: one two\n"
+            "- Data: none new\n- Caveats: last\n\nafter\n") in ideas_dict["text_str"], ideas_dict["text_str"]
+    unknown_dict = so_brief.get_ideas_dict(idea_str.replace("- *Caveats:*", "- *Our result:*"))
+    assert any("unknown field 'Our result'" in problem_str for problem_str in unknown_dict["problem_list"])
+    # THE SCAN: OUR RESULTS ARE FOUND; PUBLISHED FIGURES, DESIGN NUMBERS AND A BRANCH NAME ARE NOT
+    for bad_str in ["exp15 returned +203.68% vs buy-and-hold", "the design scored 12% in exp04's run", "at N = 260",
+                    "above only 54 of 100 random-timing draws", "260 designs counted so far",
+                    "its deflated Sharpe probability was 0.08"]:
+        assert so_brief.get_result_problem_list(bad_str, "x"), bad_str
+    for good_str in ["returns were 26% lower out of sample (McLean & Pontiff 2016)", "Variants: x in {0.5%, 1%}",
+                     "the brief (agent branch `agent/exp15-vrp-exit`) found timing 2.6-7.0% a year below all-equity",
+                     "exp14 v1.0, fail; ahead at zero slippage", "out for 1-3 days; Time out: 50-80%."]:
+        assert so_brief.get_result_problem_list(good_str, "x") == [], good_str
+    # THE REAL IDEA LIST BUILDS CLEAN, AND THE FAMILIES COVER EVERY LEDGER ROW
+    real_idea_str = Path(WORKSPACE_PATH_STR, "docs", "IDEA_LIST.md").read_text(encoding="utf-8")
+    real_dict = so_brief.get_ideas_dict(real_idea_str)
+    assert real_dict["problem_list"] == [] and real_dict["entry_count"] >= 20, real_dict["problem_list"]
+    assert so_brief.get_result_problem_list(real_dict["text_str"], "IDEAS.md") == []
+    assert open_str not in real_dict["text_str"] and close_str not in real_dict["text_str"]
+    ledger_str = Path(WORKSPACE_PATH_STR, "records", "family_ledger.csv").read_text(encoding="utf-8")
+    families_dict = so_brief.get_families_dict(ledger_str, real_idea_str)
+    assert families_dict["problem_list"] == [] and len(families_dict["ledger_dict"]) == len(ledger_str.strip().splitlines()) - 1
+    assert "## T: Trend (3 of 3 ideas used, closed)" in families_dict["text_str"]
+    # A MADE-UP DATA ROOT: ONE VERSION RUN TWICE (A TECHNICAL FAILURE, THEN A VERDICT), EVERY PART FAILED IN THE SECOND
+    data_str = tempfile.mkdtemp(prefix="so_brief_")
+    zone_str = os.path.join(data_str, "store04_experiments")
+    os.makedirs(os.path.join(zone_str, "visible", "grades"))
+    report_dict = {"failed_list": ["return", "consistency", "baselines", "multiple-testing"],
+                   "look_ahead_dict": {"status_str": "pass", "pass_bool": True},
+                   "return_dict": {"pass_bool": False, "strategy_total_return": 1.5},
+                   "consistency_dict": {"pass_bool": False, "enough_decisive_bool": True},
+                   "baseline_dict": {"pass_bool": False, "constant_pass_bool": False, "random_pass_bool": False},
+                   "multiple_testing_dict": {"pass_bool": False, "dsr_pass_bool": False, "random_pass_bool": False},
+                   "cost_sensitivity_list": [{"slippage_per_share": 0.0, "return_pass_bool": True}]}
+    reason_dict = grade_module.REASON_DICT
+    part_list = so_brief.get_failed_part_list(report_dict, grade_module)
+    assert part_list == [("return", [reason_dict["return_passes_only_without_slippage"][1]]),
+                         ("consistency", [reason_dict["behind_in_too_many_windows"][1]]),
+                         ("baselines", [reason_dict["not_above_constant_exposure"][1], reason_dict["not_above_random_timing"][1]]),
+                         ("multiple-testing", [reason_dict["deflated_sharpe_below_bar"][1],
+                                               reason_dict["random_timing_count_above_bar"][1]])], part_list
+    # AN OLDER REPORT WITHOUT THE DETAIL FIELDS: NO FAILURE IS CLAIMED THAT THE REPORT DOES NOT STATE
+    old_part_list = so_brief.get_failed_part_list({"failed_list": ["consistency", "baselines", "multiple-testing"]}, grade_module)
+    assert old_part_list == [("consistency", [so_brief.GENERIC_PART_DICT["consistency"]]),
+                             ("baselines", [so_brief.GENERIC_PART_DICT["baselines"]]),
+                             ("multiple-testing", [reason_dict["multiple_testing_failed"][1]])], old_part_list
+    assert not any(character_str.isdigit() for sentence_str in so_brief.GENERIC_PART_DICT.values() for character_str in sentence_str)
+    for run_id_str, finished_str, reason_str, report_bool in [("exp99_x_20261201000000000001", "2026-12-01T01:00:00", "crashed", False),
+                                                              ("exp99_x_20261202000000000002", "2026-12-02T01:00:00",
+                                                               "return_passes_only_without_slippage", True)]:
+        grade_dict = grade_module.get_grade_from_reason_dict(reason_str)
+        Path(zone_str, "visible", "grades", f"{run_id_str}.json").write_text(json.dumps(
+            {"run_id": run_id_str, "design": "exp99_x", "design_commit": "a" * 40, "finished_ts": finished_str,
+             "grade": grade_dict["grade_str"], "reason_code": reason_str, "reason": grade_dict["reason_str"],
+             "audit": grade_dict["audit_str"]}), encoding="utf-8")
+        if report_bool:
+            os.makedirs(os.path.join(zone_str, "runs", run_id_str))
+            Path(zone_str, "runs", run_id_str, "report.json").write_text(json.dumps(report_dict), encoding="utf-8")
+            Path(zone_str, "runs", run_id_str, "manifest.json").write_text(json.dumps(
+                {"design": {"experiment_name": "exp99_x", "protocol_version": "1.0"}}), encoding="utf-8")
+    so_brief.get_commit_version_str = lambda workspace_path_in, commit_str_in, design_str_in: "1.0"
+    record_dict = so_brief.get_run_record_list(data_str, Path(WORKSPACE_PATH_STR), grade_module)
+    assert record_dict["problem_list"] == [] and len(record_dict["record_list"]) == 2, record_dict
+    ledger_dict = {("exp99_x", "1.0"): {"family": "C", "idea": "C9", "variant": "1"}}
+    runs_str = so_brief.get_runs_text_str(record_dict["record_list"], ledger_dict, grade_module)
+    assert "## exp99_x v1.0 (family C, idea C9, variant 1 of 5)" in runs_str and runs_str.count("## exp99_x") == 1
+    assert "- Grade: Failed: gain disappears after costs (run exp99_x_20261202000000000002, finished 2026-12-02)" in runs_str
+    assert f"  - baselines: {reason_dict['not_above_constant_exposure'][1]}; " in runs_str
+    assert "  - exp99_x_20261201000000000001 (finished 2026-12-01): Failed: technical problem: " in runs_str
+    assert so_brief.get_result_problem_list(runs_str, "RUNS.md") == [] and "1.5" not in runs_str
+    # A GRADE FILE THE REPORT WOULD NOT GIVE IS A NOTE FOR NICOLAS (NOT A STOP); A RUN WITHOUT A VERSION IS A PROBLEM
+    wrong_path = Path(zone_str, "visible", "grades", "exp99_x_20261202000000000002.json")
+    wrong_dict = json.loads(wrong_path.read_text(encoding="utf-8"))
+    wrong_path.write_text(json.dumps(dict(wrong_dict, reason_code="return_below_comparable")), encoding="utf-8")
+    wrong_record_dict = so_brief.get_run_record_list(data_str, Path(WORKSPACE_PATH_STR), grade_module)
+    assert wrong_record_dict["problem_list"] == [] and len(wrong_record_dict["note_list"]) == 1, wrong_record_dict
+    so_brief.get_commit_version_str = lambda workspace_path_in, commit_str_in, design_str_in: ""
+    assert "no protocol version" in so_brief.get_run_record_list(data_str, Path(WORKSPACE_PATH_STR), grade_module)["problem_list"][0]
+    # WRITING: OWNED FILES REPLACED OR REMOVED, THE LESSONS FILE CREATED ONCE AND KEPT, THE HASH STABLE
+    brief_str = tempfile.mkdtemp(prefix="so_brief_out_")
+    file_dict = {"IDEAS.md": "a\n", "RUNS.md": "b\n", "research/C9_RESEARCH_BRIEF.md": "c\n"}
+    so_brief.write_brief_list(file_dict, brief_str)
+    Path(brief_str, so_brief.LESSONS_FILE_STR).write_text("### PL-20261202-01: kept\n", encoding="utf-8")
+    done_list = so_brief.write_brief_list({"IDEAS.md": "a2\n", "RUNS.md": "b\n"}, brief_str)
+    assert done_list == ["wrote IDEAS.md", "removed research/C9_RESEARCH_BRIEF.md"], done_list
+    assert Path(brief_str, so_brief.LESSONS_FILE_STR).read_text(encoding="utf-8") == "### PL-20261202-01: kept\n"
+    assert so_brief.get_installed_dict(brief_str) == {"IDEAS.md": "a2\n", "RUNS.md": "b\n"}
+    assert so_brief.get_build_hash_str(file_dict) == so_brief.get_build_hash_str(dict(reversed(list(file_dict.items()))))
+    assert so_brief.get_diff_text_str({"IDEAS.md": "a\n"}, {"IDEAS.md": "a\n"}) == ""
+    passed("planner brief: nicolas-only blocks removed (inline, across lines; unpaired or nested refused), entries in the "
+           "idea-entry format with only its fields, the result scan (ours found; published figures, design numbers, branch "
+           "names not), the real idea list builds clean, every failed part named with grade.py's sentences, reruns grouped "
+           "under the latest run, no failure claimed that an older report does not state, a disagreeing grade file noted, a run "
+           "without a version refused, the lessons file created once and kept")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2283,4 +2411,5 @@ if __name__ == "__main__":
     test_check_equivalence_tolerance()
     test_designed_by_line()
     test_vm_tools()
+    test_planner_brief()
     print("\nAll tool tests passed ✅")

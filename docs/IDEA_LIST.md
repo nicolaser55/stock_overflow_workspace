@@ -26,6 +26,11 @@ not what we observed. Where a source was not checked, the entry says so.*
   sample (other periods, other markets) over a single large reported effect. Re-check the suggested order against
   these two criteria when the next idea is picked. About 3-5 candidates per version.
 - **This file is protected** (`protected_paths.txt`): an agent proposes a change in its report; Nicolas merges it.
+- **Nicolas-only parts** (2026-12-02, roadmap R5): text between the HTML comments `nicolas-only` and `/nicolas-only`
+  (written as `<!-- ... -->`) is left out of the planner's copy, which `vm/so_brief.py` builds: our run numbers, results
+  beyond the grade and failed parts, and published figures whose sample runs past 2024. An idea entry may hold only the
+  fields of `docs/agents/FILE_FORMATS.md` section 1, and the build stops on anything outside such a block that looks
+  like a result of our runs.
 - **Statuses:** eligible · selected (an experiment is being prepared) · used (expNN, result) · deferred (kept for
   later; the evidence or the data is not there now) · parked (family closed)
   · drop candidate (weak; keep only if a slot is spare) · needs data (eligible once Nicolas supplies and registers it).
@@ -40,20 +45,21 @@ Our question is narrow: **a long-only, unlevered SPY strategy must beat buy-and-
    instead. Lower risk does not count: the verdict passes only a total return strictly above buy-and-hold's
    (decided 2026-11-14; the 90% band with a better Sharpe ratio or drawdown is reported, never a pass).
 2. **So many famous ideas improve risk, not return.** Trend-following and volatility targeting mostly cut drawdowns
-   and raise the Sharpe ratio (Zakamulin 2015; Harvey et al. 2018). Our own runs agree: exp04 (200-day trend exit)
-   +86.10%, exp05 (volatility-scaled exposure) +196.47%, both against +256.72% for buy-and-hold over the same span
-   (judge v1 baseline on total returns, 2026-11-10; on price returns +45.46% and +148.95% against +199.04%).
+   and raise the Sharpe ratio (Zakamulin 2015; Harvey et al. 2018). Our own runs agree: exp04 (200-day trend exit) and
+   exp05 (volatility-scaled exposure) were not better than buy-and-hold.<!-- nicolas-only --> exp04
+   +86.10%, exp05 +196.47%, both against +256.72% for buy-and-hold over the same span
+   (judge v1 baseline on total returns, 2026-11-10; on price returns +45.46% and +148.95% against +199.04%).<!-- /nicolas-only -->
 3. **The ideas with a real chance are those that stay invested most of the time** and step aside only in narrow
    windows that, according to the literature, earn little or lose: calendar windows, intraday windows, specific
    risk states.
 4. **Published effects shrink.** Anomaly portfolio returns were 26% lower out of sample and 58% lower after
    publication (McLean & Pontiff, *Journal of Finance* 2016). Most market-level predictors fail out of sample (Goyal, Welch & Zafirov 2024).
    Several entries below have documented decay; they are marked.
-5. **Every variant tested raises the bar for all later ones** (multiple testing; 260 designs counted so far). An
+5. **Every variant tested raises the bar for all later ones** (multiple testing<!-- nicolas-only -->; 260 designs counted so far<!-- /nicolas-only -->). An
    idea that the evidence already says is dead still costs budget. Those are in section 3, "considered, not
    recommended", rather than in the list.
-6. **The bar is high.** exp13 returned +344.27% against +256.72% for buy-and-hold and still failed: its edge was not
-   consistent year to year, and its deflated Sharpe probability was 0.08 against the 0.95 needed at N = 260. A pass
+6. **The bar is high.** exp13 <!-- nicolas-only -->returned +344.27% against +256.72% for buy-and-hold and <!-- /nicolas-only -->still failed: its edge was not
+   consistent year to year<!-- nicolas-only -->, and its deflated Sharpe probability was 0.08 against the 0.95 needed at N = 260<!-- /nicolas-only -->. A pass
    needs a large edge that shows up in most years. Ideas that trade a few times in 20 years (C4, M1) can almost never
    clear it.
 7. **Our data overlaps many published samples.** The development data runs 2005-2024. Where a paper's sample overlaps
@@ -102,16 +108,16 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 - *Caveats:* post-publication evidence not checked by me; one regime (one central bank's communication practice).
 
 **C2. Turn of the month** · key `C:turn_of_month` · **Promise: medium**
-- *Status:* **used (2026-11-18): exp15 v1.0, fail** (run `exp15_pre_tom_exit_20261118170138683759`, judge
+- *Status:* **used (2026-11-18): exp15 v1.0, fail** <!-- nicolas-only -->(run `exp15_pre_tom_exit_20261118170138683759`, judge
   edaa1c6): +203.68% vs buy-and-hold +256.72% over 2015-2024, still behind at zero slippage (+206.48% vs +256.64%),
   so the shortfall is the equity return given up on the days out, not costs; above constant exposure (+201.35%) but
-  above only 54 of 100 random-timing draws (the median: the window dates carried no information); failed return,
+  above only 54 of 100 random-timing draws (the median: the window dates carried no information)<!-- /nicolas-only -->; failed return,
   consistency, baselines and multiple testing; look-ahead pass. Variant 1 of 5 spent; **no further variant
-  recommended** (a change chosen now would be `data-dependent`, and the random-timing count leaves nothing to refine).
+  recommended** (a change chosen now would be `data-dependent`<!-- nicolas-only -->, and the random-timing count leaves nothing to refine<!-- /nicolas-only -->).
   Direction run: out on the pre-turn-of-month selling days (T-8..T-4 or T-5..T-4, fixed or shifted one session per
   shorter settlement cycle), invested otherwise; mechanism Etula, Rinne, Suominen & Vaittinen (*Review of Financial
-  Studies* 2020, 1995-2013). Prediction (fail on the return part) met; the expected direction (those days below cash)
-  was not. (Was: selected 2026-11-18; eligible 2026-10-29.)
+  Studies* 2020, 1995-2013). Prediction (fail on the return part) met<!-- nicolas-only -->; the expected direction (those days below cash)
+  was not<!-- /nicolas-only -->. (Was: selected 2026-11-18; eligible 2026-10-29.)
 - *Mechanism:* returns concentrate in the last trading day and first three of the next month (Lakonishok & Smidt
   1988; McConnell & Xu, *Financial Analysts Journal* 2008, who call it "a puzzle in search of an answer"); flows from
   month-end payments are the usual story. A related older finding: returns were positive only in the first half of
@@ -155,8 +161,8 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 
 **I1. Last-half-hour exit on weak days (market intraday momentum)** · key `I:last_half_hour_momentum` ·
 **Promise: high-medium**
-- *Status:* **used (2026-11-16): exp14 v1.0, fail** (run `exp14_last_half_hour_exit_20261116224736406552`, judge
-  2e9cfb0): +256.24% vs buy-and-hold +256.72% over 2015-2024; ahead at zero slippage, behind at the standard $0.01;
+- *Status:* **used (2026-11-16): exp14 v1.0, fail** <!-- nicolas-only -->(run `exp14_last_half_hour_exit_20261116224736406552`, judge
+  2e9cfb0): +256.24% vs buy-and-hold +256.72% over 2015-2024<!-- /nicolas-only -->; ahead at zero slippage, behind at the standard $0.01;
   failed return, consistency, baselines and multiple testing; look-ahead pass. Variant 1 of 5 spent; no second
   variant planned (any change chosen after this result would be data-dependent). Was selected 2026-11-16 as the first
   hand-designed experiment. Fits the runner's intraday decision
@@ -273,8 +279,8 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 **R1. Short-term overbought step-aside** · key `R:index_reversal` · **Promise: low-medium**
 - *Status (2026-10-29):* **eligible**
 - *Mechanism:* as index products grew, daily index autocorrelation turned from positive to negative (−0.040 in the last
-  five years to 2013; Baltussen, van Bekkum & Da, 2016 working paper as summarized by CXO). For SPY 1993-2026, lag-1 autocorrelation is −0.081, but
-  the paper finds it is about the size of moves, not their direction; a small directional reversal appears at lag 3
+  five years to 2013; Baltussen, van Bekkum & Da, 2016 working paper as summarized by CXO). <!-- nicolas-only -->For SPY 1993-2026, lag-1 autocorrelation is −0.081.<!-- /nicolas-only -->
+  A 2026 preprint finds that SPY's daily reversal is about the size of moves, not their direction; a small directional reversal appears at lag 3
   (Portnaya, arXiv preprint, 2026).
 - *Rule sketch:* invested by default; out for 1-3 days after k consecutive up days or a large 3-day rise. Variants: k,
   holding days.
@@ -306,8 +312,8 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 - *Status (2026-10-29):* **eligible**
 - *Mechanism:* nearness to the Dow's **52-week high predicts higher** future market returns (underreaction), while
   nearness to the **historical high predicts lower** returns (overreaction) (Li & Yu, *JFE* 2012; G7 evidence).
-  Our exp03 sold near the all-time high and lost (+173.08% vs +256.72% on total returns; +134.86% vs +199.04% on
-  price returns), consistent only with the second half failing to pay.
+  Our exp03 sold near the all-time high and lost<!-- nicolas-only --> (+173.08% vs +256.72% on total returns; +134.86% vs +199.04% on
+  price returns)<!-- /nicolas-only -->, consistent only with the second half failing to pay.
 - *Rule sketch:* stay invested while SPY is within y of its 52-week high or the 52-week high is far below the
   all-time high; out when far below the 52-week high. Variants: y.
 - *Caveats:* close to drawdown-from-high lights in exp07.
@@ -324,7 +330,7 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 | **Overnight drift** (S&P futures, 2-3 a.m. ET) | Needs futures we don't have; and it **averaged close to zero in 2021-2025** after ~3.7%/year in 1998-2020 | Boyarchenko, Larsen & Whelan (NY Fed staff report); Liberty Street Economics, July 2026 |
 | **Opening-range breakout** (first 5-minute candle) | An independent replication on 5 index CFDs, 2015-2026: gross results reproduced, **net of spread and slippage zero or negative** | Zarattini & Aziz 2023; replication on MQL5 blog, Sept 2026 |
 | **Pure volatility targeting** | Raises Sharpe, not unlevered return; real-time versions do not beat the market factor; our exp05 failed | Harvey et al. 2018; Cederburg et al. 2020 |
-| **Daily 200-day trend exit** | Already exp04 (+86.10% vs +256.72% on total returns; +45.46% on price returns) | judge v1 baseline, 2026-11-10 |
+| **Daily 200-day trend exit** | Already exp04<!-- nicolas-only --> (+86.10% vs +256.72% on total returns; +45.46% on price returns)<!-- /nicolas-only --> | judge v1 baseline, 2026-11-10 |
 | **Pre-holiday effect** | I could not access a recent study; not checked | — |
 | **Day-of-week (Monday) effect** | Not researched; generally reported to have weakened | — |
 

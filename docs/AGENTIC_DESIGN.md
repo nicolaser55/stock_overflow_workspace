@@ -214,6 +214,7 @@ log) rather than a separate subsystem. Not needed for stage 1.
 | **Queue state** `store04_experiments/visible/state.json` (running job, pending count, last 20 jobs as job id, run id, status) | so_runner only | every agent, Nicolas |
 | Results log (`docs/RESULTS_LOG.md`) | generated from the run index; grades only once agents run | everyone (it is in git) |
 | Idea list / strategy registry, lessons, failure log | planner (research agents later) | agents |
+| **The planner's brief** (`/home/so_planner/planner/brief/`, since 2026-12-02): the idea list without its nicolas-only parts, the family budget, every graded run in words (grade, reason, every failed part), research briefs, the planner's accepted lessons | Nicolas (`vm/so_brief.py` from the repository and the runner's records; the lessons file by hand) | planner, Nicolas; not in git (the coder's clone does not hold the failed parts or the lessons) |
 
 Reason: a run folder holds every candidate's daily decisions, the per-period returns of the strategy and of
 buy-and-hold (`scores.pkl`), and the report's numbers; from these an agent could learn about the market without a
@@ -345,9 +346,10 @@ it, like code. Three kinds, each kept inside its role's information boundary:
   component with its import line, contract, tests and users; every refusal, crash or failed check worth remembering
   with its cause and fix. Technical only: never a grade or a result, so the coder stays blind. The coder adds entries
   in its pull requests ("Lessons" section); Nicolas reviews them with the code.
-- **Planner knowledge** (a lessons file in the planner's brief, from roadmap PR4): research-method lessons from grades
-  and failed parts in words, each citing its runs (rule 1). The planner proposes them in its `plans/` folder; Nicolas
-  copies the accepted ones into the brief.
+- **Planner knowledge** (`/home/so_planner/planner/brief/PLANNER_LESSONS.md`, decided 2026-12-02): research-method
+  lessons from grades and failed parts in words, each citing its runs (rule 1). The planner proposes them in its
+  `plans/` folder; Nicolas copies the accepted ones into that file by hand. It lives only on so-vm (saved by the VM
+  backup), not in git: its entries cite grades, which the coder must not read in its clone.
 Each entry is dated, names its evidence and when to revisit it (rule 3); each file stays under about 300 lines, so
 entries are merged, not piled up. Formats: `docs/agents/FILE_FORMATS.md` section 4. The bake-off measures the plan's
 usage per task, the baseline against which later cycles are compared.
