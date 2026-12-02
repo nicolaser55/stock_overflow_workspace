@@ -52,6 +52,10 @@ trial log), HAND (a person compares) or INFO:
                               family's row of docs/STAGE1_RESEARCH_PLAN.md section 4; INFO for a registered rerun
     imports                   so.runner.preregistration.get_other_experiment_import_list: no file of another
                               experiment folder (B9 part 2a); INFO for a registered rerun
+    Designed by line          the models that designed the version, each with its training cutoff, against
+                              records/designing_models.csv (roadmap R5 decision 5, 2026-12-02; this check only, the
+                              runner does not read the line); PENDING with --draft, INFO for a registered rerun; not
+                              in --lint-unregistered (CI cannot tell a version logged only in the trial log, exp15)
     candidates                CANDIDATE_LIST printed (hand check against the protocol's table; about 3-5 per version)
     versions                  the version against records/legacy/registered_versions.csv (and the trial log when
                               readable): a registered version may rerun only with a folder hash already logged; a new
@@ -96,6 +100,13 @@ EXPERIMENTS_FOLDER_STR = "experiments"
 PLAN_REL_STR = "docs/STAGE1_RESEARCH_PLAN.md"
 # THE ADVISED NUMBER OF CANDIDATES PER VERSION (RESEARCH PRACTICE OF 2026-11-17; A GUIDE, NOT A RULE OF THE RUNNER)
 ADVISED_CANDIDATE_RANGE_TUPLE = (3, 5)
+# THE MODELS THAT MAY DESIGN AN EXPERIMENT AND THEIR TRAINING CUTOFFS (ROADMAP R5 DECISION 5, 2026-12-02)
+DESIGNING_MODELS_REL_STR = "records/designing_models.csv"
+# THE "Designed by:" LINE: COMMA-SEPARATED ENTRIES, EACH "Nicolas" OR "<role> <model id> (trained to YYYY-MM)"
+DESIGNED_BY_PREFIX_STR = "designed by:"
+DESIGNED_BY_ROLE_LIST = ["planner", "coder", "chat"]
+DESIGNED_BY_PERSON_STR = "Nicolas"
+DESIGNED_BY_ENTRY_PATTERN = re.compile(r"^(planner|coder|chat)\s+([a-z0-9][a-z0-9.-]*)\s+\(trained to (\d{4}-\d{2})\)$")
 
 
 # FUNCTION: THE ACCOUNT RUNNING THIS PROCESS
@@ -143,6 +154,97 @@ def get_family_ledger_row_str(family_str_in, plan_text_in=None):
         if in_section_bool and line_str.strip().startswith(f"| **{str(family_str_in).upper()}**"):
             return line_str.strip()
     return ""
+
+
+# FUNCTION: THE DESIGNING MODELS AND THEIR TRAINING CUTOFFS (records/designing_models.csv)
+def get_designing_model_dict(table_path_in=None):
+    """
+    Args:
+        table_path_in (str | Path | None): The table (None = records/designing_models.csv of this workspace)
+
+    Returns:
+        dict: model id -> training cutoff "YYYY-MM" (the last month of training data)
+    """
+    # ONE ROW PER MODEL: model_id, trained_to, source, checked
+    import csv
+    table_path = Path(table_path_in) if table_path_in is not None else WORKSPACE_PATH / DESIGNING_MODELS_REL_STR
+    model_dict = {}
+    with open(table_path, "r", encoding="utf-8", newline="") as file_handle:
+        for row_dict in csv.DictReader(file_handle):
+            model_dict[str(row_dict["model_id"]).strip()] = str(row_dict["trained_to"]).strip()
+    return model_dict
+
+
+# FUNCTION: THE FIRST MONTH AFTER A TRAINING CUTOFF (THE DATA NO DESIGNING MODEL SAW STARTS THERE)
+def get_clean_from_str(cutoff_str_in):
+    """
+    Args:
+        cutoff_str_in (str): "YYYY-MM"
+
+    Returns:
+        str: "YYYY-MM-01" of the following month
+    """
+    # DECEMBER ROLLS OVER TO JANUARY
+    year_int, month_int = int(cutoff_str_in[:4]), int(cutoff_str_in[5:7])
+    year_int, month_int = (year_int + 1, 1) if month_int == 12 else (year_int, month_int + 1)
+    return f"{year_int:04d}-{month_int:02d}-01"
+
+
+# FUNCTION: THE "Designed by:" LINE OF A PROTOCOL, PARSED AND CHECKED AGAINST THE MODEL TABLE
+def get_designed_by_dict(protocol_text_in, model_dict_in):
+    """
+    The first line starting with "Designed by:" decides (as for the "Family:" line). Each comma-separated entry is
+    "Nicolas" or "<role> <model id> (trained to YYYY-MM)" with role planner, coder or chat; the model must be in the
+    table and its stated cutoff must equal the table's. Not part of the judge: the runner does not read this line
+    (a manifest field waits for a later judge pull request, roadmap R5 decision 5).
+
+    Args:
+        protocol_text_in (str): PROTOCOL.md content
+        model_dict_in (dict): model id -> training cutoff (get_designing_model_dict)
+
+    Returns:
+        dict | None: line, entry_list (dicts: role, model, cutoff), problem_list (empty when valid), clean_from
+            ("YYYY-MM-01" after the latest cutoff, "" when no model is named); None when there is no such line
+    """
+    # FIND THE LINE
+    line_str = None
+    for raw_str in str(protocol_text_in).splitlines():
+        if raw_str.strip().lower().startswith(DESIGNED_BY_PREFIX_STR):
+            line_str = raw_str.strip()
+            break
+    if line_str is None:
+        return None
+    # PARSE EVERY ENTRY
+    body_str = line_str[len(DESIGNED_BY_PREFIX_STR):].strip().rstrip(".").strip()
+    entry_list, problem_list = [], []
+    for part_str in [piece.strip() for piece in body_str.split(",")]:
+        if not part_str:
+            problem_list.append("an empty entry")
+            continue
+        if part_str == DESIGNED_BY_PERSON_STR:
+            entry_list.append({"role": "person", "model": DESIGNED_BY_PERSON_STR, "cutoff": ""})
+            continue
+        match = DESIGNED_BY_ENTRY_PATTERN.match(part_str)
+        if match is None:
+            problem_list.append(f"'{part_str}' is not 'Nicolas' or '<{'|'.join(DESIGNED_BY_ROLE_LIST)}> <model id> "
+                                f"(trained to YYYY-MM)'")
+            continue
+        role_str, model_str, cutoff_str = match.group(1), match.group(2), match.group(3)
+        if model_str not in model_dict_in:
+            problem_list.append(f"{model_str} is not in {DESIGNING_MODELS_REL_STR} (Nicolas adds a model there)")
+        elif model_dict_in[model_str] != cutoff_str:
+            problem_list.append(f"{model_str}: trained to {cutoff_str} here, {model_dict_in[model_str]} in {DESIGNING_MODELS_REL_STR}")
+        entry_list.append({"role": role_str, "model": model_str, "cutoff": cutoff_str})
+    # ONE ENTRY PER ROLE AND MODEL; AT LEAST ONE ENTRY
+    key_list = [(entry_dict["role"], entry_dict["model"]) for entry_dict in entry_list]
+    if len(set(key_list)) != len(key_list):
+        problem_list.append("an entry is repeated")
+    if not entry_list and not problem_list:
+        problem_list.append("no entry")
+    # THE CLEAN WINDOW STARTS AFTER THE LATEST CUTOFF (THE TABLE'S VALUE WHEN THE MODEL IS KNOWN)
+    cutoff_list = [model_dict_in.get(entry_dict["model"], entry_dict["cutoff"]) for entry_dict in entry_list if entry_dict["cutoff"]]
+    return {"line": line_str, "entry_list": entry_list, "problem_list": problem_list,
+            "clean_from": get_clean_from_str(max(cutoff_list)) if cutoff_list else ""}
 
 
 # FUNCTION: A LITERAL STRING ASSIGNED AT MODULE LEVEL IN A PYTHON FILE (NO CODE IS RUN)
@@ -405,6 +507,22 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
     else:
         report.add(FAIL_STR, "imports from other experiment folders",
                    f"{other_import_list}: copy what the design needs into its own folder")
+    # 6c. THE "Designed by:" LINE (ROADMAP R5 DECISION 5; THIS CHECK ONLY, NOT THE RUNNER; A FIRST-RUN CHECK)
+    designed_dict = get_designed_by_dict(protocol_text_str, get_designing_model_dict())
+    if registered_rerun_bool:
+        report.add(INFO_STR, "Designed by line", f"not applied: {experiment_str} {version_str} is a registered version and "
+                                                 f"this is a rerun of its code")
+    elif designed_dict is None:
+        report.add(PENDING_STR if draft_bool_in else FAIL_STR, "Designed by line",
+                   "missing: a line 'Designed by: planner <model> (trained to YYYY-MM), coder <model> (trained to YYYY-MM)' "
+                   "(experiments/_template/PROTOCOL.md)")
+    elif designed_dict["problem_list"]:
+        report.add(PENDING_STR if draft_bool_in else FAIL_STR, "Designed by line",
+                   f"{designed_dict['line']}\n" + "; ".join(designed_dict["problem_list"]))
+    else:
+        clean_str = (f"\ndata no designing model saw starts {designed_dict['clean_from']}" if designed_dict["clean_from"]
+                     else "\nno model named")
+        report.add(PASS_STR, "Designed by line", f"{designed_dict['line']}{clean_str}")
     # 7. THE CANDIDATES (HAND CHECK AGAINST THE PROTOCOL'S TABLE)
     candidate_list = []
     if design_module is not None:

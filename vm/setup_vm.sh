@@ -31,7 +31,8 @@
 #       vm/data_acl.conf, applied to everything below them too (vm/data_acl.sh, 2026-11-21); it stops while the raw
 #       share is mounted. Then the raw share's helper /usr/local/lib/so/so-raw and its settings folder /etc/so/smb
 #       (2026-11-30: read-only, on-demand mount of nicodesktop's raw zone; the password is set with so-raw
-#       set-credentials, never here). No fstab line, no automount.
+#       set-credentials, never here). No fstab line, no automount. The plan inbox /srv/so/plans/approved (2026-12-02,
+#       roadmap R5): nico writes, so_agent reads; nobody else.
 #    6. sshd: AllowUsers nico so_agent so_host, the so_agent and so_host Match blocks, so_agent's key, the status
 #       receiver /usr/local/lib/so/so-host-status and so_host's key file (root-owned, outside its home).
 #    7. Python: uv (pinned, hash-checked) installs CPython 3.12.0 into /opt/so/python; the venv /opt/so/venvs/main gets
@@ -40,8 +41,9 @@
 #    9. No DNS and no tailscaled socket for the service accounts; then the nftables egress table.
 #   10. git: the mirror, the agent's inbox, the push helper and its sudo rule, the runner clone (core.autocrlf true)
 #       and the agent clone.
-#   11. Claude Code for so_planner and so_agent (signed apt repository, pinned and held): the managed settings both
-#       share, and each account's own settings in a root-owned file it cannot replace (2026-12-02, roadmap R5).
+#   11. Claude Code for so_planner and so_agent (signed apt repository, pinned and held): the managed settings and
+#       the managed CLAUDE.md both share, and each account's own settings and CLAUDE.md in root-owned files it cannot
+#       replace, with its instruction folders locked (2026-12-02, roadmap R5; the planner also gets the file formats).
 #   12. needrestart rule, the runner service (installed; its enabled state kept) and /etc/so/runner.env (with the
 #       job timeout of 48 hours, decision 1 of 2026-11-24).
 #   13. vm/check_vm_access.sh.
@@ -96,6 +98,7 @@ INBOX=/srv/so/git/agent_inbox.git
 RUNNER_WS=/srv/so/runner_workspace
 AGENT_WS=/home/so_agent/agent_workspace
 PLANNER_DIR=/home/so_planner/planner
+PLANS_APPROVED=/srv/so/plans/approved
 VENV=/opt/so/venvs/main
 
 # -------------------------------------------------------------------------------------------------------------------
@@ -260,6 +263,10 @@ setfacl -m u:nico:--x /home/so_planner
 set_acl $PLANNER_DIR so_planner:so_planner 750 "u:nico:r-x" ""
 set_acl $PLANNER_DIR/brief nico:so_planner 2750 "" "u::rwx,g::r-x,o::---"
 set_acl $PLANNER_DIR/plans so_planner:so_planner 2770 "u:nico:rwx" "u::rwx,g::rwx,u:nico:rwx,o::---"
+# The plan inbox (2026-12-02, roadmap R5 decision 6): nico copies an approved plan here, so_agent reads it; nobody else.
+# Outside so_agent's home, which it owns and where it could rename a folder and put its own in place.
+install -d -m 755 -o root -g root /srv/so/plans
+set_acl $PLANS_APPROVED nico:so_agent 2750 "" "u::rwx,g::r-x,o::---"
 # nico's own home stays nico's (750 on 26.04; the agents are not in group nico)
 chmod 750 /home/nico
 info "folders set; $(find /srv/so -maxdepth 3 -type d | wc -l) folders under /srv/so"
@@ -556,6 +563,8 @@ esac
 apt-mark hold claude-code >/dev/null
 install -d -m 755 -o root -g root /etc/claude-code
 install -m 644 -o root -g root "$VM_DIR/claude/managed-settings.json" /etc/claude-code/managed-settings.json
+# The rules both agents read first (2026-12-02): kill switch, refusals, no broker or money, no result numbers
+install -m 644 -o root -g root "$VM_DIR/claude/managed-CLAUDE.md" /etc/claude-code/CLAUDE.md
 # The managed file is one for the whole machine (what both agents share: no web tools, no connectors, no MCP servers,
 # no bypass mode, the allowed models). Each account's own rules, model and proxy are in its user settings file
 # (vm/claude/planner-settings.json, vm/claude/agent-settings.json; 2026-12-02): deny rules from any level apply, so the
@@ -578,8 +587,26 @@ so_claude_dir() {
 so_claude_dir /home/so_planner/.claude so_planner "$VM_DIR/claude/planner-settings.json"
 so_claude_dir "$PLANNER_DIR/.claude" so_planner
 so_claude_dir /home/so_agent/.claude so_agent "$VM_DIR/claude/agent-settings.json"
+# Each account's user instructions (2026-12-02): CLAUDE.md root-owned, and the folders Claude Code would load
+# instructions from (rules, agents, skills, commands, output styles) root-owned and empty, so no instructions are added
+# outside review (the coder has a shell). The planner's CLAUDE.md imports the file formats, installed next to it.
+# so_claude_rules <folder> <CLAUDE.md source>
+so_claude_rules() {
+    local dir_str="$1" source_str="$2" sub_str
+    install -m 644 -o root -g root "$source_str" "$dir_str/CLAUDE.md"
+    for sub_str in rules agents skills commands output-styles; do
+        if [ -e "$dir_str/$sub_str" ] && [ "$(stat -c %U "$dir_str/$sub_str")" != "root" ]; then
+            mv "$dir_str/$sub_str" "$dir_str/$sub_str.removed.$(date +%Y%m%d%H%M%S)"
+        fi
+        install -d -m 755 -o root -g root "$dir_str/$sub_str"
+    done
+}
+so_claude_rules /home/so_planner/.claude "$VM_DIR/claude/planner-CLAUDE.md"
+install -m 644 -o root -g root "$REPO_DIR/docs/agents/FILE_FORMATS.md" /home/so_planner/.claude/FILE_FORMATS.md
+so_claude_rules /home/so_agent/.claude "$VM_DIR/claude/agent-CLAUDE.md"
 info "$(claude --version 2>/dev/null | awk 'NR == 1') (held); managed settings in /etc/claude-code/managed-settings.json;" \
-     "user settings: so_planner (Opus 5.5, proxy 3129), so_agent (Sonnet 5.5, proxy 3131)"
+     "user settings: so_planner (Opus 5.5, proxy 3129), so_agent (Sonnet 5.5, proxy 3131); CLAUDE.md: managed, planner," \
+     "agent (root-owned; instruction folders locked)"
 
 # -------------------------------------------------------------------------------------------------------------------
 step "12. needrestart, the runner service (state kept), runner.env"

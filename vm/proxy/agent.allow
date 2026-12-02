@@ -1,7 +1,7 @@
-# so_agent (Claude Code, the coder; roadmap R5, 2026-12-02): the same four hosts as the planner, for model traffic and
-# sign-in. No GitHub (the push helper is the agent's only way there), no package index, no web.
+# so_agent (Claude Code, the coder; roadmap R5, 2026-12-02): model traffic and token renewal only. claude.ai and
+# claude.com (the sign-in pages, which open in the browser on nicosls) were removed the same day (decision D9, tested by
+# hand: the signed-in coder works without them); they let code fetch public pages. For a new sign-in, add them back here
+# for that moment. No GitHub (the push helper is the agent's only way there), no package index, no web.
 # One anchored POSIX basic regular expression per line, matched against the host name.
 ^api\.anthropic\.com$
-^claude\.ai$
-^claude\.com$
 ^platform\.claude\.com$

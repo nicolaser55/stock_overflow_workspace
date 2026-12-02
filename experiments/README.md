@@ -37,9 +37,10 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
 1. Copy `_template/` to `expNN_<name>/` (next free number). The folder name must equal `EXPERIMENT_NAME`.
 2. Write `PROTOCOL.md` from the template before looking at any result: question, success criteria, data and sources,
    rules, the complete candidate list, selection rule, baselines, stopping rule, limitations, trial budget, the
-   "Derived from:" line and the "Family:" line (`Family: C, idea C1, variant 1 of 5`; a variant is a protocol version,
-   at most 5 per idea), about 3-5 candidates, and the prediction line of section 1 (expected direction, the part of
-   the verdict most likely to fail). A required section may be a heading at any level
+   "Derived from:" line, the "Family:" line (`Family: C, idea C1, variant 1 of 5`; a variant is a protocol version,
+   at most 5 per idea) and the "Designed by:" line (every model that shaped the rules with its training cutoff, from
+   `records/designing_models.csv`; roadmap R5 decision 5, 2026-12-02), about 3-5 candidates, and the prediction line
+   of section 1 (expected direction, the part of the verdict most likely to fail). A required section may be a heading at any level
    (`## 3.1 Data sources` or `### 3.1 Data sources`; since B9 part 2a, 2026-12-01). The first run of a new version is
    refused unless these sections and lines exist, the last commit of the folder is a `preregister` commit, the design
    imports nothing from another experiment's folder, and `records/family_ledger.csv` holds the version's row, equal to
@@ -55,20 +56,22 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
    (`records/family_ledger.csv`, which the runner checks, and the table of `docs/STAGE1_RESEARCH_PLAN.md` section 4) and
    the idea's status come earlier, in Nicolas's selection pull request,
    before the agent starts (protected files never go in the agent's pull requests). The agent opens the pull request
-   as `nicolaser55-agent`; Nicolas runs `tests\run_all_tests.py --experiment expNN`, approves and merges it
-   (`scripts\nico_merge.ps1 -Pr <n>`) and deploys (on so-vm, STOP set:
+   as `nicolaser55-agent` (`so-git push agent/<name>`, then `so-git pr agent/<name> "<title>" < body.md`); Nicolas runs
+   `tests/run_all_tests.py --experiment expNN`, approves and merges it (`scripts\nico_merge.ps1 -Pr <n>` on Windows)
+   and deploys (on so-vm, STOP set:
    `python3 -I vm/so_deploy.py --expect-commit <merge commit>`): a queued
    job may change nothing outside `experiments/`, and a job based on `main` commits that are not deployed is rejected.
    The design folder may sit in the same pull request, or follow in step 6.
 6. One commit that touches only `experiments/` (the experiment folder, and its row in the registry above), with a
    subject starting `preregister expNN` (merge commits keep it; a squash merge would rename it, so main allows merge
-   commits only). After that commit, `scripts\check_experiment_ready.py experiments\expNN_<name>` must end with no
-   FAIL (the checklist below). Push it. Nicolas merges it (`scripts\nico_merge.ps1 -Pr <n>`), deploys
+   commits only). After that commit, `python scripts/check_experiment_ready.py experiments/expNN_<name>` must end with
+   no FAIL (the checklist below). Push it. Nicolas merges it (`scripts\nico_merge.ps1 -Pr <n>`), deploys
    (`vm/so_deploy.py --expect-commit <merge commit>` on so-vm), and queues with the wrapper, which refuses unless his clone,
    `origin/main` and the deployed commit agree and the readiness check passes with the trial log:
    `python3 -I vm/so_queue.py --experiment expNN_<name> --note "<why>"` (on so-vm).
 7. Read the result: the email (verdict `pass` or `fail`, failed parts, grade), `store04_experiments/runs/<run id>/report.md`
-   (Nicolas and so_runner), and `docs/RESULTS_LOG.md` after `scripts\append_results_log.py` and its pull request.
+   (Nicolas and so_runner), and `docs/RESULTS_LOG.md` after `scripts/append_results_log.py` and its pull request. The
+   coder reads only the technical status (`visible/status/<job id>.json`), the planner only the grade.
    What a result can and cannot show, the lower tier and the holdout rule: `docs/STAGE1_RESEARCH_PLAN.md` section 1.1.
 
 An amendment after a run is a new `PROTOCOL_VERSION` of the same experiment in the same folder: raise the version, rename
@@ -79,22 +82,27 @@ before the first trial row is not a version: fix, note "pre-run fix: <what>" in 
 
 ## The checklist before each review (the agent, as so_agent; review 2026-11-17, B5 and B6)
 
-Paste the output of each item into the review request. Run `git fetch origin` first.
+Paste the output of each item into the review request. Run `so-git fetch-main` and then `git fetch origin` first (on
+so-vm, as so_agent; Cursor on nicosls works in the same clone).
 
-1. `scripts\check_experiment_ready.py experiments\expNN_<name>` (add `--draft` while the protocol is still a draft:
+1. `python scripts/check_experiment_ready.py experiments/expNN_<name>` (add `--draft` while the protocol is still a draft:
    the DRAFT marker, the `preregister` commit and files outside `experiments/` are then PENDING or INFO). It calls the
    runner's own checks (preflight, protocol lint, folder name, versions, candidate names, the `preregister` subject,
-   only `experiments/` changed since `origin/main`, `check_preregistration_dict`). Lines marked SKIPPED need the trial
-   log, which so_agent cannot read: they are not passed, and Nicolas's queue wrapper runs them. No FAIL line may remain.
+   only `experiments/` changed since `origin/main`, `check_preregistration_dict`) and the "Designed by:" line. Lines
+   marked SKIPPED need the trial log, which so_agent cannot read: they are not passed, and Nicolas's queue wrapper runs
+   them. No FAIL line may remain.
 2. The candidate table of `PROTOCOL.md` against the HAND line `candidates`: the same names, in the same order, about 3-5.
 3. The "Family:" line against the HAND line of section 4: the idea is eligible in that family, and the variant is the
    next free one for the idea (versions already used, across experiments).
 4. No DRAFT left in `PROTOCOL.md` (for the `preregister` commit).
-5. `tests\run_all_tests.py --experiment expNN` (the fast set plus the experiment's own tests, its candidates on the
+5. `python tests/run_all_tests.py --experiment expNN` (the fast set plus the experiment's own tests, its candidates on the
    runner and the look-ahead check; add `--jobs 4` to run suites in parallel).
+6. The pull request's "Lessons" section: the entries it adds to `docs/agents/COMPONENT_CATALOG.md` and
+   `docs/agents/CODER_LESSONS.md` (format: `docs/agents/FILE_FORMATS.md`), or "none" (design section 8). The
+   `preregister` commit touches only `experiments/`, so lessons learned there go in the next pull request.
 
 Reviews (decided 2026-11-17): two Claude reviews per experiment, (1) the brief and the draft protocol, (2) the design,
 the config and the tests. The third is not a review: after the `preregister` commit, the agent pastes
-`scripts\check_experiment_ready.py experiments\expNN_<name> --reviewed <commit of review 2>`, which adds
+`python scripts/check_experiment_ready.py experiments/expNN_<name> --reviewed <commit of review 2>`, which adds
 `git diff --stat <reviewed>..HEAD` and the folder's diff since that commit; it must show only the DRAFT marker removed
 (and the change-log row's status).
