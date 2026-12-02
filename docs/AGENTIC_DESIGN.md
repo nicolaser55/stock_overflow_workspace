@@ -5,6 +5,11 @@
 > `vm/so_queue.py`, `scripts/setup_so_runner.ps1` / `setup_so_agent.ps1` → `vm/setup_vm.sh`, the task "SO queue runner"
 > → `so-queue-runner.service`. The Windows scripts were removed on 2026-11-29 (step 11 of the migration); the rest
 > stands.
+>
+> **Since 2026-12-02 (roadmap R5):** the stage-1 planner (so_planner) and coder (so_agent) run in Claude Code on so-vm
+> under Nicolas's Claude Pro plan, and the isolation is the VM's accounts, egress rules and proxies (`vm/README.md`).
+> Where this document names Windows accounts and ACLs for the agents, or a per-key spend limit for stage 1, read the
+> roadmap's R5 decisions.
 
 *Agreed 2026-10-27 between Nicolas and Claude; **revised 2026-10-28** after the audit
 (`claude/AUDIT_2026-10-28_agentic_design.md` in the claude.ai project) and Nicolas's decisions on it. This is a
@@ -448,13 +453,13 @@ The living plan with status is `docs/AGENTIC_ROADMAP.md`. In short: apply A3 →
 
 ## 14. Open items
 
-- Coding/planning agent runtime and model (requirements in section 12; spend limit USD 25 per month for now).
+- ~~Coding/planning agent runtime and model~~ decided 2026-12-02: Claude Code on so-vm under Nicolas's Claude Pro plan;
+  the system's own API key with a USD 25 limit stays the fallback (roadmap R5, decisions 1-2).
 - Exact file formats of plan and job (technical status and graded summary: built, R4, 6.4 / 6.5).
 - The counted check of the deflated Sharpe ratio: a diagnostic first, a core change only if the approximation is too
   lenient; inside the judge v1 freeze (4.4).
 - How an auditor's veto is recorded against a graded pass (R6).
-- How agents are isolated: containers (only the allowed folders mounted, network limited) or Windows accounts; decided
-  with the agent runtime in R5 (roadmap R5, 2026-11-04). The R4 ACLs stay either way.
+- ~~How agents are isolated~~ decided 2026-12-02: the so-vm accounts, egress rules and proxies (roadmap R5, decision 7).
 - Screening design (flag of the full run, proposed), when research agents need it.
 - Accounts for the planner and auditor in the target (own accounts, or roles within existing ones).
 - Data request channel format (file plus email) until an ingest pipeline exists.
