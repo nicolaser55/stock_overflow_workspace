@@ -336,6 +336,22 @@ The system should get more efficient over time (decided). Rules:
 4. **Evaluation results never flow back to agents.** Paper-trading and reserved-data results stay with Nicolas and are
    **never committed to the public repository** (future models could learn them).
 
+**Reviewed memory (decided by Nicolas, 2026-12-02; roadmap R5).** The agents should get faster and cheaper over time:
+fewer repeated mistakes, nothing rebuilt that exists, and full awareness of where the tools are. Claude Code's own auto
+memory is off on so-vm (notes Nicolas would never see); instead the agents **propose** knowledge and Nicolas **merges**
+it, like code. Three kinds, each kept inside its role's information boundary:
+- **The map** (`docs/agents/MAP.md`, protected): where everything is; loaded in every coder session, so kept short.
+- **Coder knowledge** (`docs/agents/COMPONENT_CATALOG.md`, `docs/agents/CODER_LESSONS.md`, not protected): every
+  component with its import line, contract, tests and users; every refusal, crash or failed check worth remembering
+  with its cause and fix. Technical only: never a grade or a result, so the coder stays blind. The coder adds entries
+  in its pull requests ("Lessons" section); Nicolas reviews them with the code.
+- **Planner knowledge** (a lessons file in the planner's brief, from roadmap PR4): research-method lessons from grades
+  and failed parts in words, each citing its runs (rule 1). The planner proposes them in its `plans/` folder; Nicolas
+  copies the accepted ones into the brief.
+Each entry is dated, names its evidence and when to revisit it (rule 3); each file stays under about 300 lines, so
+entries are merged, not piled up. Formats: `docs/agents/FILE_FORMATS.md` section 4. The bake-off measures the plan's
+usage per task, the baseline against which later cycles are compared.
+
 ---
 
 ## 9. Notifications
@@ -433,7 +449,9 @@ Built first; the target system (sections 2-11) is reached by adding roles that r
 
 **Hand-offs are files with a fixed format** (so that later roles plug in): idea list entry → plan file (planner) →
 pull request + job file (coder) → run → technical status (to coder) and graded summary (to planner) → email (to
-Nicolas). Formats are defined in the stage-1 build (roadmap R5).
+Nicolas). Formats are defined in the stage-1 build (roadmap R5): `docs/agents/FILE_FORMATS.md` (2026-12-02: idea entry,
+plan file, the "Designed by:" line, knowledge entries); on so-vm a plan reaches the coder only through
+`/srv/so/plans/approved/`, which only Nicolas writes (his copy is his approval).
 
 **What the coding agent must be good at** (the tool is chosen later, roadmap R5): follow a written plan exactly
 without "improving" the strategy; work inside this codebase (reuse helpers, follow the rules and style); write tests

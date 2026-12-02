@@ -17,11 +17,13 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `nftables/so_egress.nft` | `/etc/nftables.d/so_egress.nft` | Outbound rules per account (table `inet so_egress`); reload, never restart |
 | `ssh/00-so-hardening.conf`, `ssh/99-so-agent.conf` | `/etc/ssh/sshd_config.d/` | Key-only sshd for nico, so_agent and so_host; so_agent may only forward to the VM's loopback (Cursor Remote-SSH) |
 | `ssh/98-so-host.conf`, `host_status_receive.py` | `/etc/ssh/sshd_config.d/`, `/usr/local/lib/so/so-host-status` | The host status feed (2026-11-23): so_host's key (`/etc/so/ssh/so_host_authorized_keys`, root-owned, `from=` nicodesktop, `restrict`) may only run the receiver, which checks one JSON object and writes `/srv/so/data/control/host_status/host_status.json` for the update guard |
-| `proxy/*.conf`, `proxy/*.allow`, `systemd/so-proxy@.service` | `/etc/so/proxy/`, `/etc/systemd/system/` | tinyproxy allow-lists: planner (Anthropic hosts, 3129), git (GitHub, 3130), agent (Anthropic hosts, 3131; 2026-12-02) |
+| `proxy/*.conf`, `proxy/*.allow`, `systemd/so-proxy@.service` | `/etc/so/proxy/`, `/etc/systemd/system/` | tinyproxy allow-lists: planner (four Anthropic hosts, 3129), git (GitHub, 3130), agent (3131; 2026-12-02: `api.anthropic.com` and `platform.claude.com` only; the sign-in hosts `claude.ai` and `claude.com` are added back by hand only for a new sign-in) |
 | `apparmor/tinyproxy.local` | `/etc/apparmor.d/local/tinyproxy` | Lets Ubuntu's AppArmor profile for tinyproxy read the two proxies' config and allow-list files |
 | `postfix/main.cf` | `/etc/postfix/main.cf` | Local mail relay: loopback only, one recipient, relays to Gmail with the mailbot login |
 | `so_git_helper.py`, `sudoers/so-git-helper` | `/usr/local/lib/so/so-git-helper`, `/etc/sudoers.d/` | The agent's only way to GitHub: `so-git fetch-main`, `so-git push agent/<name>`, `so-git pr agent/<name> "<title>"` |
-| `claude/managed-settings.json` | `/etc/claude-code/managed-settings.json` | What both agents' Claude Code share (one file per machine): no web tools, no connectors or MCP servers, no bypass mode, the allowed models, no updates |
+| `claude/managed-settings.json` | `/etc/claude-code/managed-settings.json` | What both agents' Claude Code share (one file per machine): no web tools and no web-capable helpers (`web-fetch`, `claude-code-guide`), no connectors or MCP servers, no bypass mode, the allowed models, no updates, no auto memory, no `CLAUDE.local.md` |
+| `claude/managed-CLAUDE.md` | `/etc/claude-code/CLAUDE.md` | The rules both agents read first (2026-12-02): kill switch, a refusal is a boundary (no workaround, no suggested command), no broker or money, no result numbers, no private notes |
+| `claude/planner-CLAUDE.md`, `claude/agent-CLAUDE.md` (and `docs/agents/FILE_FORMATS.md`) | `/home/so_planner/.claude/CLAUDE.md` with `FILE_FORMATS.md` next to it, `/home/so_agent/.claude/CLAUDE.md` (root-owned) | The planner's rules (it cannot read the repository) and the file formats it imports; the coder's is a placeholder (its rules are in its clone: `CLAUDE.md`, `AGENTS.md`). The folders `rules`, `agents`, `skills`, `commands`, `output-styles` in both `.claude` folders are root-owned and empty, so no instructions are added outside review |
 | `claude/planner-settings.json`, `claude/agent-settings.json` | `/home/so_planner/.claude/settings.json`, `/home/so_agent/.claude/settings.json` (root-owned) | Each agent's own rules (2026-12-02, roadmap R5): the planner reads the brief, plans, grades, `state.json` and `control/`, writes only `plans/`, has no shell, Opus 5.5, proxy 3129; the coder runs commands and edits without asking (the VM's accounts and egress rules are its limits), Sonnet 5.5, proxy 3131 |
 | `dbus/so-no-resolve.conf`, `systemd/dropins/*` | `/etc/dbus-1/system.d/`, unit drop-ins | No name lookups and no tailscaled socket for the service accounts |
 | `systemd/so-queue-runner.service` | `/etc/systemd/system/` | The judge on the VM: **enabled since the switch of 2026-11-29**; `setup_vm.sh` keeps its enabled state |
@@ -57,6 +59,11 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
 - **Running `setup_vm.sh` again on so-vm** needs the judge stopped: STOP set, no job running, then
   `sudo systemctl stop so-queue-runner.service`; the setup keeps the service enabled (until 2026-11-29 it disabled it)
   and writes `SO_QUEUE_JOB_TIMEOUT_HOURS=48`; start the service again afterwards, then remove STOP.
+- **Approving a plan (2026-12-02, roadmap R5 decision 6).** The planner writes `~/planner/plans/P-YYYYMMDD-NN_<idea>.md`
+  (format: `docs/agents/FILE_FORMATS.md`). Nicolas reads it, edits it if needed (with an "Edited by Nicolas:" line),
+  and approves it by copying it into the inbox the coder reads, as nico:
+  `install -m 640 /home/so_planner/planner/plans/P-YYYYMMDD-NN_<idea>.md /srv/so/plans/approved/`. Only nico writes
+  `/srv/so/plans/approved/` (nico:so_agent 2750, under root-owned `/srv/so/plans`); so_agent only reads it.
 - **Host status feed.** The writer is nicodesktop's scheduled task "SO VM status" (SYSTEM, every 5 minutes; in the
   infra repository, `vm_status/`). The file `control/host_status/host_status.json` exists only on the VM:
   `data_manifest.py compare` lists what the VM holds there as INFO and does not compare it. The update guard on Linux (`scripts/run_queue.py`, judge PR

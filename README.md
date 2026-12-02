@@ -26,7 +26,8 @@ tests/               plain-assert suites on synthetic data
 docs/                RESULTS_LOG.md (one row per run), RUNNER_DESIGN.md, DATA_SOURCES.md, VIX_DATA_INVENTORY
 records/             versioned CSV records: holdout window registry, bad-tick corrections (the ledger is under SO_HOLDOUT_PATH)
 protected_paths.txt  files only Nicolas changes (scripts/check_protected_paths.py)
-AGENTS.md            instructions for agents; .cursor/rules/ holds the research-integrity and code rules
+AGENTS.md            instructions for agents (CLAUDE.md imports it for Claude Code; docs/agents/ holds their map, file
+                     formats, component catalog and lessons); .cursor/rules/ holds the research-integrity and code rules
 ```
 
 ## Setup (once per machine)
@@ -69,8 +70,8 @@ Environment variables: `SO_DATA_PATH` (the data root, required). Nicolas only: `
 | Register or slide the holdout window (Nicolas) | `scripts\holdout_window.py` |
 | Evaluate a frozen design on the holdout (Nicolas) | `scripts\holdout_evaluate.py --design experiments\<exp> --token-file <file>` |
 
-Agents (`so_agent`) add jobs; the runner account (`so_runner`) runs each job at its commit in a temporary worktree and
-alone writes results. A run writes `store04_experiments/runs/<run id>/` (report.md, report.json, lookahead.json,
+Nicolas adds jobs (`vm/so_queue.py`; the coder `so_agent` cannot reach `queue/pending/`, decided 2026-11-18); the runner
+account (`so_runner`) runs each job at its commit in a temporary worktree and alone writes results. A run writes `store04_experiments/runs/<run id>/` (report.md, report.json, lookahead.json,
 manifest.json, and per candidate the decisions and scores; the large pickles are deleted once the manifest exists),
 appends its rows to the trial log (`store04_experiments/trial_log.csv`), and the queue appends one row per attempt to
 `store04_experiments/run_index.csv`. `docs/RESULTS_LOG.md` gets the finished runs through `scripts/append_results_log.py`.
@@ -84,7 +85,7 @@ A run refuses uncommitted changes in `so/` or its experiment folder, and a versi
 |---|---|---|
 | `store01_rawzone/` | raw IBKR SPY minute bars (bad ticks corrected once, `records/bad_tick_corrections.csv`) and the VIX family | downloads; never edited |
 | `store02_workzone/`, `store03_goldzone/` | pipeline caches: TSIND, TSSEG, TSCTX, TSBAR (barrier labels), TSDAY | pipeline notebooks |
-| `store04_experiments/` | `runs/`, `trial_log.csv` (append-only), `run_index.csv` (append-only), `queue/`, `checks/`, `visible/` (`state.json`, `grades/`, `status/`) | so_runner (agents may only add files to `queue/pending/` and read `visible/`) |
+| `store04_experiments/` | `runs/`, `trial_log.csv` (append-only), `run_index.csv` (append-only), `queue/`, `checks/`, `visible/` (`state.json`, `grades/`, `status/`) | so_runner (agents only read `visible/`; Nicolas adds jobs to `queue/pending/`) |
 
 The development view stops before the registered holdout window (embargo included). A design reads data only through
 the point-in-time layer (`so.core.point_in_time`, `docs/DATA_SOURCES.md`).

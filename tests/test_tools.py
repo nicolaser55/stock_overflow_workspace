@@ -2103,6 +2103,51 @@ def test_check_equivalence_tolerance():
 
 
 # FUNCTION: TEST THE so-vm TOOLS OF 2026-11-29 (QUEUE AND DEPLOY PORTS, IMPORT CHECK, SETUP FIXES)
+def test_designed_by_line():
+    """
+    The "Designed by:" line of a protocol (roadmap R5 decision 5, 2026-12-02; scripts/check_experiment_ready.py, not
+    the judge): the template's line is valid against records/designing_models.csv; a missing line, an unknown model, a
+    wrong cutoff, a malformed or repeated entry are problems; "Nicolas" alone is valid; the data no designing model saw
+    starts the month after the latest cutoff. An older protocol (exp15) has no line: the check applies to new versions.
+
+    Returns:
+        None
+    """
+    # THE CHECK'S OWN FUNCTIONS, WITH THE REPOSITORY'S MODEL TABLE
+    import check_experiment_ready
+    model_dict = check_experiment_ready.get_designing_model_dict()
+    assert model_dict.get("claude-opus-5-5") == "2026-06" and model_dict.get("claude-sonnet-5-5") == "2026-06"
+    get_designed = lambda text_str: check_experiment_ready.get_designed_by_dict(text_str, model_dict)
+    # THE TEMPLATE: VALID, CLEAN FROM JULY 2026
+    template_str = Path(WORKSPACE_PATH_STR, "experiments", "_template", "PROTOCOL.md").read_text(encoding="utf-8")
+    template_dict = get_designed(template_str)
+    assert template_dict is not None and template_dict["problem_list"] == [], template_dict
+    assert [entry_dict["role"] for entry_dict in template_dict["entry_list"]] == ["planner", "coder"]
+    assert template_dict["clean_from"] == "2026-07-01"
+    # NO LINE (AN OLDER PROTOCOL), AND THE FIRST LINE DECIDES
+    assert get_designed(Path(WORKSPACE_PATH_STR, "experiments", "exp15_pre_tom_exit", "PROTOCOL.md").read_text(encoding="utf-8")) is None
+    assert get_designed("x\nDesigned by: Nicolas\nDesigned by: coder unknown-model (trained to 2026-01)")["problem_list"] == []
+    # VALID FORMS
+    assert get_designed("Designed by: Nicolas")["problem_list"] == [] and get_designed("Designed by: Nicolas")["clean_from"] == ""
+    both_dict = get_designed("Designed by: Nicolas, chat claude-opus-5-5 (trained to 2026-06).")
+    assert both_dict["problem_list"] == [] and both_dict["clean_from"] == "2026-07-01"
+    # PROBLEMS
+    assert "not in records/designing_models.csv" in get_designed("Designed by: coder other-model (trained to 2026-01)")["problem_list"][0]
+    assert "2026-05 here, 2026-06" in get_designed("Designed by: planner claude-opus-5-5 (trained to 2026-05)")["problem_list"][0]
+    assert get_designed("Designed by: planner claude-opus-5-5 (trained to 2026-05)")["clean_from"] == "2026-07-01"
+    assert "is not 'Nicolas'" in get_designed("Designed by: planner claude-opus-5-5")["problem_list"][0]
+    assert "is not 'Nicolas'" in get_designed("Designed by: reviewer claude-opus-5-5 (trained to 2026-06)")["problem_list"][0]
+    assert get_designed("Designed by:")["problem_list"] == ["an empty entry"]
+    assert "an empty entry" in get_designed("Designed by: planner claude-opus-5-5 (trained to 2026-06),")["problem_list"]
+    repeated_str = "Designed by: coder claude-sonnet-5-5 (trained to 2026-06), coder claude-sonnet-5-5 (trained to 2026-06)"
+    assert get_designed(repeated_str)["problem_list"] == ["an entry is repeated"]
+    # THE MONTH AFTER A CUTOFF, DECEMBER INCLUDED
+    assert check_experiment_ready.get_clean_from_str("2026-12") == "2027-01-01"
+    passed("Designed by line: the template's line is valid (planner and coder, clean from 2026-07-01); no line in exp15; "
+           "Nicolas alone or with a chat model is valid; unknown model, wrong cutoff, malformed, empty or repeated entries "
+           "are problems; the clean window uses the table's cutoff")
+
+
 def test_vm_tools():
     """
     The pure checks of vm/so_queue.py and vm/so_deploy.py, the import scan of vm/check_imports.py on a made-up tree,
@@ -2236,5 +2281,6 @@ if __name__ == "__main__":
     test_watch_log()
     test_check_equivalence()
     test_check_equivalence_tolerance()
+    test_designed_by_line()
     test_vm_tools()
     print("\nAll tool tests passed ✅")

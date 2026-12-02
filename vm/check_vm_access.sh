@@ -43,6 +43,7 @@ INBOX=/srv/so/git/agent_inbox.git
 RUNNER_WS=/srv/so/runner_workspace
 AGENT_WS=/home/so_agent/agent_workspace
 PLANNER_DIR=/home/so_planner/planner
+PLANS_APPROVED=/srv/so/plans/approved
 VENV=/opt/so/venvs/main
 PROBE=.so_access_probe
 HOST_STATUS_DIR=$DATA/control/host_status
@@ -113,7 +114,7 @@ section "Probe files (removed at the end, also when the check is interrupted)"
 # The folders that get a probe; the trap removes probes (and the write-test files) from all of them on any exit
 PROBE_DIR_LIST=($DATA $DATA/store01_rawzone $DATA/store02_workzone $DATA/store03_goldzone $ZONE4 $ZONE4/judge
     $ZONE4/queue/pending $ZONE4/runs $ZONE4/visible $ZONE4/visible/grades $ZONE4/visible/status $DATA/control $HOST_STATUS_DIR
-    /srv/so/quarantine /srv/so/holdout $PLANNER_DIR/brief $PLANNER_DIR/plans /home/nico)
+    /srv/so/quarantine /srv/so/holdout $PLANNER_DIR/brief $PLANNER_DIR/plans $PLANS_APPROVED /home/nico)
 tmp_clone=""
 tmp_status=""
 cleanup_probes() {
@@ -146,6 +147,7 @@ add_probe nico /srv/so/quarantine
 add_probe nico /srv/so/holdout
 add_probe nico $PLANNER_DIR/brief
 add_probe so_planner $PLANNER_DIR/plans
+add_probe nico $PLANS_APPROVED
 add_probe nico /home/nico
 ok "probes written in ${#probe_dir_list[@]} folders"
 
@@ -226,6 +228,17 @@ expect allowed so_planner write:$PLANNER_DIR/plans "plans/"
 expect allowed nico read:$PLANNER_DIR/plans/$PROBE "plans file"
 for user_str in so_runner so_agent so_git; do
     expect denied $user_str read:$PLANNER_DIR/brief/$PROBE "brief file"
+done
+# The plan inbox (2026-12-02, roadmap R5 decision 6): nico writes, so_agent reads, nobody else
+[ "$(stat -c '%U:%G %a' /srv/so/plans 2>/dev/null)" = "root:root 755" ] && ok "/srv/so/plans root:root 0755" || fail "/srv/so/plans is not root:root 0755"
+expect allowed nico write:$PLANS_APPROVED "plan inbox"
+expect allowed so_agent read:$PLANS_APPROVED/$PROBE "approved plan"
+expect allowed so_agent list:$PLANS_APPROVED "plan inbox"
+expect denied  so_agent write:$PLANS_APPROVED "plan inbox"
+as_user so_agent sh -c 'mv "$1" "$1.x"' sh "$PLANS_APPROVED" 2>/dev/null && { mv "$PLANS_APPROVED.x" "$PLANS_APPROVED"; fail "so_agent can rename the plan inbox"; } \
+    || ok "so_agent cannot rename the plan inbox"
+for user_str in so_planner so_runner so_git so_host; do
+    expect denied $user_str read:$PLANS_APPROVED/$PROBE "approved plan"
 done
 
 section "git: mirror, inbox, token, helper"
@@ -332,6 +345,8 @@ https allowed so_agent https://platform.claude.com/ http://127.0.0.1:3131 "platf
 https refused so_agent https://example.com/ http://127.0.0.1:3131 "example.com through its proxy"
 https refused so_agent https://github.com/ http://127.0.0.1:3131 "github.com through its proxy"
 https refused so_agent https://pypi.org/ http://127.0.0.1:3131 "pypi.org through its proxy"
+https refused so_agent https://claude.ai/ http://127.0.0.1:3131 "claude.ai through its proxy (sign-in only; D9, 2026-12-02)"
+https refused so_agent https://claude.com/ http://127.0.0.1:3131 "claude.com through its proxy (sign-in only; D9, 2026-12-02)"
 tcp refused so_planner 127.0.0.1 25 "mail relay"
 tcp refused so_planner 127.0.0.1 3130 "git proxy"
 tcp refused so_planner 127.0.0.1 3131 "agent proxy"
@@ -570,12 +585,35 @@ p = s.get("permissions", {})
 ok = ("WebSearch" in p.get("deny", []) and "WebFetch" in p.get("deny", [])
       and p.get("disableBypassPermissionsMode") == "disable" and s.get("allowManagedHooksOnly") is True
       and s.get("allowManagedMcpServersOnly") is True and s.get("allowedMcpServers") == []
-      and s.get("disableClaudeAiConnectors") is True and "HTTPS_PROXY" not in s.get("env", {}))
+      and s.get("disableClaudeAiConnectors") is True and "HTTPS_PROXY" not in s.get("env", {})
+      and "Agent(web-fetch)" in p.get("deny", []) and "Agent(claude-code-guide)" in p.get("deny", [])
+      and s.get("env", {}).get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1")
 sys.exit(0 if ok else 1)
 PY
-then ok "managed settings: WebSearch and WebFetch denied, bypass mode off, no hooks, MCP servers or connectors of the agents' own"
-else fail "managed settings lack a shared restriction (web tools, bypass mode, hooks, MCP servers, connectors) or set a proxy"
+then ok "managed settings: WebSearch, WebFetch and the web-capable helpers denied, bypass mode off, no hooks, MCP servers or connectors of the agents' own, auto memory off"
+else fail "managed settings lack a shared restriction (web tools or helpers, bypass mode, hooks, MCP servers, connectors, auto memory) or set a proxy"
 fi
+# The managed instructions both agents read first (2026-12-02)
+claude_md_str=/etc/claude-code/CLAUDE.md
+[ "$(stat -c '%U %a' $claude_md_str 2>/dev/null)" = "root 644" ] && ok "managed CLAUDE.md root-owned, 0644" || fail "managed CLAUDE.md: $(stat -c '%U %a' $claude_md_str 2>&1)"
+cmp -s $claude_md_str "$REPO_DIR/vm/claude/managed-CLAUDE.md" && ok "managed CLAUDE.md equals vm/claude/managed-CLAUDE.md" || fail "managed CLAUDE.md differs from the repository"
+# Each account's user instructions: root-owned, equal to the repository, not replaceable; instruction folders locked
+for pair_str in "so_planner:/home/so_planner/.claude/CLAUDE.md:vm/claude/planner-CLAUDE.md" \
+                "so_planner:/home/so_planner/.claude/FILE_FORMATS.md:docs/agents/FILE_FORMATS.md" \
+                "so_agent:/home/so_agent/.claude/CLAUDE.md:vm/claude/agent-CLAUDE.md"; do
+    user_str="${pair_str%%:*}"; rest_str="${pair_str#*:}"; file_str="${rest_str%%:*}"; source_str="${rest_str#*:}"
+    [ "$(stat -c '%U %a' "$file_str" 2>/dev/null)" = "root 644" ] && ok "$file_str root-owned, 0644" || fail "$file_str is not root-owned 0644"
+    cmp -s "$file_str" "$REPO_DIR/$source_str" && ok "$file_str equals $source_str" || fail "$file_str differs from $source_str"
+    as_user "$user_str" sh -c 'mv "$1" "$1.x"' sh "$file_str" 2>/dev/null && { mv "$file_str.x" "$file_str"; fail "$user_str can replace $file_str"; } \
+        || ok "$user_str cannot replace $file_str"
+done
+for user_str in so_planner so_agent; do
+    for sub_str in rules agents skills commands output-styles; do
+        dir_str="/home/$user_str/.claude/$sub_str"
+        [ "$(stat -c '%U %a' "$dir_str" 2>/dev/null)" = "root 755" ] && ok "$dir_str root-owned, 0755" || fail "$dir_str is not root-owned 0755"
+        expect denied $user_str write:$dir_str "own instruction folder .claude/$sub_str"
+    done
+done
 # Each account's own settings: root-owned, equal to the repository, not replaceable by the account
 for pair_str in "so_planner:/home/so_planner/.claude/settings.json:planner-settings.json" \
                 "so_planner:$PLANNER_DIR/.claude/settings.json:" "so_agent:/home/so_agent/.claude/settings.json:agent-settings.json"; do

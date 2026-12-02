@@ -17,6 +17,15 @@ Family: C, idea C1, variant 1 of 5
 version, at most 5 per idea across experiments, counted in section 4. Replace the example values; the runner refuses a
 first run without a valid line and copies it into the manifest.)
 
+Designed by: planner claude-opus-5-5 (trained to 2026-06), coder claude-sonnet-5-5 (trained to 2026-06)
+
+(The line above is required and must stand alone on its line: every model that shaped this version's rules, each as
+`<role> <model id> (trained to YYYY-MM)` with role `planner`, `coder` or `chat` (Claude in a chat, for example the
+research brief), plus `Nicolas` when he chose rules himself; entries separated by commas. Each model and its cutoff must
+be in `records/designing_models.csv`; the coder's Opus helper for a shared module counts as `coder claude-opus-5-5`.
+`scripts/check_experiment_ready.py` checks it (roadmap R5 decision 5, 2026-12-02); data from the month after the latest
+cutoff is data no designing model saw, design section 11. The runner does not read it yet: the design-folder hash seals it.)
+
 This folder is the runner template (`docs/RUNNER_DESIGN.md`). A new experiment copies it and fills the sections
 below. `design.py` declares the candidates, the sources, the engine and `decide(view)`. Replay, selection, baselines
 and the report live in `so.runner`. Development is `scripts/run_development.py <this folder>`. Holdout evaluation is
@@ -138,3 +147,4 @@ An amended version adds a row whose first cell is its `PROTOCOL_VERSION` and who
 | template | 2026-10-12 | Rolling retrain example (Nicolas, 2026-10-11): weekly logistic regression, windows 6M/2Y/10Y, purge by dropping unfinished labels. VIX is no longer read. |
 | template | 2026-10-22 | Runner port (infrastructure 4c). `decide(view)` with `view.get_labels("TSDAY_FWD")`. No copied replay, selection, baseline or report code. Entry point `scripts/run_development.py`. |
 | template | 2026-11-17 | Prediction line in section 1; about 3-5 candidates per version; holdout confirmation rule in section 10 |
+| template | 2026-12-02 | "Designed by:" line (roadmap R5 decision 5): the models that designed the version and their training cutoffs |

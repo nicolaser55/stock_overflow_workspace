@@ -503,28 +503,46 @@ those items are ticked here with where they live. The Windows-era wording is in 
    copy is his approval of the plan.
 7. **Isolation:** the so-vm accounts, groups, nftables egress rules, allow-list proxies and the push helper
    (`vm/README.md`). The container option is dropped; the design-code sandbox stays in R7.
+8. **Agents' rules and hand-offs (Nicolas, 2026-12-02, third R5 pull request):** the planner's rules are a root-owned
+   `CLAUDE.md` in its home (it cannot read the repository); both agents read a managed `/etc/claude-code/CLAUDE.md`
+   (kill switch, a refusal is a boundary and no command is suggested to get around it, no broker or money, no result
+   numbers); the coder reads `CLAUDE.md` -> `AGENTS.md` and `docs/agents/MAP.md`. The plan inbox is
+   `/srv/so/plans/approved` (nico writes, so_agent reads; outside so_agent's home). Auto memory is off and the helpers
+   that can reach the web (`web-fetch`, `claude-code-guide`) are denied (the planner's helper listed web tools that the
+   deny rules blocked, checked by hand 2026-12-02). The coder's proxy no longer allows `claude.ai` and `claude.com`
+   (sign-in pages; tested by hand: the signed-in coder works without them). The Opus escalation is automatic but
+   triggered by the approved plan ("Coder model: opus (shared module)" -> the `module-builder` helper). Nicolas may edit
+   a plan before approving it ("Edited by Nicolas:"), and keeps queueing every run until R6. The research brief is
+   written by Nicolas with Claude in a chat (web), before selection, in the selection pull request.
+9. **Reviewed memory (Nicolas, 2026-12-02):** the agents become more efficient by proposing knowledge that Nicolas
+   merges (design section 8): the map, the coder's component catalog and lessons, the planner's lessons. Stage 1, not
+   R9.
 
 **Items:**
-- [~] **Code-running agents have no general internet** (only GitHub through the push helper; a "protect the results"
+- [x] **Code-running agents have no general internet** (only GitHub through the push helper; a "protect the results"
   restriction, decided 2026-11-04, design 10.1): done on so-vm for every process the agent accounts run (checked
   2026-11-21: so_agent has no network and no name lookups; so_planner reaches only its proxy to four Anthropic hosts,
-  with WebSearch and WebFetch denied). Left: the coder's Claude Code under managed settings without web tools, with its
-  own proxy to `api.anthropic.com` only (decision 1); the accepted limit (decision 3).
+  with WebSearch and WebFetch denied). The coder's Claude Code runs under managed settings without web tools or
+  web-capable helpers, with its own proxy to `api.anthropic.com` and `platform.claude.com` only (PR #78 and the third
+  R5 pull request, decision 8). What stays open is the accepted limit (decision 3).
 - [x] **The planner has its own account and the coder is out of the grades group** (decided 2026-11-03): done by the
   migration (`vm/setup_vm.sh`, 2026-11-19): so_planner is in `so_grade_readers` only, so_agent in `so_status_readers`
   only, and so_agent cannot reach `queue/pending`.
 - [x] **How agents are isolated** (decided 2026-11-04): decision 7.
 - [x] **Agent runtime and model** (design section 12; `claude/PROPOSAL_2026-10-29_models_and_setups.md`): decision 1,
   fallback decision 2.
-- [ ] **The `vm/` pull request for the coder:** Claude Code for so_agent (the managed settings file is one per machine,
+- [x] **The `vm/` pull request for the coder** (PR #78, 2026-12-02; the planner and the coder checked by hand the same
+  day): Claude Code for so_agent (the managed settings file is one per machine,
   so it holds what both accounts share and the planner's stricter rules go in a root-owned user settings file); its own
   proxy to `api.anthropic.com`; Claude Code updated from 2.1.311 (recorded in `vm/versions.env`); the planner may read
   `control/STOP`; `vm/check_vm_access.sh` checks for all of it.
 - [ ] **Training-cutoff evaluation** (design 11, decided 2026-11-04): Claude Opus 5.5 and Sonnet 5.5 were trained on
   data up to June 2026 (Anthropic's model pages, checked 2026-12-02), so data from 2026-07-01 is clean for their
   designs. Each design's window comes from its "Designed by:" line.
-- [ ] **Trial rows and manifests record the model(s) that designed the experiment** (moved from R3; design section 1):
-  decision 5 now; the manifest field later.
+- [~] **Trial rows and manifests record the model(s) that designed the experiment** (moved from R3; design section 1):
+  decision 5 done in the third R5 pull request (the "Designed by:" line in the template, `records/designing_models.csv`,
+  the check in `scripts/check_experiment_ready.py` with its test; not in CI's lint, which cannot read the trial log);
+  the manifest field later (a judge pull request).
 - [ ] **A numbers-free brief for the planner** (review 2026-11-04, point C): the idea list without numbers, the family
   ledger (`records/family_ledger.csv`) and the failed parts of every graded run (decision 4), kept in the repository and
   copied into `/home/so_planner/planner/brief`. `docs/STAGE1_RESEARCH_PLAN.md`, this roadmap and the results-log rows
@@ -536,14 +554,23 @@ those items are ticked here with where they live. The Windows-era wording is in 
   design has run with it (a change gives every design that imports it a new helper hash and so a new protocol version).
 - [~] Idea list: drafted with sources, family ledger and data needs (`docs/STAGE1_RESEARCH_PLAN.md`, 2026-10-29);
   Nicolas edits it; existing experiments count against their family (decided 2026-10-29).
-- [ ] File formats: idea entry and plan file (design section 12; the job, the technical status and the graded summary
-  exist since R4).
-- [ ] Planner prompt and rules: most promising first; budget 5 variants per idea, 3 ideas per family; grades and failed
-  parts only; checks STOP before each step.
-- [ ] Coder prompt and rules: follow the plan exactly; tests; pull request on `agent/**` through `so-git`; technical
+- [x] File formats: idea entry and plan file (design section 12; the job, the technical status and the graded summary
+  exist since R4): `docs/agents/FILE_FORMATS.md` (third R5 pull request), with the knowledge entries.
+- [~] Planner prompt and rules: most promising first; budget 5 variants per idea, 3 ideas per family; grades and failed
+  parts only; checks STOP before each step. Rules written (`vm/claude/planner-CLAUDE.md`, `vm/claude/managed-CLAUDE.md`,
+  third R5 pull request); proved in the first supervised cycle.
+- [~] Coder prompt and rules: follow the plan exactly; tests; pull request on `agent/**` through `so-git`; technical
   status only; checks STOP before each step. Claude Code reads them from the clone; the Cursor rules stay for the
-  fallback.
-- [ ] `AGENTS.md` updated for the two roles and for so-vm (paths, Python, `so-git`, no `queue/pending`).
+  fallback. Rules written (`CLAUDE.md`, `AGENTS.md`, `.claude/agents/module-builder.md`, third R5 pull request); proved
+  by the bake-off.
+- [x] `AGENTS.md` updated for the two roles and for so-vm (paths, Python, `so-git`, no `queue/pending`; third R5 pull
+  request).
+- [~] **Reviewed memory** (decision 9; design section 8; moved here from R9 "Lessons and failure log"): the map
+  `docs/agents/MAP.md`, the skeletons of `docs/agents/COMPONENT_CATALOG.md` and `docs/agents/CODER_LESSONS.md`, and
+  the rules that every pull request ends with a "Lessons" section (third R5 pull request). Left: the catalog's entries
+  with the components work; the planner's lessons file with the brief (PR4); a usage baseline from the bake-off.
+- [ ] The VM backup also saves the plans (`/home/so_planner/planner/plans`, `/srv/so/plans`): `vm/backup/sources.txt`
+  and `install_backup.sh` again (small; with the next `vm/` pull request).
 - [ ] **Bake-off on synthetic data** (proposal 2026-10-29 section 6, reduced): one reuse task and one new-module task
   with Claude Code as so_agent, on a scratch branch that is never queued; it measures the work against the plan's usage
   limits and the fidelity to the plan before the first supervised cycle.
@@ -607,7 +634,7 @@ those items are ticked here with where they live. The Windows-era wording is in 
 - [ ] Codifier orchestrator and code reviewer split from the coder.
 - [ ] Screening as a flag of the full run (proposed) and daily digest.
 - [ ] Source registration with availability clocks and truncation test; then the data agent (postponed).
-- [ ] Lessons and failure log.
+- [ ] Failure log (the lessons moved to R5 as "Reviewed memory", 2026-12-02).
 
 ## Small items carried over
 
