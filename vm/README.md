@@ -13,15 +13,16 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `check_data_permissions.py` | (run from a clone) | Owner, group, mode bits and ACL of every item under the data folders against `data_acl.conf` (metadata only) |
 | `data_manifest.py` | (run from a clone, Windows and VM) | SHA-256 manifests of the data trees (`scan`, `make`, `compare`), standard library only |
 | `check_hashes.py` | (run from a clone, Windows and VM) | Step 5: judge hash, design folder and helper hashes against the trial log and `registered_versions.csv`, reset marker; same output on both systems |
-| `versions.env` | | Pinned versions and hashes: uv, CPython 3.12.0, Claude Code, the agent's git identity |
+| `versions.env` | | Pinned versions and hashes: uv, CPython 3.12.0, Claude Code (2.1.331 since 2026-12-02), the agent's git identity |
 | `nftables/so_egress.nft` | `/etc/nftables.d/so_egress.nft` | Outbound rules per account (table `inet so_egress`); reload, never restart |
 | `ssh/00-so-hardening.conf`, `ssh/99-so-agent.conf` | `/etc/ssh/sshd_config.d/` | Key-only sshd for nico, so_agent and so_host; so_agent may only forward to the VM's loopback (Cursor Remote-SSH) |
 | `ssh/98-so-host.conf`, `host_status_receive.py` | `/etc/ssh/sshd_config.d/`, `/usr/local/lib/so/so-host-status` | The host status feed (2026-11-23): so_host's key (`/etc/so/ssh/so_host_authorized_keys`, root-owned, `from=` nicodesktop, `restrict`) may only run the receiver, which checks one JSON object and writes `/srv/so/data/control/host_status/host_status.json` for the update guard |
-| `proxy/*.conf`, `proxy/*.allow`, `systemd/so-proxy@.service` | `/etc/so/proxy/`, `/etc/systemd/system/` | tinyproxy allow-lists: planner (Anthropic hosts, 3129), git (GitHub, 3130) |
+| `proxy/*.conf`, `proxy/*.allow`, `systemd/so-proxy@.service` | `/etc/so/proxy/`, `/etc/systemd/system/` | tinyproxy allow-lists: planner (Anthropic hosts, 3129), git (GitHub, 3130), agent (Anthropic hosts, 3131; 2026-12-02) |
 | `apparmor/tinyproxy.local` | `/etc/apparmor.d/local/tinyproxy` | Lets Ubuntu's AppArmor profile for tinyproxy read the two proxies' config and allow-list files |
 | `postfix/main.cf` | `/etc/postfix/main.cf` | Local mail relay: loopback only, one recipient, relays to Gmail with the mailbot login |
 | `so_git_helper.py`, `sudoers/so-git-helper` | `/usr/local/lib/so/so-git-helper`, `/etc/sudoers.d/` | The agent's only way to GitHub: `so-git fetch-main`, `so-git push agent/<name>`, `so-git pr agent/<name> "<title>"` |
-| `claude/managed-settings.json` | `/etc/claude-code/managed-settings.json` | The planner's Claude Code: no shell, no web, no connectors, proxy, no updates |
+| `claude/managed-settings.json` | `/etc/claude-code/managed-settings.json` | What both agents' Claude Code share (one file per machine): no web tools, no connectors or MCP servers, no bypass mode, the allowed models, no updates |
+| `claude/planner-settings.json`, `claude/agent-settings.json` | `/home/so_planner/.claude/settings.json`, `/home/so_agent/.claude/settings.json` (root-owned) | Each agent's own rules (2026-12-02, roadmap R5): the planner reads the brief, plans, grades, `state.json` and `control/`, writes only `plans/`, has no shell, Opus 5.5, proxy 3129; the coder runs commands and edits without asking (the VM's accounts and egress rules are its limits), Sonnet 5.5, proxy 3131 |
 | `dbus/so-no-resolve.conf`, `systemd/dropins/*` | `/etc/dbus-1/system.d/`, unit drop-ins | No name lookups and no tailscaled socket for the service accounts |
 | `systemd/so-queue-runner.service` | `/etc/systemd/system/` | The judge on the VM: **enabled since the switch of 2026-11-29**; `setup_vm.sh` keeps its enabled state |
 | `so_deploy.py` | (run from nico's clone) | Deploy main to the judge (port of `scripts/deploy_runner.ps1`): STOP set and no job running required, mirror and runner clone to the expected commit, judge hash before and after (typed confirmation when it changes), `refs/deployed`, service restart; STOP stays set |
@@ -31,7 +32,8 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `so_raw.sh` | `/usr/local/lib/so/so-raw`, settings in `/etc/so/smb/` | The raw share (2026-11-30; replaces the nightly quarantine push): nicodesktop's raw zone mounted read-only on demand at `/srv/so/quarantine/store01_rawzone` for the view refresh and holdout evaluation (`set-credentials`, `mount`, `check`, `umount`, `status`); the Windows side is `stock_overflow_infra/vm_share/` |
 | `needrestart/so.conf`, `apt/no-snapd.pref` | `/etc/needrestart/conf.d/`, `/etc/apt/preferences.d/` | Never auto-restart the runner; snapd and hwctl stay removed |
 
-Accounts: `so_runner` (the judge; design code runs as its child), `so_agent` (Cursor coder, SSH key only),
+Accounts: `so_runner` (the judge; design code runs as its child), `so_agent` (the coder: Claude Code since 2026-12-02,
+Cursor on nicosls as the fallback; SSH key only),
 `so_planner` (Claude Code, `sudo -iu so_planner`), `so_git` (push helper, no login), `so_host` (system; receives the
 host's Windows Update facts from nicodesktop's task "SO VM status", `stock_overflow_infra/vm_status/`; no network, no
 data access except writing `control/host_status/`). Python packages:
