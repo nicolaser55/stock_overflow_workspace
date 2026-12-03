@@ -708,6 +708,27 @@ for unit_str in so-proxy@planner so-proxy@git so-proxy@agent postfix; do
     systemctl is-active --quiet "$unit_str" && ok "$unit_str running" || fail "$unit_str not running"
 done
 [ -f /etc/needrestart/conf.d/so.conf ] && ok "needrestart rule for so-queue-runner present" || fail "needrestart rule missing"
+# The clock (2026-12-03): chrony steps whenever it is more than 1 second off; on so-vm its conf.d is read after its own
+# makestep line, so the rule is the one in force, and the clock is synchronized
+cmp -s "$REPO_DIR/vm/chrony/so-vm-makestep.conf" /etc/chrony/conf.d/so-vm-makestep.conf && ok "chrony step rule installed (makestep 1 -1)" || fail "/etc/chrony/conf.d/so-vm-makestep.conf missing or not the repository's"
+systemctl is-active --quiet chrony.service && ok "chrony running" || fail "chrony not running"
+if [ "$CI_MODE" -eq 0 ]; then
+    makestep_line_int="$(grep -n '^makestep' /etc/chrony/chrony.conf | tail -1 | cut -d: -f1)"
+    confdir_line_int="$(grep -n '^confdir /etc/chrony/conf.d' /etc/chrony/chrony.conf | tail -1 | cut -d: -f1)"
+    if [ -n "$confdir_line_int" ] && { [ -z "$makestep_line_int" ] || [ "$confdir_line_int" -gt "$makestep_line_int" ]; }; then
+        ok "chrony.conf reads conf.d after its own makestep line"
+    else
+        fail "chrony.conf: no 'confdir /etc/chrony/conf.d' after its makestep line (the step rule would not be in force)"
+    fi
+    # (setup_vm.sh may have restarted chrony a moment ago: wait up to 2 minutes for its first updates)
+    sync_str=no
+    for _ in $(seq 24); do
+        sync_str="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
+        [ "$sync_str" = "yes" ] && break
+        sleep 5
+    done
+    [ "$sync_str" = "yes" ] && ok "clock synchronized" || fail "clock not synchronized (timedatectl; see vm/README.md, the clock)"
+fi
 grep -q "^SO_SMTP_USER\|^SO_SMTP_PASSWORD" /etc/so/runner.env && fail "/etc/so/runner.env holds SMTP login values" || ok "/etc/so/runner.env has no SMTP login"
 if [ "$CI_MODE" -eq 0 ]; then
     dpkg-query -W -f='${Status}' snapd 2>/dev/null | grep -q "install ok installed" && fail "snapd is installed" || ok "snapd not installed"

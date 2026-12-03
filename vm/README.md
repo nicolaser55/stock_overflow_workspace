@@ -60,6 +60,14 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
 - **Running `setup_vm.sh` again on so-vm** needs the judge stopped: STOP set, no job running, then
   `sudo systemctl stop so-queue-runner.service`; the setup keeps the service enabled (until 2026-11-29 it disabled it)
   and writes `SO_QUEUE_JOB_TIMEOUT_HOURS=48`; start the service again afterwards, then remove STOP.
+- **The clock (2026-12-03).** so-vm pauses while nicodesktop sleeps. On 2026-12-03 it came back 5 h 48 min slow, and
+  chrony, which Ubuntu allows to step the clock only in its first 3 updates (`makestep 1 3`), was slewing it (about 3
+  days, the clock 8 % fast meanwhile); fixed by hand with `sudo chronyc makestep` (STOP set). Since then
+  `/etc/chrony/conf.d/so-vm-makestep.conf` (`vm/chrony/`, installed by `setup_vm.sh`) steps it whenever it is more than
+  1 second off. Check after a sleep: `timedatectl | grep synchronized` (yes); `check_vm_access.sh` checks the rule, its
+  order in `chrony.conf` and the sync. Timestamps written while the clock was slow (run ids, `started_ts`, mail) are
+  labels and stay as written. No result depends on the VM's clock (designs see market timestamps); the checks that do
+  read it fail safe: a slow clock makes the host status look ahead of it, so the update guard refuses jobs.
 - **Approving a plan (2026-12-02, roadmap R5 decision 6).** The planner writes `~/planner/plans/P-YYYYMMDD-NN_<idea>.md`
   (format: `docs/agents/FILE_FORMATS.md`). Nicolas reads it, edits it if needed (with an "Edited by Nicolas:" line),
   and approves it by copying it into the inbox the coder reads, as nico:
