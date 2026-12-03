@@ -2335,7 +2335,7 @@ def test_planner_brief():
                                                                "return_passes_only_without_slippage", True)]:
         grade_dict = grade_module.get_grade_from_reason_dict(reason_str)
         Path(zone_str, "visible", "grades", f"{run_id_str}.json").write_text(json.dumps(
-            {"run_id": run_id_str, "design": "exp99_x", "design_commit": "a" * 40, "finished_ts": finished_str,
+            {"run_id": run_id_str, "design": "experiments/exp99_x", "design_commit": "a" * 40, "finished_ts": finished_str,
              "grade": grade_dict["grade_str"], "reason_code": reason_str, "reason": grade_dict["reason_str"],
              "audit": grade_dict["audit_str"]}), encoding="utf-8")
         if report_bool:
