@@ -561,8 +561,9 @@ those items are ticked here with where they live. The Windows-era wording is in 
   `/home/so_planner/planner/brief` by `vm/so_brief.py` (decision 10; fourth R5 pull request, with the nicolas-only
   blocks in `docs/IDEA_LIST.md` and a test in `tests/test_tools.py`). Left: the first build and install by Nicolas.
   `docs/STAGE1_RESEARCH_PLAN.md`, this roadmap and the results-log rows stay Nicolas's records.
-- [ ] **A data dictionary for the blind coder:** the columns, types and availability clocks of every registered source,
-  without values (the coder cannot read the data folder).
+- [x] **A data dictionary for the blind coder:** the columns, types and availability clocks of every registered source,
+  without values (the coder cannot read the data folder): `docs/agents/DATA_DICTIONARY.md` (decision 10; fifth R5 pull
+  request, 2026-12-03), written from the code and checked against the file headers on so-vm; protected, in the map.
 - [ ] **Ready-made components and short documentation** (Nicolas, 2026-12-02): shared helpers and a catalog of them, so
   an experiment is mostly assembly and costs the coder fewer turns. A shared helper is extended, never changed after a
   design has run with it (a change gives every design that imports it a new helper hash and so a new protocol version).
