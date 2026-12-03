@@ -12,7 +12,8 @@ experiments/expNN_<name>/
 
 A design does not copy replay, selection, baseline, look-ahead or report code; the runner does all of that.
 Shared design helpers: `so.features.view_history` (`DailyHistory`, `VixPrevHistory`) and `so.features.rule_design`
-(`RuleDesign`, exit / re-entry rules on the trailing-stop engine).
+(`RuleDesign`, exit / re-entry rules on the trailing-stop engine); every component with its contract, tests and users,
+and the frozen files: `docs/agents/COMPONENT_CATALOG.md`.
 
 ## Registry
 

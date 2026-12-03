@@ -10,8 +10,10 @@ You build or extend one shared module for the Stock Overflow workspace, as the c
 
 Rules:
 - A shared helper is extended, never changed after a design has run with it: a change gives every design that imports
-  it a new helper hash and so a new protocol version. Add new functions or new modules; do not alter existing
-  behaviour. If the plan seems to need a change, stop and say so.
+  it a new helper hash and so a new protocol version. The helper hash covers each file's whole content, so a file in a
+  registered helper hash is frozen byte for byte (`docs/agents/COMPONENT_CATALOG.md`, "Frozen files"): not even a new
+  function, a docstring or a comment goes into it. Extend with a new module (which may import the frozen one). If the
+  plan seems to need a change to a frozen file, stop and say so.
 - Protected files (`protected_paths.txt`) are not changed. A helper the runner or the guards import is protected; a
   new design helper under `so/features/` usually is not: check the list.
 - Follow `.cursor/rules/code-conventions.mdc` (comments, docstrings, suffixes) and write plain-assert tests on

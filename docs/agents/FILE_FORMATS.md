@@ -96,7 +96,8 @@ merge related entries rather than adding near-duplicates.
 - Purpose: one sentence
 - Contract: inputs, outputs, and what it may see (clocks)
 - Use when / not when:
-- Protected: yes | no; designs that import it get its helper hash (extend, never change)
+- Protected: yes | no; if no and a design has run with it: frozen (registered helper hash <first 8>…), extend with a
+  new module, never change the file
 - Tests: tests/<suite>.py::<function>
 - Used by: <expNN>, ...
 - Added: YYYY-MM-DD, pull request #<n>
