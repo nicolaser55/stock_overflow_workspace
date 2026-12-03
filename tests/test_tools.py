@@ -2257,13 +2257,14 @@ def test_planner_brief():
     (an unknown field is a problem), the scan finds what looks like a result of our runs (and not a branch name), the
     real docs/IDEA_LIST.md builds without a problem, every failed part of a made-up report gets its grade.py sentences,
     reruns of a version are grouped under the latest run, and the lessons file is created once and never rewritten.
-    Nothing here calls git or reads real data.
+    It reads no real data; git is used only to read config.py at HEAD (the version of a run without a manifest).
 
     Returns:
         None
     """
     # LOAD THE SCRIPT AND grade.py BY PATH (vm/ IS NOT A PACKAGE)
     import importlib.util
+    import subprocess
     spec = importlib.util.spec_from_file_location("so_vm_so_brief", os.path.join(WORKSPACE_PATH_STR, "vm", "so_brief.py"))
     so_brief = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(so_brief)
@@ -2342,6 +2343,13 @@ def test_planner_brief():
             Path(zone_str, "runs", run_id_str, "report.json").write_text(json.dumps(report_dict), encoding="utf-8")
             Path(zone_str, "runs", run_id_str, "manifest.json").write_text(json.dumps(
                 {"design": {"experiment_name": "exp99_x", "protocol_version": "1.0"}}), encoding="utf-8")
+    # THE VERSION OF A RUN WITHOUT A MANIFEST COMES FROM config.py AT THE COMMIT (design.py ONLY IMPORTS IT); HEAD, SO A
+    # SHALLOW CLONE WORKS; A COMMIT THAT DOES NOT EXIST GIVES ""
+    head_str = subprocess.run(["git", "rev-parse", "HEAD"], cwd=WORKSPACE_PATH_STR, stdout=subprocess.PIPE, text=True).stdout.strip()
+    config_text_str = Path(WORKSPACE_PATH_STR, "experiments", "exp14_last_half_hour_exit", "config.py").read_text(encoding="utf-8")
+    assert so_brief.get_commit_version_str(Path(WORKSPACE_PATH_STR), head_str, "exp14_last_half_hour_exit") == \
+        so_brief.VERSION_PATTERN.search(config_text_str).group(1)
+    assert so_brief.get_commit_version_str(Path(WORKSPACE_PATH_STR), "0" * 40, "exp14_last_half_hour_exit") == ""
     so_brief.get_commit_version_str = lambda workspace_path_in, commit_str_in, design_str_in: "1.0"
     record_dict = so_brief.get_run_record_list(data_str, Path(WORKSPACE_PATH_STR), grade_module)
     assert record_dict["problem_list"] == [] and len(record_dict["record_list"]) == 2, record_dict

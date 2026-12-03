@@ -357,15 +357,19 @@ def get_commit_version_str(workspace_path_in, commit_str_in, design_str_in):
         design_str_in (str): The experiment folder name
 
     Returns:
-        str: PROTOCOL_VERSION of experiments/<design>/design.py at that commit, or "" when it cannot be read
+        str: PROTOCOL_VERSION of the experiment at that commit, or "" when it cannot be read. Every experiment sets it in
+        config.py (design.py only imports it, experiments/_template); design.py is read second for an older layout
     """
     # git show OF ONE FILE; A MISSING COMMIT OR FILE IS AN EMPTY ANSWER
     if not re.match(r"^[0-9a-f]{7,40}$", commit_str_in or "") or not re.match(r"^exp\d+_[A-Za-z0-9_]+$", design_str_in or ""):
         return ""
-    result = subprocess.run(["git", "show", f"{commit_str_in}:experiments/{design_str_in}/design.py"], cwd=str(workspace_path_in),
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    match = VERSION_PATTERN.search(result.stdout) if result.returncode == 0 else None
-    return match.group(1) if match else ""
+    for file_str in ["config.py", "design.py"]:
+        result = subprocess.run(["git", "show", f"{commit_str_in}:experiments/{design_str_in}/{file_str}"],
+                                cwd=str(workspace_path_in), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        match = VERSION_PATTERN.search(result.stdout) if result.returncode == 0 else None
+        if match:
+            return match.group(1)
+    return ""
 
 
 # FUNCTION: ONE RECORD PER GRADED RUN (IDENTIFIERS, GRADE, VERSION, FAILED PARTS)
@@ -412,8 +416,8 @@ def get_run_record_list(data_str_in, workspace_path_in, grade_module_in):
         if not version_str:
             version_str = get_commit_version_str(workspace_path_in, str(grade_dict.get("design_commit") or ""), design_str)
         if not version_str:
-            problem_list.append(f"{run_id_str}: no protocol version (no manifest, and design.py at its design commit has "
-                                f"no PROTOCOL_VERSION)")
+            problem_list.append(f"{run_id_str}: no protocol version (no manifest, and neither config.py nor design.py "
+                                f"at its design commit {str(grade_dict.get('design_commit') or '')[:12]} sets PROTOCOL_VERSION)")
         # THE FAILED PARTS (ONLY A RUN WITH A REPORT HAS A VERDICT) AND A CHECK AGAINST THE GRADE FILE
         part_list, look_ahead_str, check_str = [], "", ""
         if report_dict is not None and str(grade_dict.get("reason_code", "")) not in NO_VERDICT_CODE_LIST:
