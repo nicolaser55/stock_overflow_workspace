@@ -564,9 +564,14 @@ those items are ticked here with where they live. The Windows-era wording is in 
 - [x] **A data dictionary for the blind coder:** the columns, types and availability clocks of every registered source,
   without values (the coder cannot read the data folder): `docs/agents/DATA_DICTIONARY.md` (decision 10; fifth R5 pull
   request, 2026-12-03), written from the code and checked against the file headers on so-vm; protected, in the map.
-- [ ] **Ready-made components and short documentation** (Nicolas, 2026-12-02): shared helpers and a catalog of them, so
+- [x] **Ready-made components and short documentation** (Nicolas, 2026-12-02): shared helpers and a catalog of them, so
   an experiment is mostly assembly and costs the coder fewer turns. A shared helper is extended, never changed after a
   design has run with it (a change gives every design that imports it a new helper hash and so a new protocol version).
+  Done 2026-12-03 (sixth R5 pull request): `docs/agents/COMPONENT_CATALOG.md` has an entry for every helper a design
+  imports today, the runner interfaces and the test helpers. The helper hash covers whole files, so a file in a
+  registered helper hash (`rule_design.py`, `view_history.py`, `barrier_labels.py`) is frozen byte for byte and
+  "extend" means a new module (`module-builder.md`, `FILE_FORMATS.md` say so); `tests/test_tools.py`
+  (`test_frozen_helpers`) fails in CI when a frozen file changes. No helper needed extending; no judge file changed.
 - [~] Idea list: drafted with sources, family ledger and data needs (`docs/STAGE1_RESEARCH_PLAN.md`, 2026-10-29);
   Nicolas edits it; existing experiments count against their family (decided 2026-10-29).
 - [x] File formats: idea entry and plan file (design section 12; the job, the technical status and the graded summary
@@ -582,8 +587,8 @@ those items are ticked here with where they live. The Windows-era wording is in 
   request).
 - [~] **Reviewed memory** (decision 9; design section 8; moved here from R9 "Lessons and failure log"): the map
   `docs/agents/MAP.md`, the skeletons of `docs/agents/COMPONENT_CATALOG.md` and `docs/agents/CODER_LESSONS.md`, and
-  the rules that every pull request ends with a "Lessons" section (third R5 pull request). Left: the catalog's entries
-  with the components work; a usage baseline from the bake-off. The planner's lessons file is created empty by the
+  the rules that every pull request ends with a "Lessons" section (third R5 pull request); the catalog's entries for
+  the existing helpers (sixth R5 pull request, 2026-12-03). Left: a usage baseline from the bake-off. The planner's lessons file is created empty by the
   first brief build (`PLANNER_LESSONS.md`, decision 10).
 - [~] The VM backup also saves the plans and the brief (`/home/so_planner/planner`, `/srv/so/plans`):
   `vm/backup/sources.txt` (fourth R5 pull request); left: `install_backup.sh --apply` again on so-vm.

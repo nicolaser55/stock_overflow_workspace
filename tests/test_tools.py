@@ -2386,6 +2386,50 @@ def test_planner_brief():
            "without a version refused, the lessons file created once and kept")
 
 
+def test_frozen_helpers():
+    """
+    Shared helpers are frozen once a design has run with them (roadmap R5 components, 2026-12-03). The helper hash
+    (so/runner/preregistration.py) covers the whole content of the unprotected so/ files a design imports, so a byte
+    changed in one of them makes the design's next run fail at the judge. This finds it in CI instead: every experiment
+    whose current protocol version has helper hashes in records/legacy/registered_versions.csv still has one of them,
+    and every file in such a helper hash is listed in the component catalog's "Frozen files" section.
+
+    Returns:
+        None
+    """
+    # THE JUDGE'S OWN HELPER HASH AND REGISTER (READ ONLY)
+    import re
+    from so.runner import preregistration
+    registered_path_str = preregistration.get_registered_versions_path_str()
+    catalog_str = Path(WORKSPACE_PATH_STR, "docs", "agents", "COMPONENT_CATALOG.md").read_text(encoding="utf-8")
+    assert "\n## Frozen files\n" in catalog_str, "the component catalog has no 'Frozen files' section"
+    frozen_section_str = catalog_str.split("\n## Frozen files\n", 1)[1].split("\n## ", 1)[0]
+    # EACH EXPERIMENT FOLDER: ITS NAME AND VERSION FROM config.py, ITS HASH NOW AGAINST THE REGISTERED ONES
+    checked_list, frozen_set = [], set()
+    for config_path in sorted(Path(WORKSPACE_PATH_STR, "experiments").glob("exp*/config.py")):
+        config_text_str = config_path.read_text(encoding="utf-8")
+        name_match = re.search(r'^EXPERIMENT_NAME = "([^"]+)"', config_text_str, re.M)
+        version_match = re.search(r'^PROTOCOL_VERSION = "([^"]+)"', config_text_str, re.M)
+        assert name_match and version_match, f"{config_path}: EXPERIMENT_NAME or PROTOCOL_VERSION not found"
+        _version_dict, helper_dict = preregistration.get_registered_version_tuple(registered_path_str, name_match.group(1))
+        registered_set = helper_dict.get(version_match.group(1), set())
+        if not registered_set:
+            continue
+        current_dict = preregistration.get_design_helper_dict(str(config_path.parent / "design.py"), WORKSPACE_PATH_STR)
+        assert current_dict["helper_hash"] in registered_set, (
+            f"{name_match.group(1)} {version_match.group(1)}: shared helper code changed after a run "
+            f"({current_dict['helper_file_list']}); extend with a new module, never change a frozen file")
+        checked_list.append(name_match.group(1))
+        frozen_set.update(current_dict["helper_file_list"])
+    # THE REGISTER COVERS THE NINE EXPERIMENTS THAT RAN WITH HELPER HASHES; THE CATALOG NAMES EVERY FROZEN FILE
+    assert len(checked_list) >= 9, checked_list
+    assert {"so/features/rule_design.py", "so/features/view_history.py", "so/features/barrier_labels.py"} <= frozen_set, frozen_set
+    missing_list = sorted(path_str for path_str in frozen_set if f"`{path_str}`" not in frozen_section_str)
+    assert not missing_list, f"frozen files missing from the catalog's 'Frozen files' section: {missing_list}"
+    passed(f"Frozen helpers: {len(checked_list)} registered experiments keep their helper hash; "
+           f"{len(frozen_set)} frozen files, each listed in the component catalog")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2420,4 +2464,5 @@ if __name__ == "__main__":
     test_designed_by_line()
     test_vm_tools()
     test_planner_brief()
+    test_frozen_helpers()
     print("\nAll tool tests passed ✅")
