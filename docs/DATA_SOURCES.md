@@ -6,7 +6,8 @@ A decision at `decision_ts` may use only values with `available_ts <= decision_t
 perturbation check cover every source. Labels may look forward. A model trained at time t uses only rows whose
 `label_known_ts` is before t (`DataContext.get_labels`).
 
-The code and the evidence for the clocks already in the registry are in `so/core/point_in_time.py`.
+The code and the evidence for the clocks already in the registry are in `so/core/point_in_time.py`. The columns and types
+of every registered source, with coverage dates, are in `docs/agents/DATA_DICTIONARY.md` (2026-12-03).
 
 ## How to register a source
 

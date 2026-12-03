@@ -43,7 +43,7 @@ run (runner) -> technical status (coder) and grade (planner) -> email (Nicolas).
 | Mistakes already made and their fixes | `docs/agents/CODER_LESSONS.md` |
 | A new experiment, step by step, and the review checklist | `experiments/README.md`; the template `experiments/_template/` |
 | What the runner does and what a design must expose | `docs/RUNNER_DESIGN.md` ("What a new experiment writes") |
-| Registered data sources and their clocks | `docs/DATA_SOURCES.md`, `so/core/point_in_time.py` |
+| Registered data sources: columns, types, clocks, dates | `docs/agents/DATA_DICTIONARY.md`; the rules: `docs/DATA_SOURCES.md` |
 | Daily rule designs (exit / re-entry on the trailing-stop engine) | `so/features/rule_design.py` (`RuleDesign`) |
 | Histories kept inside a design | `so/features/view_history.py` (`DailyHistory`, `VixPrevHistory`) |
 | Daily features, VIX features, barrier labels | `so/features/daily_features.py`, `vix_features.py`, `barrier_labels.py` |
