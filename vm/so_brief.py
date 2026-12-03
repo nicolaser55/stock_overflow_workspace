@@ -411,7 +411,9 @@ def get_run_record_list(data_str_in, workspace_path_in, grade_module_in):
                     manifest_dict = loaded_dict
                 else:
                     report_dict = loaded_dict
+        # THE GRADE FILE NAMES THE DESIGN BY ITS FOLDER ("experiments/<name>"); THE LEDGER AND THE MANIFEST BY ITS NAME
         design_str = str(grade_dict.get("design") or (manifest_dict.get("design") or {}).get("experiment_name") or "")
+        design_str = design_str.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
         version_str = str((manifest_dict.get("design") or {}).get("protocol_version") or "")
         if not version_str:
             version_str = get_commit_version_str(workspace_path_in, str(grade_dict.get("design_commit") or ""), design_str)
