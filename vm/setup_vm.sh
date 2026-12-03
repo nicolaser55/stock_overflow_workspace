@@ -45,7 +45,8 @@
 #       the managed CLAUDE.md both share, and each account's own settings and CLAUDE.md in root-owned files it cannot
 #       replace, with its instruction folders locked (2026-12-02, roadmap R5; the planner also gets the file formats).
 #   12. needrestart rule, the runner service (installed; its enabled state kept) and /etc/so/runner.env (with the
-#       job timeout of 48 hours, decision 1 of 2026-11-24).
+#       job timeout of 48 hours, decision 1 of 2026-11-24); chrony's step rule (2026-12-03: the clock is stepped
+#       whenever it is more than 1 second off, so a pause while the host sleeps leaves no slow clock behind).
 #   13. vm/check_vm_access.sh.
 set -euo pipefail
 umask 022
@@ -141,7 +142,7 @@ step "2. Packages"
 export DEBIAN_FRONTEND=noninteractive
 echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections
 apt-get update -qq
-apt-get install -y -qq acl nftables tinyproxy postfix ssl-cert git curl ca-certificates gnupg openssh-server libgomp1 cifs-utils >/dev/null
+apt-get install -y -qq acl nftables tinyproxy postfix ssl-cert git curl ca-certificates gnupg openssh-server libgomp1 cifs-utils chrony >/dev/null
 # The kernel's cifs module (the raw share, 2026-11-30): a minimal server install or a cloud kernel can lack it; it is in
 # linux-modules-extra of the running kernel. A later kernel needs its own package: so-raw mount says so, and running
 # this setup again installs it.
@@ -609,7 +610,7 @@ info "$(claude --version 2>/dev/null | awk 'NR == 1') (held); managed settings i
      "agent (root-owned; instruction folders locked)"
 
 # -------------------------------------------------------------------------------------------------------------------
-step "12. needrestart, the runner service (state kept), runner.env"
+step "12. needrestart, the runner service (state kept), runner.env, chrony"
 install -d -m 755 /etc/needrestart/conf.d
 install -m 644 -o root -g root "$VM_DIR/needrestart/so.conf" /etc/needrestart/conf.d/so.conf
 cat > /etc/so/runner.env.new <<E
@@ -632,6 +633,16 @@ runner_state_str="$(systemctl is-enabled so-queue-runner.service 2>/dev/null || 
 info "so-queue-runner.service installed, $runner_state_str"
 if [ "$runner_state_str" = "enabled" ]; then
     info "it is enabled but not running: with STOP set, start it again with: sudo systemctl start so-queue-runner.service"
+fi
+# chrony (2026-12-03): step whenever the clock is more than 1 second off (vm/chrony/so-vm-makestep.conf). Restarted
+# only when the file changed; the restart touches the time service alone (the runner is stopped, step 1).
+install -d -m 755 -o root -g root /etc/chrony/conf.d
+if ! cmp -s "$VM_DIR/chrony/so-vm-makestep.conf" /etc/chrony/conf.d/so-vm-makestep.conf; then
+    install -m 644 -o root -g root "$VM_DIR/chrony/so-vm-makestep.conf" /etc/chrony/conf.d/so-vm-makestep.conf
+    systemctl restart chrony.service
+    info "chrony: step rule installed (makestep 1 -1), chrony restarted"
+else
+    info "chrony: step rule unchanged (makestep 1 -1)"
 fi
 
 # -------------------------------------------------------------------------------------------------------------------
