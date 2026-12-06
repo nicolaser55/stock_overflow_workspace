@@ -212,7 +212,7 @@ log) rather than a separate subsystem. Not needed for stage 1.
 | **Graded summaries** (6.5): `store04_experiments/visible/grades/<run_id>.json` | so_runner only | planner, research agents, Nicolas (Windows group `so_grade_readers`) |
 | **Technical status** (ran / crashed + error / timeout / rejected + reason), without performance numbers: `store04_experiments/visible/status/<job_id>.json` | so_runner only | codifier, coder (group `so_status_readers`) |
 | **Queue state** `store04_experiments/visible/state.json` (running job, pending count, last 20 jobs as job id, run id, status) | so_runner only | every agent, Nicolas |
-| Results log (`docs/RESULTS_LOG.md`) | generated from the run index; grades only once agents run | everyone (it is in git) |
+| Results log (`docs/RESULTS_LOG.md`) | generated from the run index until the agent phase; no agent-era rows (decided 2026-12-06) | everyone (it is in git) |
 | Idea list / strategy registry, lessons, failure log | planner (research agents later) | agents |
 | **The planner's brief** (`/home/so_planner/planner/brief/`, since 2026-12-02): the idea list without its nicolas-only parts, the family budget, every graded run in words (grade, reason, every failed part), research briefs, the planner's accepted lessons | Nicolas (`vm/so_brief.py` from the repository and the runner's records; the lessons file by hand) | planner, Nicolas; not in git (the coder's clone does not hold the failed parts or the lessons) |
 
@@ -226,7 +226,11 @@ data (roadmap R4). Error messages passed to the coder are cleaned of performance
 only, not returns (decided 2026-10-28); the numbers stay in the run index and reports. **Built (R4, 2026-11-03):** the
 switch `records/agent_phase.txt` (`development` / `agents`; a protected record, not a `.py` file, so flipping it changes
 no judge) decides the row format of `scripts/append_results_log.py`; it is flipped in R6. Rows already written stay;
-Nicolas accepted that agents can read the earlier rows of the nine baseline experiments.
+Nicolas accepted that agents can read the earlier rows of the nine baseline experiments. **Changed 2026-12-06 (R6
+readiness review):** the grade-only format was designed when planner and coder shared one account; since R5 the coder
+is blind to grades and the planner cannot read the repository, so grade rows in git would reach only the agent that
+must not see them. From the flip on, agent-era runs get no row in the results log; their record is the run index, the
+grade files and the planner's brief on so-vm.
 
 **Built (R4, 2026-11-03): what an agent account can read in the data folder.** `store04_experiments\queue\pending`
 (list and create), `store04_experiments\visible` (`state.json`; `grades\` through `so_grade_readers`, `status\`
@@ -280,6 +284,17 @@ Each grade carries one reason from a fixed list (code and sentence, no digits) t
 "not above holding the same average exposure without any timing" or "the look-ahead check failed: the design used
 future data". A pass has the audit state "pending" until Nicolas (later the auditor agent) vetoes it or not; a veto is
 recorded in R6 and never upgrades a fail.
+
+**Veto (decided 2026-12-06, before any pass; built when the first pass arrives).** Kept on so-vm only, in a file only
+Nicolas reads and writes, in a backed-up folder; never in git (a veto says the run passed, and the coder reads the
+repository). The grade file keeps the runner's `audit` value; `vm/so_brief.py` shows the decision in the planner's
+`RUNS.md`. One row per decision: run id, date, decision (`vetoed` or `cleared`), criterion code, reason in words (no
+digits). Criteria: **V1 plan** (the code or protocol does something the approved plan does not say); **V2 leakage**
+(information the look-ahead check cannot see: constants or dates fitted to the development span, an input not
+available at decision time); **V3 not tradable** as specified (fills, timing or data the live system cannot get in
+time); **V4 run integrity** (judge, data or records changed during the run, a gap in the records); **V5 fragile** (the
+pass rests on a few days or one episode, stated in words). A vetoed run still counts in N; the planner may not propose
+the same design again. `cleared` ends the audit: the design is frozen and goes to section 11.
 
 **Format (R4):** one JSON per run, `visible/grades/<run_id>.json`: run_id, job_id, design, design_commit,
 judge_commit, attempt, finished_ts, grade, reason_code, reason, audit. A retry of the same run rewrites it. The folder
@@ -430,6 +445,16 @@ real money.
 a model whose training ended before a date D can also be evaluated honestly on data after D, without waiting. The run
 records the designing model and its training cutoff, so this window is known for every design.
 
+**Procedure (decided 2026-12-06, before any pass):** D is the latest "trained to" month in the design's "Designed by:"
+line; the clean window starts the first day of the next month (2026-07-01 for Claude Opus 5.5 and Sonnet 5.5). The
+holdout locks the latest 12 months, so those days lie inside it (to verify when first used): the slice is computed from
+the **same** holdout run's daily equity files, with no extra run and no extra look (one holdout evaluation per design
+stays the rule). The holdout rule's three tests (`docs/STAGE1_RESEARCH_PLAN.md` 1.1 point 5) are reported on the slice
+as a second line: evidence, not a gate, since a few months have little power. Reported to Nicolas only, never
+committed (section 8 rule 4). The slice is labelled "shaped after the cutoff", not clean, when "Nicolas" is in the
+"Designed by:" line (he has seen the market after D) or when a research brief written with web search after D
+proposed rules or candidates.
+
 Expected outcome, stated in advance: as search reaches hundreds of designs the multiple-testing bar rises steeply, and
 the likeliest honest result is many well-documented negatives. That is a valid thesis result.
 
@@ -478,7 +503,7 @@ The living plan with status is `docs/AGENTIC_ROADMAP.md`. In short: apply A3 →
 - Exact file formats of plan and job (technical status and graded summary: built, R4, 6.4 / 6.5).
 - The counted check of the deflated Sharpe ratio: a diagnostic first, a core change only if the approximation is too
   lenient; inside the judge v1 freeze (4.4).
-- How an auditor's veto is recorded against a graded pass (R6).
+- ~~How an auditor's veto is recorded against a graded pass (R6)~~ decided 2026-12-06 (6.5); built with the first pass.
 - ~~How agents are isolated~~ decided 2026-12-02: the so-vm accounts, egress rules and proxies (roadmap R5, decision 7).
 - Screening design (flag of the full run, proposed), when research agents need it.
 - Accounts for the planner and auditor in the target (own accounts, or roles within existing ones).
