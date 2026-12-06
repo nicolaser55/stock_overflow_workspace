@@ -676,4 +676,6 @@ those items are ticked here with where they live. The Windows-era wording is in 
   in the reports and the equivalence check. Options: pin the expected hash in a protected record (review D7), or a
   read-only grant for `so_runner` on `judge/` in `scripts/setup_so_runner.ps1` (Nicolas to decide).
 - [ ] The preflight walks only `experiments/` imports (closed by R7's sandbox).
-- [ ] `test_execute_notebook.py` needs the `venv-main` kernel registered where it runs.
+- [x] (2026-12-06) `test_execute_notebook.py` needs the `venv-main` kernel registered where it runs: on so-vm
+  `vm/setup_vm.sh` step 7 registers it inside the shared venv (`--sys-prefix`, seen by every account) and
+  `vm/check_vm_access.sh` checks it; the suite also puts the workspace root on `sys.path` (so-vm has no editable install).

@@ -41,7 +41,9 @@ Cursor on nicosls as the fallback; SSH key only),
 host's Windows Update facts from nicodesktop's task "SO VM status", `stock_overflow_infra/vm_status/`; no network, no
 data access except writing `control/host_status/`). Python packages:
 `requirements/venv_main_lock_linux.txt` (what must be installed) and `requirements/venv_main_hashes_linux.txt` (the
-same versions with hashes, used for the install).
+same versions with hashes, used for the install). The venv has no editable install of the workspace (three clones
+share it): code imports `so` from the clone it runs in. `setup_vm.sh` registers the Jupyter kernel `venv-main` inside
+the venv (`/opt/so/venvs/main/share/jupyter/kernels/venv-main`, 2026-12-06), so every account finds it.
 
 The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-19_step3_setup_vm.md` (setup) and
 `claude/RUNBOOK_2026-11-21_step4_5_data_copy.md` (data copy, manifests, hash checks).
