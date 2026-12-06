@@ -11,8 +11,11 @@ import os
 import sys
 import tempfile
 
-# ADD THE SCRIPTS FOLDER SO THE EXECUTOR IMPORTS WITHOUT A PACKAGE
-SCRIPT_PATH_STR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts")
+# ADD THE WORKSPACE ROOT AND THE TESTS FOLDER (so IMPORTS WITHOUT AN EDITABLE INSTALL, AS ON so-vm), THEN THE SCRIPTS FOLDER
+WORKSPACE_PATH_STR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, WORKSPACE_PATH_STR)
+sys.path.insert(0, os.path.join(WORKSPACE_PATH_STR, "tests"))
+SCRIPT_PATH_STR = os.path.join(WORKSPACE_PATH_STR, "scripts")
 sys.path.insert(0, SCRIPT_PATH_STR)
 # THE DATA ROOT MUST BE INSIDE A TEMPORARY FOLDER
 from temporary_data_root import assert_temporary_data_root

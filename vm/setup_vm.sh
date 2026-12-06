@@ -36,7 +36,8 @@
 #    6. sshd: AllowUsers nico so_agent so_host, the so_agent and so_host Match blocks, so_agent's key, the status
 #       receiver /usr/local/lib/so/so-host-status and so_host's key file (root-owned, outside its home).
 #    7. Python: uv (pinned, hash-checked) installs CPython 3.12.0 into /opt/so/python; the venv /opt/so/venvs/main gets
-#       requirements/venv_main_hashes_linux.txt with --require-hashes --no-deps.
+#       requirements/venv_main_hashes_linux.txt with --require-hashes --no-deps. Then the Jupyter kernel venv-main
+#       (scripts/execute_notebook.py's default) inside the venv (--sys-prefix), so every account sees it (2026-12-06).
 #    8. The allow-list proxies (so-proxy@planner, so-proxy@git, so-proxy@agent) and the local mail relay (Postfix).
 #    9. No DNS and no tailscaled socket for the service accounts; then the nftables egress table.
 #   10. git: the mirror, the agent's inbox, the push helper and its sudo rule, the runner clone (core.autocrlf true)
@@ -379,6 +380,12 @@ else
         echo "$lock_sum" > "$VENV/.so_lock_sum"
         chmod -R a+rX,go-w "$VENV"
     fi
+    # The kernel venv-main in the venv's own share/jupyter (on every account's Jupyter path), written again each run
+    # (2026-12-06: tests/test_execute_notebook.py and scripts/execute_notebook.py need it; CI and Windows use --user)
+    "$VENV/bin/python" -I -m ipykernel install --sys-prefix --name venv-main --display-name venv-main >/dev/null \
+        || die "could not register the Jupyter kernel venv-main"
+    chmod -R a+rX,go-w "$VENV/share/jupyter/kernels/venv-main"
+    info "Jupyter kernel venv-main: $(head -c 300 "$VENV/share/jupyter/kernels/venv-main/kernel.json" | tr -d '\n' | tr -s ' ')"
     info "venv $VENV: Python $("$VENV/bin/python" -c 'import platform; print(platform.python_version())'),"\
          "$("$VENV/bin/python" -m pip list --format=freeze 2>/dev/null | wc -l) distributions, pip $("$VENV/bin/python" -m pip --version | awk '{print $2}')"
 fi

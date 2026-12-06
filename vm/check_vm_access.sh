@@ -548,6 +548,13 @@ print("; ".join(out))
 PY
 )"
 [ -z "$lock_diff_str" ] && ok "installed packages equal requirements/venv_main_lock_linux.txt" || fail "packages: $lock_diff_str"
+# The Jupyter kernel venv-main (scripts/execute_notebook.py's default; 2026-12-06) found by each account and run with
+# the venv's Python
+for user_str in so_runner so_agent; do
+    kernel_python_str="$(cd / && as_user "$user_str" "$VENV/bin/python" -I -c 'from jupyter_client.kernelspec import KernelSpecManager; print(KernelSpecManager().get_kernel_spec("venv-main").argv[0])' 2>/dev/null)"
+    [ "$kernel_python_str" = "$VENV/bin/python" ] && ok "$user_str finds the Jupyter kernel venv-main ($VENV/bin/python)" \
+        || fail "$user_str: Jupyter kernel venv-main is '${kernel_python_str:-missing}', expected $VENV/bin/python (run vm/setup_vm.sh)"
+done
 # The OpenMP runtime the Linux lightgbm wheel loads (2026-11-24), then every third-party module of so/, experiments/
 # and scripts/ imported as so_runner with the runner's Python (vm/check_imports.py; 2026-11-29)
 dpkg-query -W -f='${Status}' libgomp1 2>/dev/null | grep -q "install ok installed" && ok "libgomp1 installed ($(dpkg-query -W -f='${Version}' libgomp1))" || fail "libgomp1 is not installed"
