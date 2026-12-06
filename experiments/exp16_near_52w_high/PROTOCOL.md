@@ -1,6 +1,6 @@
 # exp16_near_52w_high: Protocol
 
-*DRAFT. Version 1.0 (2026-12-06). Experiment name `exp16_near_52w_high`. Config: `experiments/exp16_near_52w_high/config.py` + `so/config.py`.
+*Version 1.0 (2026-12-06). Experiment name `exp16_near_52w_high`. Config: `experiments/exp16_near_52w_high/config.py` + `so/config.py`.
 Agreed with Nicolas on 2026-12-06 (plan P-20261206-01, approved by its copy to `/srv/so/plans/approved/`), before any of this experiment's data was explored. After the first development
 run, any rule change is a new `PROTOCOL_VERSION` of this same experiment (same name, same folder; never a renamed copy),
 with every candidate renamed (for example `v1.1|<name>`) and a change-log row labelled `bug-fix` or `data-dependent`
