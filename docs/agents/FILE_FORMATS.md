@@ -12,7 +12,7 @@ in words with their run id. Numbers that define a design (a window length, a thr
 
 ```
 ### <id>. <title> · key `<family letter>:<mechanism>` · Promise: high | medium | low
-- Status: eligible | selected | used (<expNN> v<version>, <grade>) | deferred | parked | drop candidate | needs data
+- Status: eligible | selected | used (<expNN> v<version>[, <grade>: hand-designed runs only; agent-era runs carry no grade]) | deferred | parked | drop candidate | needs data
 - Mechanism: why the effect should exist, in two or three sentences
 - Rule sketch: when out of the market, when back in; the variants worth testing
 - Time out of the market: roughly how much of the time

@@ -625,8 +625,9 @@ blocks the first cycle; no reset before the flip.*
   then on no number of an agent-era run goes into the repository, and **agent-era runs get no row in
   `docs/RESULTS_LOG.md`** (decided 2026-12-06: the coder reads the log and is blind to grades; the planner cannot read
   the repository); their record is the run index, the grade files and the brief on so-vm.
-- [ ] A short runbook for the first cycle (planner plan, selection pull request, copy to `approved/`, coder, tests pull
-  request, merge and deploy, preregister commit, queue, email, brief refresh).
+- [x] A short runbook for the first cycle (planner plan, selection pull request, copy to `approved/`, coder, tests pull
+  request, merge and deploy, preregister commit, queue, email, brief refresh): `claude/RUNBOOK_2026-12-06_cycle1.md`
+  (project docs), used for cycle 1 (exp16, idea X1, run 2026-12-07).
 - [ ] A pass is frozen (commit + tag), a forward protocol is written for it (design 11), and paper trading starts;
   the rest keeps running. Its duration is set per strategy (about 2-3 months intended): a mechanical and behavioural
   check, not proof of an edge (decided 2026-11-04).

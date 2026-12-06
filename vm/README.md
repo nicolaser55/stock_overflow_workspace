@@ -82,6 +82,9 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   our run numbers outside a nicolas-only block of `docs/IDEA_LIST.md`); a NOTE line is for reading. Accepted planner
   lessons go into `/home/so_planner/planner/brief/PLANNER_LESSONS.md` by hand (`nano` as nico); the script never
   rewrites that file.
+  `--apply` checks, before and after writing, that the brief folder and `research/` carry setgid and everything in them
+  has the folder's group (so_planner); it no longer chmods a new folder (a chmod by nico, who is not in so_planner,
+  dropped setgid and the planner could not read `research/`, 2026-12-07). A failed check prints the `sudo` repair line.
 - **Host status feed.** The writer is nicodesktop's scheduled task "SO VM status" (SYSTEM, every 5 minutes; in the
   infra repository, `vm_status/`). The file `control/host_status/host_status.json` exists only on the VM:
   `data_manifest.py compare` lists what the VM holds there as INFO and does not compare it. The update guard on Linux (`scripts/run_queue.py`, judge PR

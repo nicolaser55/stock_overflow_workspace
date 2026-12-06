@@ -2379,11 +2379,33 @@ def test_planner_brief():
     assert so_brief.get_installed_dict(brief_str) == {"IDEAS.md": "a2\n", "RUNS.md": "b\n"}
     assert so_brief.get_build_hash_str(file_dict) == so_brief.get_build_hash_str(dict(reversed(list(file_dict.items()))))
     assert so_brief.get_diff_text_str({"IDEAS.md": "a\n"}, {"IDEAS.md": "a\n"}) == ""
+    # THE GROUP CHECK (2026-12-07): research/ MADE IN A setgid BRIEF INHERITS setgid AND THE GROUP (NO chmod); A FOLDER
+    # WITHOUT setgid IS A PROBLEM AND STOPS THE APPLY (POSIX ONLY: windows-tests RUNS THIS TEST TOO)
+    if os.name == "posix":
+        import shutil
+        import stat
+        group_brief_str = tempfile.mkdtemp(prefix="so_brief_group_")
+        os.chmod(group_brief_str, 0o2750)
+        so_brief.write_brief_list(file_dict, group_brief_str)
+        research_mode_int = Path(group_brief_str, "research").stat().st_mode
+        assert research_mode_int & stat.S_ISGID, oct(research_mode_int)
+        assert stat.S_IMODE(research_mode_int) & 0o777 == 0o750, oct(research_mode_int)
+        assert so_brief.get_group_problem_list(group_brief_str) == []
+        os.chmod(Path(group_brief_str, "research"), 0o750)
+        no_setgid_str = f"{Path(group_brief_str, 'research')} has no setgid"
+        assert so_brief.get_group_problem_list(group_brief_str) == [no_setgid_str]
+        try:
+            so_brief.check_group_list(group_brief_str, "before writing")
+            raise AssertionError("the group check did not stop")
+        except so_brief.BriefStop as stop:
+            assert "repair: sudo chgrp -R" in str(stop)
+        shutil.rmtree(group_brief_str)
     passed("planner brief: nicolas-only blocks removed (inline, across lines; unpaired or nested refused), entries in the "
            "idea-entry format with only its fields, the result scan (ours found; published figures, design numbers, branch "
            "names not), the real idea list builds clean, every failed part named with grade.py's sentences, reruns grouped "
            "under the latest run, no failure claimed that an older report does not state, a disagreeing grade file noted, a run "
-           "without a version refused, the lessons file created once and kept")
+           "without a version refused, the lessons file created once and kept, research/ keeps the brief's setgid "
+           "group (no chmod) and a folder without setgid stops the apply")
 
 
 def test_frozen_helpers():
