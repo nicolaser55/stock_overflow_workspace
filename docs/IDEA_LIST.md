@@ -309,14 +309,18 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 #### Anchors (X)
 
 **X1. Nearness to the 52-week high** · key `X:near_52w_high` · **Promise: medium-low**
-- *Status (2026-10-29):* **eligible**
+- *Status (2026-12-06):* **selected: exp16_near_52w_high v1.0 (plan P-20261206-01, cycle 1 of R6)**
 - *Mechanism:* nearness to the Dow's **52-week high predicts higher** future market returns (underreaction), while
   nearness to the **historical high predicts lower** returns (overreaction) (Li & Yu, *JFE* 2012; G7 evidence).
   Our exp03 sold near the all-time high and lost<!-- nicolas-only --> (+173.08% vs +256.72% on total returns; +134.86% vs +199.04% on
   price returns)<!-- /nicolas-only -->, consistent only with the second half failing to pay.
 - *Rule sketch:* stay invested while SPY is within y of its 52-week high or the 52-week high is far below the
   all-time high; out when far below the 52-week high. Variants: y.
+- *Evidence:* Li & Yu (*JFE* 2012; working paper: Dow Jones Industrial Average, a price index, 1963-2008): time-series
+  regressions, not a trading rule; robust across the G7 by the authors' own tests; no independent replication of the
+  market-level effect after 2008 found (research brief, 2026-12-06).
 - *Caveats:* close to drawdown-from-high lights in exp07.
+- *Research brief:* `docs/research_briefs/X1_RESEARCH_BRIEF.md`
 
 ---
 

@@ -646,7 +646,8 @@ def test_b9_part2a_first_run_checks():
         get_family_line_dict("Family: R, idea R4, variant 1 of 5"), "expAA_r4", "1.0", four_str))
     # THE REPOSITORY'S LEDGER: EVERY ROW IS ITS IDEA'S LATEST OR AN EARLIER ONE, VARIANTS UNIQUE, AT MOST 3 IDEAS A FAMILY
     real_list = read_family_ledger_row_list(os.path.join(WORKSPACE_PATH_STR, "records", "family_ledger.csv"))
-    assert len(real_list) == 11 and {row_dict["experiment"] for row_dict in real_list} >= {"exp04_trend_exit", "exp15_pre_tom_exit"}
+    # AT LEAST THE 11 ROWS OF 2026-12-06: EVERY SELECTION PULL REQUEST APPENDS ONE (R6 CYCLE 1)
+    assert len(real_list) >= 11 and {row_dict["experiment"] for row_dict in real_list} >= {"exp04_trend_exit", "exp15_pre_tom_exit"}
     for family_str in {row_dict["family"] for row_dict in real_list}:
         assert len({row_dict["idea"] for row_dict in real_list if row_dict["family"] == family_str}) <= 3, family_str
     for idea_tuple in {(row_dict["family"], row_dict["idea"]) for row_dict in real_list}:
