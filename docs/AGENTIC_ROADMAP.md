@@ -549,13 +549,15 @@ those items are ticked here with where they live. The Windows-era wording is in 
   so it holds what both accounts share and the planner's stricter rules go in a root-owned user settings file); its own
   proxy to `api.anthropic.com`; Claude Code updated from 2.1.311 (recorded in `vm/versions.env`); the planner may read
   `control/STOP`; `vm/check_vm_access.sh` checks for all of it.
-- [ ] **Training-cutoff evaluation** (design 11, decided 2026-11-04): Claude Opus 5.5 and Sonnet 5.5 were trained on
-  data up to June 2026 (Anthropic's model pages, checked 2026-12-02), so data from 2026-07-01 is clean for their
-  designs. Each design's window comes from its "Designed by:" line.
+- [x] **Training-cutoff evaluation** (design 11, decided 2026-11-04): Claude Opus 5.5 and Sonnet 5.5 were trained on
+  data up to June 2026 (Anthropic's model pages, checked 2026-12-02 and 2026-12-06), so data from 2026-07-01 is clean
+  for their designs. Each design's window comes from its "Designed by:" line. Procedure written 2026-12-06 (design
+  11): a second line of the design's one holdout look, from the same run, reported to Nicolas only; applied per pass.
 - [~] **Trial rows and manifests record the model(s) that designed the experiment** (moved from R3; design section 1):
   decision 5 done in the third R5 pull request (the "Designed by:" line in the template, `records/designing_models.csv`,
   the check in `scripts/check_experiment_ready.py` with its test; not in CI's lint, which cannot read the trial log);
-  the manifest field later (a judge pull request).
+  the manifest field later (a judge pull request). Not blocking R6 (readiness review 2026-12-06): the sealed
+  `PROTOCOL.md` line already traces it; the field goes into the next judge pull request made for another reason.
 - [x] **A numbers-free brief for the planner** (review 2026-11-04, point C): the idea list without numbers, the family
   ledger (`records/family_ledger.csv`) and the failed parts of every graded run (decision 4), built on so-vm into
   `/home/so_planner/planner/brief` by `vm/so_brief.py` (decision 10; fourth R5 pull request, with the nicolas-only
@@ -576,8 +578,9 @@ those items are ticked here with where they live. The Windows-era wording is in 
   registered helper hash (`rule_design.py`, `view_history.py`, `barrier_labels.py`) is frozen byte for byte and
   "extend" means a new module (`module-builder.md`, `FILE_FORMATS.md` say so); `tests/test_tools.py`
   (`test_frozen_helpers`) fails in CI when a frozen file changes. No helper needed extending; no judge file changed.
-- [~] Idea list: drafted with sources, family ledger and data needs (`docs/STAGE1_RESEARCH_PLAN.md`, 2026-10-29);
-  Nicolas edits it; existing experiments count against their family (decided 2026-10-29).
+- [x] Idea list: drafted with sources, family ledger and data needs (`docs/STAGE1_RESEARCH_PLAN.md`, 2026-10-29);
+  existing experiments count against their family (decided 2026-10-29). A living list (2026-12-06): Nicolas edits it
+  in his pull requests; the brief carries it to the planner.
 - [x] File formats: idea entry and plan file (design section 12; the job, the technical status and the graded summary
   exist since R4): `docs/agents/FILE_FORMATS.md` (third R5 pull request), with the knowledge entries.
 - [~] Planner prompt and rules: most promising first; budget 5 variants per idea, 3 ideas per family; grades and failed
@@ -611,11 +614,19 @@ those items are ticked here with where they live. The Windows-era wording is in 
 
 ## R6. Stage 1 supervised cycles
 
+*Readiness review 2026-12-06 (`claude/DECISIONS_2026-12-06_r5_readiness.md`, project docs): nothing left open in R5
+blocks the first cycle; no reset before the flip.*
+
 - [ ] Nicolas reviews and approves every pull request before its job is queued (this replaces the sandbox in stage 1).
-- [ ] Nicolas reads every result email and acts as auditor (veto only); a veto is recorded against the graded pass (a
-  field or file the planner reads; format to define).
-- [ ] Flip `records/agent_phase.txt` to `agents` by a one-line merge just before the first supervised cycle (results
-  log in grades only; no more resets). From then on no number of an agent-era run goes into the repository.
+- [~] Nicolas reads every result email and acts as auditor (veto only); a veto is recorded against the graded pass.
+  Format and criteria decided 2026-12-06 (design 6.5): a file on so-vm only Nicolas reads and writes, never in git;
+  `vm/so_brief.py` shows the decision in `RUNS.md`. The code is written when the first pass arrives.
+- [x] Flip `records/agent_phase.txt` to `agents` (2026-12-06, before the first supervised cycle): no more resets. From
+  then on no number of an agent-era run goes into the repository, and **agent-era runs get no row in
+  `docs/RESULTS_LOG.md`** (decided 2026-12-06: the coder reads the log and is blind to grades; the planner cannot read
+  the repository); their record is the run index, the grade files and the brief on so-vm.
+- [ ] A short runbook for the first cycle (planner plan, selection pull request, copy to `approved/`, coder, tests pull
+  request, merge and deploy, preregister commit, queue, email, brief refresh).
 - [ ] A pass is frozen (commit + tag), a forward protocol is written for it (design 11), and paper trading starts;
   the rest keeps running. Its duration is set per strategy (about 2-3 months intended): a mechanical and behavioural
   check, not proof of an edge (decided 2026-11-04).
@@ -681,6 +692,9 @@ those items are ticked here with where they live. The Windows-era wording is in 
   in the reports and the equivalence check. Options: pin the expected hash in a protected record (review D7), or a
   read-only grant for `so_runner` on `judge/` in `scripts/setup_so_runner.ps1` (Nicolas to decide).
 - [ ] The preflight walks only `experiments/` imports (closed by R7's sandbox).
+- [ ] Next judge pull request made for another reason: `scripts/append_results_log.py` says it writes grade rows in the
+  `agents` phase; since 2026-12-06 it is not run then (no agent-era rows in git). Correct its text, or make it refuse
+  in that phase; add the manifest "Designed by" field (R5).
 - [x] (2026-12-06) `test_execute_notebook.py` needs the `venv-main` kernel registered where it runs: on so-vm
   `vm/setup_vm.sh` step 7 registers it inside the shared venv (`--sys-prefix`, seen by every account) and
   `vm/check_vm_access.sh` checks it; the suite also puts the workspace root on `sys.path` (so-vm has no editable install).

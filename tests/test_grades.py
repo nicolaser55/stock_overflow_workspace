@@ -456,7 +456,7 @@ def test_results_log_switch():
     (switch_folder / "b.txt").write_text("# comment\nmaybe\n", encoding="utf-8")
     assert append_results_log.get_agent_phase_str(switch_folder / "a.txt") == "development"
     assert append_results_log.get_agent_phase_str(switch_folder / "b.txt") == "agents"
-    assert append_results_log.get_agent_phase_str() == "development", "the switch is flipped in R6, not before"
+    assert append_results_log.get_agent_phase_str() == "agents", "flipped in R6 (2026-12-06): nothing is reset from here on"
     assert not append_results_log.AGENT_PHASE_PATH.name.endswith(".py")
     passed("results-log switch (development: returns as before; agents: grade rows without numbers, header once; off by default)")
 

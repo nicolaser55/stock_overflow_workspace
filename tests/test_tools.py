@@ -477,10 +477,10 @@ def test_queue_worktree_and_results_rows():
                  ).to_csv(path_dict["run_index"], index=False)
     log_path = Path(zone_str, "RESULTS_LOG.md")
     log_path.write_text("| Date | ... |\n", encoding="utf-8")
-    row_list = get_new_row_list(path_dict, log_path)
+    row_list = get_new_row_list(path_dict, log_path, "development")      # THE ROW FORMAT, NOT THE LIVE SWITCH
     assert row_list == ["| 2026-10-26 | expZZ | 1.0 | run_x | not email-worthy | +10.00% vs +20.00% | return | pass | n |"], row_list
     log_path.write_text("| Date | ... |\n" + row_list[0] + "\n", encoding="utf-8")
-    assert get_new_row_list(path_dict, log_path) == []
+    assert get_new_row_list(path_dict, log_path, "development") == []
     passed("queue worktree at the job's commit (unknown commit refused, removed after); results-log rows from the run index, once")
 
 
