@@ -84,6 +84,7 @@ from experiments.exp14_last_half_hour_exit.design import get_signal_return_float
 from experiments.exp15_pre_tom_exit import config as exp15_config
 from experiments.exp15_pre_tom_exit import design as exp15_design
 from experiments.exp15_pre_tom_exit import calendar_rules as exp15_cal
+from experiments.exp91_bakeoff_trend_reentry import design as exp91_design
 from datetime import date as date_cls
 from types import SimpleNamespace
 
@@ -92,7 +93,7 @@ REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
 paths.HOLDOUT_WINDOWS_FILE_PATH_STR = os.path.join(TEMP_ROOT_STR, "holdout_windows.csv")
 # EVERY DAILY DESIGN
 DESIGN_LIST = [exp02_design, exp03_design, exp04_design, exp05_design, exp06_design, exp07_design, exp12_design,
-               exp13_design, exp14_design, exp15_design]
+               exp13_design, exp14_design, exp15_design, exp91_design]
 
 
 # FUNCTION: PRINT A PASSED TEST
@@ -1027,6 +1028,115 @@ def test_exp15_closed_day_in_window():
     passed("exp15 closed day in window: missing pre-window day late exit; missing last window day late re-entry")
 
 
+# FUNCTION: A STUB VIEW FOR exp91 THAT SERVES ONE TSDAY ROW PER DECISION AND A SCRIPTED ENGINE SNAPSHOT
+class Exp91StubView:
+    """One decision per call: the row for the session and the engine snapshot the test scripts."""
+
+    def __init__(self, session_idx_in, row_dict_in, state_dict_in):
+        self.session_date = date_cls(2022, 1, 3) + pd.Timedelta(days=int(session_idx_in))
+        self.row_dict = row_dict_in
+        self.state_dict = state_dict_in
+
+    def get_new(self, source_str_in, columns_in=None):
+        return pd.DataFrame({"date": [self.session_date], **{key_str: [value] for key_str, value in self.row_dict.items()}})
+
+    def get_engine_state_dict(self):
+        return dict(self.state_dict)
+
+
+# FUNCTION: ONE exp91 DECISION ON THE STUB VIEW
+def get_exp91_decision_dict(design_obj_in, session_idx_in, ma200_in, ma50_in, in_position_in=True, cash_count_in=0):
+    """
+    Args:
+        design_obj_in: exp91 design object (state persists between calls)
+        session_idx_in (int): Session counter
+        ma200_in, ma50_in (float): Distances (NaN = missing)
+        in_position_in (bool): Engine snapshot
+        cash_count_in (int): cash_session_count of the snapshot (this decision included)
+
+    Returns:
+        dict: decide() output
+    """
+    state_dict = {"in_position": in_position_in, "share_count": 1.0 if in_position_in else 0.0,
+                  "last_exit_session": None if in_position_in and cash_count_in == 0 else date_cls(2022, 1, 2),
+                  "cash_session_count": cash_count_in}
+    return design_obj_in.decide(Exp91StubView(session_idx_in, {"ma200_dist_pct": ma200_in, "ma50_dist_pct": ma50_in}, state_dict))
+
+
+# FUNCTION: exp91 EXIT FIRES ONLY AFTER n CONSECUTIVE DECISIONS BELOW -x
+def test_exp91_exit_confirmation():
+    """
+    Returns:
+        None
+    """
+    # CANDIDATE 0.03|5|10: FOUR DECISIONS BELOW -3% DO NOT SELL, THE FIFTH DOES
+    design_obj = exp91_design.get_candidate_design("0.03|5|10")
+    flag_list = [get_exp91_decision_dict(design_obj, idx, -0.05, 0.0)["flatten_bool"] for idx in range(5)]
+    assert flag_list == [False, False, False, False, True], flag_list
+    # AN INTERRUPTION (AT -x EXACTLY IS NOT BELOW, A MISSING VALUE IS NOT BELOW) RESTARTS THE COUNT
+    design_obj = exp91_design.get_candidate_design("0.03|5|10")
+    value_list = [-0.05, -0.05, -0.03, -0.05, -0.05, -0.05, -0.05, np.nan, -0.05, -0.05, -0.05, -0.05, -0.05]
+    flag_list = [get_exp91_decision_dict(design_obj, idx, value, 0.0)["flatten_bool"] for idx, value in enumerate(value_list)]
+    assert flag_list == [False] * 12 + [True], flag_list
+    # THE COUNT IS ON THE DATA, WHATEVER THE POSITION (IN CASH THE SIGNAL STILL COUNTS; THE ENGINE SELLS ONLY WHEN INVESTED)
+    design_obj = exp91_design.get_candidate_design("0.05|10|20")
+    flag_list = [get_exp91_decision_dict(design_obj, idx, -0.06, 0.0, in_position_in=False, cash_count_in=idx + 1)["flatten_bool"]
+                 for idx in range(10)]
+    assert flag_list == [False] * 9 + [True], flag_list
+    passed("exp91 exit: fires on the n-th consecutive decision below -x, not before; an equal or missing distance restarts the count")
+
+
+# FUNCTION: exp91 RE-ENTRY NEEDS k CASH DECISIONS AND ma50_dist_pct > 0
+def test_exp91_reentry_rule():
+    """
+    Returns:
+        None
+    """
+    design_obj = exp91_design.get_candidate_design("0.03|5|10")
+    # BEFORE k = 10 CASH DECISIONS: NO RE-ENTRY, EVEN WITH THE PRICE ABOVE THE 50-SESSION AVERAGE
+    for count in range(1, 10):
+        assert np.isnan(get_exp91_decision_dict(design_obj, count, 0.0, 0.02, in_position_in=False, cash_count_in=count)["target_weight"]), count
+    # AT k: RE-ENTERS ONLY WHEN ma50_dist_pct > 0; 0, NEGATIVE AND MISSING DO NOT
+    for ma50 in (0.0, -0.01, np.nan):
+        assert np.isnan(get_exp91_decision_dict(design_obj, 10, 0.0, ma50, in_position_in=False, cash_count_in=10)["target_weight"]), ma50
+    assert get_exp91_decision_dict(design_obj, 10, 0.0, 0.01, in_position_in=False, cash_count_in=10)["target_weight"] == 1.0
+    # AFTER k THE RE-ENTRY STAYS AVAILABLE; k = 20 OF CANDIDATE 0.03|5|20 IS NOT MET AT 19
+    assert get_exp91_decision_dict(design_obj, 11, 0.0, 0.01, in_position_in=False, cash_count_in=25)["target_weight"] == 1.0
+    other_obj = exp91_design.get_candidate_design("0.03|5|20")
+    assert np.isnan(get_exp91_decision_dict(other_obj, 19, 0.0, 0.01, in_position_in=False, cash_count_in=19)["target_weight"])
+    assert get_exp91_decision_dict(other_obj, 20, 0.0, 0.01, in_position_in=False, cash_count_in=20)["target_weight"] == 1.0
+    passed("exp91 re-entry: none before k cash decisions; at k only when ma50_dist_pct > 0 (not at 0, negative or missing)")
+
+
+# FUNCTION: exp91 ON THE RUNNER: EVERY RE-ENTRY HAS k CASH DECISIONS AND A CLOSE ABOVE THE 50-SESSION AVERAGE
+def test_exp91_runner_mechanics():
+    """
+    Returns:
+        None
+    """
+    # SYNTHETIC BARS; ONE STREAM PER CANDIDATE ON THE RUNNER
+    ohlcv_array_dict = get_ohlcv_array_dict(get_synthetic_ohlcv_pdf("2021-01-04", "2023-12-29", minute_vol_in=0.0007, seed_in=23))
+    daily_pdf = get_daily_feature_pdf(ohlcv_array_dict)
+    vix_dict = get_vix_frame_dict(ohlcv_array_dict["session_date_list"])
+    context = get_context(ohlcv_array_dict, daily_pdf, vix_dict, exp91_design)
+    date1, date2 = ohlcv_array_dict["session_date_list"][350], ohlcv_array_dict["session_date_list"][-1]
+    daily_by_day_pdf = daily_pdf.assign(day=[pd.Timestamp(day).date() for day in daily_pdf["date"]]).set_index("day")
+    checked_count = 0
+    for candidate in exp91_design.CANDIDATE_LIST:
+        min_cash = int(candidate.split("|")[2])
+        result_dict, _design_obj = run_candidate_dict(exp91_design, candidate, ohlcv_array_dict, context, date1, date2)
+        episode_pdf = result_dict["episode_pdf"]
+        closed_pdf = episode_pdf[episode_pdf["reentry_reason"] == "rule"] if len(episode_pdf) else episode_pdf
+        for row in closed_pdf.itertuples(index=False):
+            assert row.cash_session_count >= min_cash, (candidate, row.cash_session_count)
+            day = pd.Timestamp(row.reentry_ts).tz_convert("America/New_York").date() if pd.Timestamp(row.reentry_ts).tzinfo else pd.Timestamp(row.reentry_ts).date()
+            # DECISION AT 15:58 AND FILL AT 15:59 ARE THE SAME SESSION
+            assert float(daily_by_day_pdf.loc[day, "ma50_dist_pct"]) > 0, (candidate, day)
+            checked_count += 1
+    passed(f"exp91 runner mechanics: {checked_count} rule re-entries over 3 candidates, each after at least k cash decisions "
+           f"and with ma50_dist_pct above 0")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     try:
@@ -1046,6 +1156,9 @@ if __name__ == "__main__":
         test_exp15_settlement_eras()
         test_exp15_weight_path()
         test_exp15_closed_day_in_window()
+        test_exp91_exit_confirmation()
+        test_exp91_reentry_rule()
+        test_exp91_runner_mechanics()
         print("Generating synthetic data...", flush=True)
         synthetic_ohlcv_array_dict = get_ohlcv_array_dict(get_synthetic_ohlcv_pdf("2021-01-04", "2023-12-29", minute_vol_in=0.0007, seed_in=23))
         synthetic_daily_pdf = get_daily_feature_pdf(synthetic_ohlcv_array_dict)

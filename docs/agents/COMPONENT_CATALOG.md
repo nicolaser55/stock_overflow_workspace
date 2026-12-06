@@ -190,6 +190,20 @@ the coder's.
 - Used by: every experiment.
 - Added: before the catalog (catalogued 2026-12-03).
 
+### Exp91StubView, get_exp91_decision_dict (`tests/test_experiments.py`)
+- Purpose: drive a `RuleDesign` decision by decision with scripted TSDAY rows and engine snapshots, to test a rule's
+  mechanics exactly (no runner loop, no data).
+- Contract: `Exp91StubView(session_idx, row_dict, state_dict)` serves `session_date`, `get_new` (one row) and
+  `get_engine_state_dict`; `get_exp91_decision_dict(design_obj, session_idx, ma200, ma50, in_position, cash_count)` calls
+  `decide` on it. The design object keeps its history between calls. The snapshot is scripted, so the test checks the
+  rule, not the engine.
+- Use when / not when: unit-testing the exit / re-entry rule of a `RuleDesign`; not for engine behaviour (use the
+  runner harness).
+- Protected: no (test file).
+- Tests: `tests/test_experiments.py::test_exp91_exit_confirmation`, `test_exp91_reentry_rule`.
+- Used by: exp91 (bake-off, never queued).
+- Added: 2026-12-06, this pull request (bake-off, not for merge)
+
 ## Not design components
 
 Pipeline code in `so/features/` (`snapshot_features.py`, `context_features.py`, `daily_features.py`,

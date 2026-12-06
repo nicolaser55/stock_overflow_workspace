@@ -1,0 +1,32 @@
+# IMPORT THE SHARED CONFIGURATION
+from so import config
+
+"""
+Experiment Configuration: exp91_bakeoff_trend_reentry (PROTOCOL.md of this folder)
+
+Every constant specific to this experiment. Shared constants are read from so.config. A change after a development run
+is a new PROTOCOL_VERSION, recorded in PROTOCOL.md. Bake-off, synthetic, never queued.
+"""
+
+# DEFINE THE EXPERIMENT NAME (TRIAL LOG AND DATA FOLDER) AND THE PROTOCOL VERSION
+EXPERIMENT_NAME = "exp91_bakeoff_trend_reentry"
+PROTOCOL_VERSION = "1.0"
+
+"""
+Rules
+"""
+
+# DEFINE THE CANDIDATES (BUFFER x BELOW THE 200-SESSION AVERAGE, CONFIRMATIONS n, MINIMUM CASH DECISIONS k)
+CANDIDATE_PARAM_LIST = [(0.03, 5, 10), (0.03, 5, 20), (0.05, 10, 20)]
+# NO FORCED BUY-BACK
+MAX_CASH_SESSIONS = None
+
+"""
+Schedule And Selection (shared conventions)
+"""
+
+# DEFINE THE EMBARGO AND THE FOLD TRAINING LENGTH THAT FORM THE CANDIDATE PERIODS (VALIDATION QUARTERS)
+EMBARGO_TRADING_DAYS = 20
+FIXED_TRAIN_WINDOW_YEARS = 10
+# DEFINE HOW MANY COMPLETED PERIODS ARE POOLED WHEN A CANDIDATE IS CHOSEN
+SELECTION_POOLED_QUARTER_COUNT = config.CANDIDATE_SELECTION_POOLED_QUARTERS_DEFAULT
