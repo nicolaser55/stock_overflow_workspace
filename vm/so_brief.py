@@ -31,7 +31,11 @@ nicolas-only block of the idea list. Nicolas reads the staged files and the diff
 the build whose hash he read (like --expect-commit of so_deploy.py).
 
 Refuses unless the account is nico, the clone has no change to tracked files, and HEAD = origin/main after a fetch (the
-brief describes main, which the deployed judge follows). Never touches the judge, the queue or the service; needs no STOP.
+brief describes main, which the deployed judge follows). --apply also refuses, before and after writing, unless the
+brief folder and research/ carry setgid and everything in them has the brief folder's group (so_planner): nico is not in
+that group, so a chmod by nico would drop setgid and files would get group nico, which the planner cannot read
+(2026-12-07).
+Never touches the judge, the queue or the service; needs no STOP.
 Standard library only (so/runner/grade.py is loaded by its path: it imports nothing).
 """
 
@@ -63,9 +67,11 @@ GRADE_MODULE_REL_STR = "so/runner/grade.py"
 OWNED_FILE_LIST = ["README.md", "IDEAS.md", "FAMILIES.md", "FAMILY_LEDGER.csv", "RUNS.md"]
 RESEARCH_FOLDER_STR = "research"
 LESSONS_FILE_STR = "PLANNER_LESSONS.md"
-# THE BRIEF'S MODES: nico WRITES, so_planner (THE FOLDER'S setgid GROUP) READS, NOBODY ELSE
+# THE BRIEF'S MODES: nico WRITES, so_planner (THE FOLDER'S setgid GROUP) READS, NOBODY ELSE. A NEW FOLDER IS MADE UNDER
+# THIS UMASK AND NEVER chmod'ED: IT INHERITS setgid AND THE GROUP FROM ITS PARENT (A chmod BY nico, NOT IN so_planner,
+# WOULD CLEAR setgid; FOUND 2026-12-07)
 FILE_MODE_INT = 0o640
-FOLDER_MODE_INT = 0o2750
+FOLDER_UMASK_INT = 0o027
 # THE NICOLAS-ONLY MARKERS OF THE IDEA LIST
 OPEN_MARK_STR = "<!-- nicolas-only -->"
 CLOSE_MARK_STR = "<!-- /nicolas-only -->"
@@ -650,8 +656,11 @@ def write_brief_list(file_dict_in, folder_str_in):
     for sub_str in ["", RESEARCH_FOLDER_STR]:
         path = Path(folder_str_in, sub_str)
         if not path.is_dir():
-            path.mkdir(mode=FOLDER_MODE_INT)
-            os.chmod(path, FOLDER_MODE_INT)
+            old_umask_int = os.umask(FOLDER_UMASK_INT)
+            try:
+                path.mkdir()
+            finally:
+                os.umask(old_umask_int)
     installed_dict = get_installed_dict(folder_str_in)
     for rel_str, text_str in sorted(file_dict_in.items()):
         if installed_dict.get(rel_str) == text_str:
@@ -672,6 +681,51 @@ def write_brief_list(file_dict_in, folder_str_in):
         os.chmod(lessons_path, FILE_MODE_INT)
         done_list.append(f"created {LESSONS_FILE_STR} (empty)")
     return done_list
+
+
+# FUNCTION: THE GROUP CHECK OF THE INSTALLED BRIEF (setgid FOLDERS, ONE GROUP FOR EVERYTHING IN THEM)
+def get_group_problem_list(brief_str_in):
+    """
+    Args:
+        brief_str_in (str): The planner's brief folder
+
+    Returns:
+        list[str]: One line per folder without setgid or entry with another group than the brief folder's; empty if fine
+    """
+    # THE BRIEF FOLDER'S GROUP IS THE REFERENCE; EVERY FOLDER NEEDS setgid, EVERY ENTRY THAT GROUP
+    import stat
+    problem_list = []
+    brief_path = Path(brief_str_in)
+    group_int = brief_path.stat().st_gid
+    folder_list = [brief_path] + sorted(path for path in brief_path.rglob("*")
+                                        if path.is_dir() and not path.is_symlink())
+    for folder_path in folder_list:
+        if not folder_path.stat().st_mode & stat.S_ISGID:
+            problem_list.append(f"{folder_path} has no setgid")
+    for path in sorted(brief_path.rglob("*")):
+        if path.lstat().st_gid != group_int:
+            problem_list.append(f"{path} has group id {path.lstat().st_gid}, not the brief folder's {group_int}")
+    return problem_list
+
+
+# FUNCTION: THE GROUP CHECK AS A STOP WITH THE REPAIR LINES
+def check_group_list(brief_str_in, when_str_in):
+    """
+    Args:
+        brief_str_in (str): The planner's brief folder
+        when_str_in (str): "before writing" or "after writing"
+
+    Returns:
+        None (raises BriefStop on a problem)
+    """
+    # THE REPAIR NEEDS ROOT: NICOLAS RUNS IT, THEN THE APPLY AGAIN
+    problem_list = get_group_problem_list(brief_str_in)
+    if problem_list:
+        import grp
+        group_str = grp.getgrgid(Path(brief_str_in).stat().st_gid).gr_name
+        raise BriefStop(f"group check {when_str_in}:\n  " + "\n  ".join(problem_list) +
+                        f"\nrepair: sudo chgrp -R {group_str} {brief_str_in} && sudo find {brief_str_in} -type d "
+                        f"-exec chmod g+s {{}} +   (then run the same --apply again)")
 
 
 # FUNCTION: RUN git IN THE CLONE, FIRST LINE OR ""
@@ -756,8 +810,10 @@ def run_brief(apply_bool_in, expect_hash_str_in, workspace_path_in, data_str_in,
                         f"the inputs changed since the dry run. Run the dry run again and read it")
     if not os.path.isdir(brief_str_in):
         raise BriefStop(f"no brief folder at {brief_str_in} (vm/setup_vm.sh makes it)")
+    check_group_list(brief_str_in, "before writing")
     for line_str in write_brief_list(build_dict["file_dict"], brief_str_in):
         print(f"  {line_str}")
+    check_group_list(brief_str_in, "after writing")
     print(f"installed in {brief_str_in} (BRIEF_HASH={build_dict['hash_str'][:12]})")
     return 0
 

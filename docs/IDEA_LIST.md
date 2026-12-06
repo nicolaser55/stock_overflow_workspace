@@ -15,12 +15,13 @@ not what we observed. Where a source was not checked, the entry says so.*
   `Family: <letter>, idea <id>, variant <k> of 5` (`experiments/README.md`). No look at our data for the idea before
   the protocol is committed with `preregister`.
 - **Status changes:** "selected" in Nicolas's selection pull request, before the agent starts (2026-11-18); "used"
-  (with its experiment and result) or "dropped" in the records pull request after the run. Earlier rule: in the pull request
-  that brings the experiment's tests, together with the ledger row in section 4 of the plan.
-- **Suggested order** among eligible ideas: I1 (used, exp14) → C2 (used, exp15) → R1 → I2 → M2 → X1 → C3 → R2 → M1
-  → I3; C1 and V1 deferred (2026-11-17, 2026-11-18). A literature screen of every remaining idea (2026-11-18) found
-  none that clearly passes the two criteria below: the published edges are mostly in being invested at good times,
-  which buy-and-hold already captures, not in being out at bad times. Re-checked when the next idea is picked.
+  (with its experiment and result; from the agent era, 2026-12-06, experiment and version only, no grade) or "dropped"
+  in the records pull request after the run. Earlier rule: in the pull request that brings the experiment's tests,
+  together with the ledger row in section 4 of the plan.
+- **Suggested order** among eligible ideas: I1 (used, exp14) → C2 (used, exp15) → R1 → I2 → M2 → X1 (used, exp16)
+  → C3 → R2 → M1 → I3; C1 and V1 deferred (2026-11-17, 2026-11-18). A literature screen of every remaining idea
+  (2026-11-18) found none that clearly passes the two criteria below: the published edges are mostly in being invested
+  at good times, which buy-and-hold already captures, not in being out at bad times. Re-checked when the next idea is picked.
 - **Choosing among eligible ideas (decided by Nicolas on 2026-11-17):** prefer ideas that trade rarely and stay
   invested most of the time (costs removed exp14's small gross gain), and ideas whose effect was replicated out of
   sample (other periods, other markets) over a single large reported effect. Re-check the suggested order against
@@ -31,8 +32,8 @@ not what we observed. Where a source was not checked, the entry says so.*
   beyond the grade and failed parts, and published figures whose sample runs past 2024. An idea entry may hold only the
   fields of `docs/agents/FILE_FORMATS.md` section 1, and the build stops on anything outside such a block that looks
   like a result of our runs.
-- **Statuses:** eligible · selected (an experiment is being prepared) · used (expNN, result) · deferred (kept for
-  later; the evidence or the data is not there now) · parked (family closed)
+- **Statuses:** eligible · selected (an experiment is being prepared) · used (expNN, result; agent era: expNN and
+  version only) · deferred (kept for later; the evidence or the data is not there now) · parked (family closed)
   · drop candidate (weak; keep only if a slot is spare) · needs data (eligible once Nicolas supplies and registers it).
 
 ## 1. What the constraints imply
@@ -309,7 +310,7 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 #### Anchors (X)
 
 **X1. Nearness to the 52-week high** · key `X:near_52w_high` · **Promise: medium-low**
-- *Status (2026-12-06):* **selected: exp16_near_52w_high v1.0 (plan P-20261206-01, cycle 1 of R6)**
+- *Status:* **used (exp16 v1.0)** (run 2026-12-07; plan P-20261206-01, cycle 1 of R6; agent era: no grade here)
 - *Mechanism:* nearness to the Dow's **52-week high predicts higher** future market returns (underreaction), while
   nearness to the **historical high predicts lower** returns (overreaction) (Li & Yu, *JFE* 2012; G7 evidence).
   Our exp03 sold near the all-time high and lost<!-- nicolas-only --> (+173.08% vs +256.72% on total returns; +134.86% vs +199.04% on
