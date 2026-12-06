@@ -69,7 +69,8 @@ the coder's.
 - Purpose: keep the TSDAY rows a design has received, copying only what is new at each call.
 - Contract: `DailyHistory(column_list, source_str="TSDAY")`; `update(view)` appends the rows from
   `view.get_new(source)` and returns today's row as `{column: float}`, or None when today's row is missing (call it
-  once per decision, first). `value_arr(column)` -> every received value in date order (a copy, ending with today);
+  once per decision, first: within one decision `get_new` returns the same rows again, so a second call appends them
+  twice). `value_arr(column)` -> every received value in date order (a copy, ending with today);
   `date_list` -> the dates (`datetime.date`). `get_day(value)` -> `datetime.date` from a str, date or Timestamp.
   Never reads a file; sees only the view. The source must be in the design's `DATA_SOURCE_LIST`.
 - Use when: any daily design that needs today's TSDAY row or a trailing window of a TSDAY column. Not when: the

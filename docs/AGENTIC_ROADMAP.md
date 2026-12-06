@@ -581,20 +581,24 @@ those items are ticked here with where they live. The Windows-era wording is in 
   third R5 pull request); proved in the first supervised cycle.
 - [~] Coder prompt and rules: follow the plan exactly; tests; pull request on `agent/**` through `so-git`; technical
   status only; checks STOP before each step. Claude Code reads them from the clone; the Cursor rules stay for the
-  fallback. Rules written (`CLAUDE.md`, `AGENTS.md`, `.claude/agents/module-builder.md`, third R5 pull request); proved
-  by the bake-off.
+  fallback. Rules written (`CLAUDE.md`, `AGENTS.md`, `.claude/agents/module-builder.md`, third R5 pull request); tested
+  by the bake-off of 2026-12-06 (followed in both tasks except one: the reuse task committed while a suite failed;
+  lesson L-20261206-01); proved in the first supervised cycle.
 - [x] `AGENTS.md` updated for the two roles and for so-vm (paths, Python, `so-git`, no `queue/pending`; third R5 pull
   request).
 - [~] **Reviewed memory** (decision 9; design section 8; moved here from R9 "Lessons and failure log"): the map
   `docs/agents/MAP.md`, the skeletons of `docs/agents/COMPONENT_CATALOG.md` and `docs/agents/CODER_LESSONS.md`, and
   the rules that every pull request ends with a "Lessons" section (third R5 pull request); the catalog's entries for
-  the existing helpers (sixth R5 pull request, 2026-12-03). Left: a usage baseline from the bake-off. The planner's lessons file is created empty by the
-  first brief build (`PLANNER_LESSONS.md`, decision 10).
-- [~] The VM backup also saves the plans and the brief (`/home/so_planner/planner`, `/srv/so/plans`):
-  `vm/backup/sources.txt` (fourth R5 pull request); left: `install_backup.sh --apply` again on so-vm.
-- [ ] **Bake-off on synthetic data** (proposal 2026-10-29 section 6, reduced): one reuse task and one new-module task
-  with Claude Code as so_agent, on a scratch branch that is never queued; it measures the work against the plan's usage
-  limits and the fidelity to the plan before the first supervised cycle.
+  the existing helpers (sixth R5 pull request, 2026-12-03). Usage baseline recorded by the bake-off (2026-12-06,
+  `claude/RESULT_2026-12-06_r5_bakeoff.md`, project docs; rerun later with the same plans and prompt). Left: the
+  planner's lessons file, created empty by the first brief build (`PLANNER_LESSONS.md`, decision 10).
+- [x] The VM backup also saves the plans and the brief (`/home/so_planner/planner`, `/srv/so/plans`):
+  `vm/backup/sources.txt` (fourth R5 pull request), installed on so-vm; nightly backup with the new sources checked
+  2026-12-06 (`exit 0 backup and check done`).
+- [x] **Bake-off on synthetic data** (done 2026-12-06: scored, closed, never merged; usage baseline, scores and
+  findings in `claude/RESULT_2026-12-06_r5_bakeoff.md`, project docs) (proposal 2026-10-29 section 6, reduced): one
+  reuse task and one new-module task with Claude Code as so_agent, on a scratch branch that is never queued; it
+  measures the work against the plan's usage limits and the fidelity to the plan before the first supervised cycle.
 - [ ] Optional: a GitHub ruleset that lets non-admins create and update only `agent/**` branches (design 10.3), so the
   rule holds on GitHub's side too.
 - [x] Revisit the size of `scripts/run_queue.py`: closed 2026-12-02. R5 adds no container or account runner, so there is
