@@ -22,6 +22,8 @@ docs/STAGE1_RESEARCH_PLAN.md
 docs/IDEA_LIST.md
 docs/RUNNER_DESIGN.md
 docs/DATA_SOURCES.md
+# Research briefs (2026-12-06, R6 cycle 1): written by Nicolas with Claude, copied into the planner's brief
+docs/research_briefs/**
 
 # Pipeline notebooks: Nicolas's view refresh executes copies of them against the quarantine (complete data tree)
 pipeline/**
