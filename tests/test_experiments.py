@@ -1,5 +1,5 @@
 """
-Workspace Tests: the experiment designs on the runner (exp01 minute; exp02-exp07, exp12-exp15 daily) and their shared helpers
+Workspace Tests: the experiment designs on the runner (exp01 minute; exp02-exp07, exp12-exp16 daily) and their shared helpers
 
 Run from the workspace root:   python tests/test_experiments.py   (or python tests/run_all_tests.py)
 Synthetic data only (about 3 years of minute bars, synthetic VIX and VIX3M daily closes). The data root is a temporary
@@ -18,6 +18,9 @@ What is verified:
        close, missing bars, and a change after 15:30 that must not move the 15:30 decision.
     7. exp15: scheduled holiday rules, unscheduled closures counted as sessions, day T / offsets, settlement eras,
        the 0/1 weight path with one-session lead, and every candidate on the runner.
+    8. exp16: the month-end calendar, the thresholds of N52 and A applied exactly, the 252-session window and the
+       warm-up, the weights of every candidate on a planted price path against an independent reference, a change
+       after the decision minute or in a later session not moving a decision, and every candidate on the runner.
 
 One experiment only (python tests/run_all_tests.py --experiment expNN, which sets SO_TEST_EXPERIMENT=expNN): its own
 test_expNN_* functions, every candidate of its design (from DESIGN_LIST) on the runner, and the runner's look-ahead
@@ -84,6 +87,9 @@ from experiments.exp14_last_half_hour_exit.design import get_signal_return_float
 from experiments.exp15_pre_tom_exit import config as exp15_config
 from experiments.exp15_pre_tom_exit import design as exp15_design
 from experiments.exp15_pre_tom_exit import calendar_rules as exp15_cal
+from experiments.exp16_near_52w_high import config as exp16_config
+from experiments.exp16_near_52w_high import design as exp16_design
+from experiments.exp16_near_52w_high import calendar_rules as exp16_cal
 from datetime import date as date_cls
 from types import SimpleNamespace
 
@@ -92,7 +98,7 @@ REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
 paths.HOLDOUT_WINDOWS_FILE_PATH_STR = os.path.join(TEMP_ROOT_STR, "holdout_windows.csv")
 # EVERY DAILY DESIGN
 DESIGN_LIST = [exp02_design, exp03_design, exp04_design, exp05_design, exp06_design, exp07_design, exp12_design,
-               exp13_design, exp14_design, exp15_design]
+               exp13_design, exp14_design, exp15_design, exp16_design]
 
 
 # FUNCTION: PRINT A PASSED TEST
@@ -1027,6 +1033,273 @@ def test_exp15_closed_day_in_window():
     passed("exp15 closed day in window: missing pre-window day late exit; missing last window day late re-entry")
 
 
+# FUNCTION: EXP16 MONTH-END CALENDAR AND INTERFACE
+def test_exp16_interface_and_month_end():
+    """
+    Returns:
+        None
+    """
+    # THE FILE PASSES THE PREFLIGHT AND DECLARES WHAT THE PLAN SAYS
+    check_design_file(exp16_design.__file__)
+    assert exp16_design.EXPERIMENT_NAME == "exp16_near_52w_high" and exp16_design.PROTOCOL_VERSION == "1.0"
+    assert exp16_design.ENGINE_NAME == "fractional" and exp16_design.DATA_SOURCE_LIST == ["SPY_1MIN"]
+    assert exp16_design.CANDIDATE_LIST == ["X52_90_ATH", "X52_85_ATH", "X52_80_ATH", "X52_90_ANY"]
+    assert exp16_design.PERIOD_RULE["train_years"] == [10]
+    assert exp16_config.A_MIN_FLOAT == 0.98 and exp16_config.WARMUP_SESSION_COUNT_INT == 252
+    assert exp16_config.PREVIOUS_CLOSE_COUNT_INT == 251
+    # LAST DESIGN SESSION OF A MONTH: A FRIDAY, A MONTH ENDING ON A WEEKEND, AND THE UNSCHEDULED 2012 CLOSURES
+    assert exp16_cal.is_month_end_session_bool(date_cls(2021, 4, 30))
+    assert not exp16_cal.is_month_end_session_bool(date_cls(2021, 4, 29))
+    assert exp16_cal.is_month_end_session_bool(date_cls(2022, 12, 30)) and not exp16_cal.is_month_end_session_bool(date_cls(2022, 12, 29))
+    assert exp16_cal.is_month_end_session_bool(date_cls(2021, 12, 31))
+    assert exp16_cal.is_month_end_session_bool(date_cls(2012, 10, 31)) and not exp16_cal.is_month_end_session_bool(date_cls(2012, 10, 30))
+    # A SCHEDULED HOLIDAY AT THE MONTH END MOVES THE DECISION TO THE SESSION BEFORE IT (2016-03-25 IS GOOD FRIDAY)
+    assert not exp16_cal.is_design_session_bool(date_cls(2016, 3, 25))
+    assert exp16_cal.is_month_end_session_bool(date_cls(2016, 3, 31))
+    # JUNETEENTH FROM 2022: 2022-06-20 IS A HOLIDAY, NOT BEFORE
+    assert not exp16_cal.is_design_session_bool(date_cls(2022, 6, 20)) and exp16_cal.is_design_session_bool(date_cls(2021, 6, 21))
+    # A DECISION ON A NON-MONTH-END SESSION IS "KEEP" (NaN) AND READS ONLY THE DATE
+    design_obj = exp16_design.get_candidate_design("X52_90_ATH")
+    assert np.isnan(design_obj.decide(get_exp15_date_view(date_cls(2021, 4, 29))))
+    try:
+        exp16_design.get_candidate_design("nope")
+        raise AssertionError("an unknown candidate must raise")
+    except ValueError:
+        pass
+    passed("exp16 interface and month-end calendar: last design session of each month, holidays, 2012 closures, NaN otherwise")
+
+
+# FUNCTION: THE THRESHOLDS OF N52 AND A, EXACTLY (VALUES JUST ABOVE AND JUST BELOW)
+def test_exp16_thresholds():
+    """
+    Returns:
+        None
+    """
+    # 251 EARLIER CLOSES IN THE WINDOW AND 10 OLDER ONES: A HIGH OLDER THAN THE WINDOW COUNTS FOR HMAX ONLY
+    def get_close_arr(high52_float, hmax_float):
+        window_arr = np.full(251, 500.0)
+        window_arr[100] = high52_float
+        return np.concatenate([np.full(10, hmax_float), window_arr])
+
+    # N52 AT y: EQUAL IS NOT OUT (STRICT), JUST BELOW IS OUT; A = 1 SO THE A CONDITION HOLDS
+    for name_str, y_float, high_float in [("X52_90_ATH", 0.90, 1000.0), ("X52_85_ATH", 0.85, 1000.0), ("X52_80_ATH", 0.80, 1000.0),
+                                          ("X52_90_ANY", 0.90, 1000.0)]:
+        design_obj = exp16_design.get_candidate_design(name_str)
+        close_arr = get_close_arr(high_float, high_float)
+        for price_float, out_bool in [(y_float * high_float, False), (y_float * high_float + 0.01, False), (y_float * high_float - 0.01, True)]:
+            nearness_float, ath_float = exp16_design.get_nearness_tuple(price_float, close_arr)
+            assert ath_float == 1.0
+            assert exp16_design.get_out_bool(nearness_float, ath_float, design_obj.threshold_float, design_obj.ath_condition_bool) == out_bool, (name_str, price_float)
+    # A AT 0.98: EXACTLY 0.98 HOLDS (>=), JUST BELOW DOES NOT; THE CONTROL HAS NO A CONDITION
+    for high52_float, ath_candidate_out_bool in [(980.0, True), (979.9, False), (990.0, True)]:
+        nearness_float, ath_float = exp16_design.get_nearness_tuple(0.85 * high52_float, get_close_arr(high52_float, 1000.0))
+        assert exp16_design.get_out_bool(nearness_float, ath_float, 0.90, True) == ath_candidate_out_bool, high52_float
+        assert exp16_design.get_out_bool(nearness_float, ath_float, 0.90, False) is True
+    # THE 52-WEEK WINDOW IS P AND THE PREVIOUS 251 CLOSES: THE 252ND CLOSE BACK IS NOT IN H52, IT IS IN HMAX
+    close_arr = np.full(300, 100.0)
+    close_arr[-252] = 200.0
+    nearness_float, ath_float = exp16_design.get_nearness_tuple(100.0, close_arr)
+    assert nearness_float == 1.0 and ath_float == 0.5
+    close_arr[-251] = 200.0
+    nearness_float, ath_float = exp16_design.get_nearness_tuple(100.0, close_arr)
+    assert nearness_float == 0.5 and ath_float == 1.0
+    # P ITSELF CAN BE THE HIGH; A MISSING OR NON-POSITIVE PRICE IS NEVER OUT
+    nearness_float, ath_float = exp16_design.get_nearness_tuple(300.0, np.full(300, 100.0))
+    assert nearness_float == 1.0 and ath_float == 1.0
+    nearness_float, ath_float = exp16_design.get_nearness_tuple(np.nan, np.full(300, 100.0))
+    assert not exp16_design.get_out_bool(nearness_float, ath_float, 0.90, False)
+    assert not exp16_design.get_out_bool(*exp16_design.get_nearness_tuple(50.0, np.array([100.0, np.nan] * 150)), 0.90, False)
+    passed("exp16 thresholds: N52 < y strict and A >= 0.98 at, above and below the edge; 251 closes in H52; HMAX older; missing prices keep")
+
+
+# FUNCTION: SYNTHETIC MINUTE BARS WHOSE EVERY BAR IN A SESSION HAS ONE PLANTED PRICE
+def get_exp16_planted_pdf(date1_str_in, date2_str_in, knot_list_in):
+    """
+    Args:
+        date1_str_in (str): First day
+        date2_str_in (str): Last day
+        knot_list_in (list): (session position, price) pairs, joined by straight lines
+
+    Returns:
+        tuple: (pd.DataFrame bars, list of session dates)
+    """
+    # SESSION POSITIONS FROM THE DATES OF THE SYNTHETIC SCHEDULE; THE PRICE IS ROUNDED TO CENTS
+    ohlcv_pdf = get_synthetic_ohlcv_pdf(date1_str_in, date2_str_in, start_price_in=100.0, minute_vol_in=0.0, seed_in=16)
+    day_arr = ohlcv_pdf["timestamp"].dt.tz_convert("America/New_York").dt.date.to_numpy()
+    session_date_list = sorted(set(day_arr))
+    position_arr = np.asarray([knot[0] for knot in knot_list_in], dtype=float)
+    price_arr = np.asarray([knot[1] for knot in knot_list_in], dtype=float)
+    level_arr = np.round(np.interp(np.arange(len(session_date_list)), position_arr, price_arr), 2)
+    level_by_day_dict = dict(zip(session_date_list, level_arr))
+    bar_level_arr = np.asarray([level_by_day_dict[day] for day in day_arr], dtype=float)
+    for column_str in ["open", "high", "low", "close"]:
+        ohlcv_pdf[column_str] = bar_level_arr
+    return ohlcv_pdf, session_date_list
+
+
+# FUNCTION: THE PLAN'S RULE WRITTEN AGAIN FROM THE SESSION CLOSES ALONE (INDEPENDENT OF design.py)
+def get_exp16_reference_dict(close_by_day_dict_in, candidate_str_in):
+    """
+    Args:
+        close_by_day_dict_in (dict): Official close per session date, in date order
+        candidate_str_in (str): Candidate name
+
+    Returns:
+        dict[date, float]: 0.0 or 1.0 at every month-end session, nothing elsewhere
+    """
+    # y AND THE A CONDITION FROM THE PLAN'S TABLE
+    y_float, ath_bool = {"X52_90_ATH": (0.90, True), "X52_85_ATH": (0.85, True), "X52_80_ATH": (0.80, True), "X52_90_ANY": (0.90, False)}[candidate_str_in]
+    day_list = list(close_by_day_dict_in)
+    close_list = [float(close_by_day_dict_in[day]) for day in day_list]
+    out_dict = {}
+    for idx, day in enumerate(day_list):
+        # THE LAST SESSION OF THE MONTH IN THIS SYNTHETIC DATA (NO HOLIDAY FALLS ON A MONTH END HERE)
+        if idx + 1 < len(day_list) and day_list[idx + 1].month == day.month:
+            continue
+        if idx + 1 == len(day_list):
+            continue
+        if idx < 252:
+            out_dict[day] = 1.0
+            continue
+        price_float = close_list[idx]
+        high52_float = max([price_float] + close_list[idx - 251:idx])
+        hmax_float = max([price_float] + close_list[:idx])
+        out_bool = price_float / high52_float < y_float and (not ath_bool or high52_float / hmax_float >= 0.98)
+        out_dict[day] = 0.0 if out_bool else 1.0
+    return out_dict
+
+
+# FUNCTION: THE PLANTED PATH: A RISE TO A HIGH, A DECLINE, A NEW LEG UP AND A DECLINE FROM A LOWER HIGH
+EXP16_KNOT_LIST = [(0, 100.0), (59, 120.0), (100, 90.0), (330, 90.0), (360, 100.0), (380, 100.0), (400, 85.0), (440, 85.0),
+                   (470, 110.0), (520, 130.0)]
+
+
+# FUNCTION: EVERY CANDIDATE'S WEIGHTS ON THE PLANTED PATH AGAINST THE REFERENCE
+def test_exp16_weight_path():
+    """
+    Returns:
+        None
+    """
+    # TWO YEARS OF SYNTHETIC SESSIONS WITH ONE PLANTED PRICE PER SESSION
+    ohlcv_pdf, session_date_list = get_exp16_planted_pdf("2021-01-04", "2023-02-28", EXP16_KNOT_LIST)
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf)
+    assert len(session_date_list) > 520
+    close_by_day_dict = dict(zip(session_date_list, [float(value) for value in ohlcv_pdf.groupby(ohlcv_pdf["timestamp"].dt.tz_convert("America/New_York").dt.date)["close"].last()]))
+    date1, date2 = ohlcv_array_dict["session_date_list"][0], ohlcv_array_dict["session_date_list"][-1]
+    out_day_dict = {}
+    for candidate_str in exp16_design.CANDIDATE_LIST:
+        result_dict = run_daily_dict(exp16_design.get_candidate_design(candidate_str), ohlcv_array_dict, date1, date2,
+                                     initial_weight_in=1.0, dead_band_in=0.0)
+        expected_dict = get_exp16_reference_dict(close_by_day_dict, candidate_str)
+        weight_by_day_dict = {pd.Timestamp(day).date(): float(decision_dict["target_weight"]) for day, decision_dict
+                              in zip(result_dict["decision_session_list"], result_dict["decision_dict_list"])
+                              if np.isfinite(decision_dict["target_weight"])}
+        # DECISIONS ONLY AT MONTH ENDS, AND EQUAL TO THE REFERENCE
+        assert weight_by_day_dict == {day: weight for day, weight in expected_dict.items() if day in weight_by_day_dict}, candidate_str
+        assert set(weight_by_day_dict) == set(expected_dict), (candidate_str, sorted(set(expected_dict) ^ set(weight_by_day_dict))[:3])
+        out_day_dict[candidate_str] = {day for day, weight in weight_by_day_dict.items() if weight == 0.0}
+        # WARM-UP: WEIGHT 1 FOR THE FIRST 252 SESSIONS
+        assert all(weight_by_day_dict[day] == 1.0 for day in weight_by_day_dict if session_date_list.index(day) < 252), candidate_str
+        # THE ENGINE KEEPS THE WEIGHT BETWEEN MONTH ENDS: THE RECORDED PATH IS A STEP FUNCTION OF THE MONTH-END WEIGHTS
+        held_weight_float = 1.0
+        for day, target_float in zip(result_dict["decision_session_list"], result_dict["target_weight_arr"]):
+            if pd.Timestamp(day).date() in weight_by_day_dict:
+                held_weight_float = weight_by_day_dict[pd.Timestamp(day).date()]
+            else:
+                assert not np.isfinite(target_float) or float(target_float) == held_weight_float, (candidate_str, day)
+    # THE PLANTED PATH REACHES EVERY BRANCH: OUT FOR ALL FOUR, AND OUT FOR THE CONTROL ONLY
+    assert out_day_dict["X52_90_ANY"] >= out_day_dict["X52_90_ATH"] >= out_day_dict["X52_85_ATH"] >= out_day_dict["X52_80_ATH"]
+    assert out_day_dict["X52_80_ATH"], "the deep decline from the all-time high must take every candidate out"
+    assert out_day_dict["X52_90_ANY"] - out_day_dict["X52_90_ATH"], "the decline from a lower 52-week high must take only the control out"
+    # NO OUT SESSION BEFORE THE WARM-UP ENDS, WHATEVER THE DECLINE
+    assert min(out_day_dict["X52_90_ANY"]) > session_date_list[251]
+    passed("exp16 weight path: month-end decisions equal an independent reference for the four candidates; warm-up; A condition; back in at the first month-end that clears")
+
+
+# FUNCTION: A DECISION VIEW OF THE PLANTED STREAM AT ONE SESSION'S 15:58 BAR
+def get_exp16_view(ohlcv_array_dict_in, day_in, end_clock_str_in=None):
+    """
+    Args:
+        ohlcv_array_dict_in (dict): Bar arrays
+        day_in (date): Decision session date
+        end_clock_str_in (str | None): When given, the bar arrays continue through this clock of the same day (a leak)
+
+    Returns:
+        DecisionView: View; its decision bar is the 15:58 bar
+    """
+    # THE 15:58 BAR OF THE SESSION; A LEAK FILLS THE BUFFER THROUGH A LATER BAR OF THE SAME SESSION
+    session_idx = get_exp14_session_idx(ohlcv_array_dict_in, str(day_in))
+    decision_idx = get_exp14_bar_idx(ohlcv_array_dict_in, f"{day_in} 15:58")
+    if end_clock_str_in is None:
+        return get_exp14_view(ohlcv_array_dict_in, session_idx, decision_idx, None)
+    end_idx = get_exp14_bar_idx(ohlcv_array_dict_in, f"{day_in} {end_clock_str_in}")
+    buffer_dict = get_empty_bar_buffer_dict(ohlcv_array_dict_in)
+    fill_bar_buffer_through_decision(buffer_dict, ohlcv_array_dict_in, session_idx, end_idx)
+    bar_dict = get_sliced_bar_array_dict(buffer_dict, end_idx, session_idx)
+    decision_ts = get_minute_bar_available_ts(ohlcv_array_dict_in["timestamp_index"][decision_idx])
+    return DecisionView(decision_ts, decision_idx, session_idx, ohlcv_array_dict_in["session_date_list"][session_idx], bar_dict, {}, None, None)
+
+
+# FUNCTION: NO LOOK-AHEAD: A DECISION READS P AND EARLIER CLOSES ONLY
+def test_exp16_no_lookahead():
+    """
+    Returns:
+        None
+    """
+    # A MONTH END AFTER THE WARM-UP WHERE THE CANDIDATE IS OUT (SESSION 270 OF THE PLANTED PATH IS INSIDE THE DECLINE)
+    ohlcv_pdf, session_date_list = get_exp16_planted_pdf("2021-01-04", "2023-02-28", EXP16_KNOT_LIST)
+    day = [day for day in session_date_list[252:330] if exp16_cal.is_month_end_session_bool(day)][0]
+    design_obj = exp16_design.get_candidate_design("X52_90_ANY")
+    base_dict = get_ohlcv_array_dict(ohlcv_pdf)
+    assert design_obj.decide(get_exp16_view(base_dict, day)) == 0.0
+    stamp_arr = ohlcv_pdf["timestamp"].dt.tz_convert("America/New_York")
+    day_arr = stamp_arr.dt.date.to_numpy()
+
+    # THE SAME FRAME WITH SOME PRICES CHANGED
+    def get_changed_dict(mask_arr_in, price_float_in):
+        changed_pdf = ohlcv_pdf.copy()
+        for column_str in ["open", "high", "low", "close"]:
+            changed_pdf.loc[mask_arr_in, column_str] = price_float_in
+        return get_ohlcv_array_dict(changed_pdf)
+
+    # THE SAME DAY'S 15:59 BAR (THE CLOSE) AND EVERY LATER SESSION CHANGED TO THE ALL-TIME HIGH: THE DECISION IS THE SAME, EVEN IF THE VIEW LEAKS THE 15:59 BAR
+    after_mask_arr = (day_arr > day) | ((day_arr == day) & (stamp_arr.dt.strftime("%H:%M") == "15:59").to_numpy())
+    after_dict = get_changed_dict(after_mask_arr, 500.0)
+    assert design_obj.decide(get_exp16_view(after_dict, day)) == 0.0
+    assert design_obj.decide(get_exp16_view(after_dict, day, end_clock_str_in="15:59")) == 0.0
+    # THE 15:58 BAR (P) CHANGED TO A PRICE NEAR THE HIGH: THE DECISION CHANGES (IT DOES READ P)
+    p_mask_arr = (day_arr == day) & (stamp_arr.dt.strftime("%H:%M") == "15:58").to_numpy()
+    assert design_obj.decide(get_exp16_view(get_changed_dict(p_mask_arr, 119.0), day)) == 1.0
+    # THE EARLIER SESSIONS OF THE RISE AND THE 120 PEAK (SESSIONS 0-110) CHANGED TO 91 CHANGE H52 AND SO THE DECISION
+    peak_mask_arr = np.isin(day_arr, session_date_list[:111])
+    assert design_obj.decide(get_exp16_view(get_changed_dict(peak_mask_arr, 91.0), day)) == 1.0
+    # AN OPEN, HIGH OR LOW OF AN EARLIER SESSION IS NOT A CLOSE: ONLY THE LAST BAR OF THE SESSION COUNTS
+    earlier_day = session_date_list[58]
+    middle_mask_arr = (day_arr == earlier_day) & (stamp_arr.dt.strftime("%H:%M") == "12:00").to_numpy()
+    assert design_obj.decide(get_exp16_view(get_changed_dict(middle_mask_arr, 500.0), day)) == 0.0
+    passed("exp16 no look-ahead: later bars and sessions and a mid-session bar do not move a decision; P and an earlier close do")
+
+
+# FUNCTION: WARM-UP INSIDE THE DESIGN: A MONTH END BEFORE 252 SESSIONS IS WEIGHT 1 EVEN IN A DEEP DECLINE
+def test_exp16_warmup():
+    """
+    Returns:
+        None
+    """
+    # SESSION 100 OF THE PLANTED PATH IS 25% BELOW ITS HIGH; THE WARM-UP KEEPS EVERY CANDIDATE INVESTED
+    ohlcv_pdf, session_date_list = get_exp16_planted_pdf("2021-01-04", "2023-02-28", EXP16_KNOT_LIST)
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf)
+    early_day = [day for day in session_date_list[100:251] if exp16_cal.is_month_end_session_bool(day)][-1]
+    late_day = [day for day in session_date_list[252:330] if exp16_cal.is_month_end_session_bool(day)][0]
+    for candidate_str in exp16_design.CANDIDATE_LIST:
+        design_obj = exp16_design.get_candidate_design(candidate_str)
+        assert design_obj.decide(get_exp16_view(ohlcv_array_dict, early_day)) == 1.0, candidate_str
+        assert design_obj.decide(get_exp16_view(ohlcv_array_dict, late_day)) == 0.0, candidate_str
+    # THE LAST WARM-UP POSITION IS 251 (WEIGHT 1), THE FIRST RULE POSITION IS 252
+    assert exp16_config.WARMUP_SESSION_COUNT_INT == 252
+    passed("exp16 warm-up: weight 1 at month ends before 252 earlier sessions exist; the rule applies after")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     try:
@@ -1046,6 +1319,11 @@ if __name__ == "__main__":
         test_exp15_settlement_eras()
         test_exp15_weight_path()
         test_exp15_closed_day_in_window()
+        test_exp16_interface_and_month_end()
+        test_exp16_thresholds()
+        test_exp16_weight_path()
+        test_exp16_no_lookahead()
+        test_exp16_warmup()
         print("Generating synthetic data...", flush=True)
         synthetic_ohlcv_array_dict = get_ohlcv_array_dict(get_synthetic_ohlcv_pdf("2021-01-04", "2023-12-29", minute_vol_in=0.0007, seed_in=23))
         synthetic_daily_pdf = get_daily_feature_pdf(synthetic_ohlcv_array_dict)

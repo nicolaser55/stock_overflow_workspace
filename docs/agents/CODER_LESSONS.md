@@ -26,3 +26,14 @@ Status: started 2026-12-02; first entries 2026-12-06 (from the R5 bake-off revie
 - Cause and fix: the loop's own command line contains the text, so `pgrep -f` always finds it. Use `wait <pid>`,
   `tail --pid=<pid> -f /dev/null`, or Claude Code's background-task notice.
 - Applies to: shell waits in coder sessions; Revisit when: never (shell behaviour)
+
+### L-20261206-03: read earlier sessions' closes from `session_start_idx_arr`, not `session_end_idx_arr`, in a design that looks back
+- Situation: exp16_near_52w_high needs the official close of each earlier session (the last minute bar) in `decide`.
+- Evidence: `so/runner/view.py` (`fill_bar_buffer_through_decision` sets `session_end_idx_arr` for the previous session
+  only, one call at a time; every session's start is set up to the decision session); `tests/test_experiments.py::test_exp16_no_lookahead`
+  builds views at one session without the earlier calls.
+- Cause and fix: an end index of an older session is only there when the loop has called every session in order, so a
+  view built at one session (as in a test) holds NaN there. The last bar of session k is the
+  bar before session k+1 starts: `start_arr[1:session_idx + 1] - 1`, which exists in every view
+  (`experiments/exp16_near_52w_high/design.py::get_previous_close_arr`).
+- Applies to: daily designs that read old closes from the bars; Revisit when: `so/runner/view.py` changes
