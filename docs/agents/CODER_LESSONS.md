@@ -17,7 +17,8 @@ Status: started 2026-12-02; first entries 2026-12-06 (from the R5 bake-off revie
 - Cause and fix: an environment fault on so-vm, not the branch. The reuse task committed anyway (against "Never commit
   failing tests"); the module task stopped and asked (right). Fix: compare with `main`, report the suite as already
   failing, and wait for Nicolas.
-- Applies to: every coder run on so-vm; Revisit when: the so-vm test environment is fixed
+- Applies to: every coder run on so-vm; Revisit when: a suite fails on so-vm again. Revisited 2026-12-06: the
+  so-vm test environment was fixed (pull request #88; `--fast` passes as nico and as so_agent); the rule still holds
 
 ### L-20261206-02: wait for a background command by its PID, never with `pgrep -f` on text the waiting command contains
 - Situation: R5 bake-off reuse task: `until ! pgrep -f "run_all_tests.py --fast" ...; do sleep 5; done`.

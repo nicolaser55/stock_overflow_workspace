@@ -556,10 +556,14 @@ those items are ticked here with where they live. The Windows-era wording is in 
   decision 5 done in the third R5 pull request (the "Designed by:" line in the template, `records/designing_models.csv`,
   the check in `scripts/check_experiment_ready.py` with its test; not in CI's lint, which cannot read the trial log);
   the manifest field later (a judge pull request).
-- [~] **A numbers-free brief for the planner** (review 2026-11-04, point C): the idea list without numbers, the family
+- [x] **A numbers-free brief for the planner** (review 2026-11-04, point C): the idea list without numbers, the family
   ledger (`records/family_ledger.csv`) and the failed parts of every graded run (decision 4), built on so-vm into
   `/home/so_planner/planner/brief` by `vm/so_brief.py` (decision 10; fourth R5 pull request, with the nicolas-only
-  blocks in `docs/IDEA_LIST.md` and a test in `tests/test_tools.py`). Left: the first build and install by Nicolas.
+  blocks in `docs/IDEA_LIST.md` and a test in `tests/test_tools.py`). First built and installed by Nicolas on
+  2026-12-03 (from `6322a176`; 20 idea entries, 31 graded runs, no problems; files read by Nicolas); refreshed
+  2026-12-06 from `d3a3c4a6` (only the README's commit line changed; `BRIEF_HASH=371aad21000b`): files `nico:so_planner`
+  640 in a setgid 2750 folder, readable and not writable by so_planner (checked). Refreshed by hand after each records
+  pull request and each graded run (`vm/README.md`).
   `docs/STAGE1_RESEARCH_PLAN.md`, this roadmap and the results-log rows stay Nicolas's records.
 - [x] **A data dictionary for the blind coder:** the columns, types and availability clocks of every registered source,
   without values (the coder cannot read the data folder): `docs/agents/DATA_DICTIONARY.md` (decision 10; fifth R5 pull
@@ -586,12 +590,13 @@ those items are ticked here with where they live. The Windows-era wording is in 
   lesson L-20261206-01); proved in the first supervised cycle.
 - [x] `AGENTS.md` updated for the two roles and for so-vm (paths, Python, `so-git`, no `queue/pending`; third R5 pull
   request).
-- [~] **Reviewed memory** (decision 9; design section 8; moved here from R9 "Lessons and failure log"): the map
+- [x] **Reviewed memory** (decision 9; design section 8; moved here from R9 "Lessons and failure log"): the map
   `docs/agents/MAP.md`, the skeletons of `docs/agents/COMPONENT_CATALOG.md` and `docs/agents/CODER_LESSONS.md`, and
   the rules that every pull request ends with a "Lessons" section (third R5 pull request); the catalog's entries for
   the existing helpers (sixth R5 pull request, 2026-12-03). Usage baseline recorded by the bake-off (2026-12-06,
-  `claude/RESULT_2026-12-06_r5_bakeoff.md`, project docs; rerun later with the same plans and prompt). Left: the
-  planner's lessons file, created empty by the first brief build (`PLANNER_LESSONS.md`, decision 10).
+  `claude/RESULT_2026-12-06_r5_bakeoff.md`, project docs; rerun later with the same plans and prompt). The
+  planner's lessons file `PLANNER_LESSONS.md` (decision 10) was created empty by the first brief build (2026-12-03);
+  Nicolas adds the lessons he accepts by hand.
 - [x] The VM backup also saves the plans and the brief (`/home/so_planner/planner`, `/srv/so/plans`):
   `vm/backup/sources.txt` (fourth R5 pull request), installed on so-vm; nightly backup with the new sources checked
   2026-12-06 (`exit 0 backup and check done`).
