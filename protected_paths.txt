@@ -24,6 +24,8 @@ docs/RUNNER_DESIGN.md
 docs/DATA_SOURCES.md
 # Research briefs (2026-12-06, R6 cycle 1): written by Nicolas with Claude, copied into the planner's brief
 docs/research_briefs/**
+# How the system is audited (2026-12-05): only Nicolas changes the audit playbook
+docs/audit/**
 
 # Pipeline notebooks: Nicolas's view refresh executes copies of them against the quarantine (complete data tree)
 pipeline/**
