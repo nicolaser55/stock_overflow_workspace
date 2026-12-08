@@ -28,7 +28,7 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `dbus/so-no-resolve.conf`, `systemd/dropins/*` | `/etc/dbus-1/system.d/`, unit drop-ins | No name lookups and no tailscaled socket for the service accounts |
 | `systemd/so-queue-runner.service` | `/etc/systemd/system/` | The judge on the VM: **enabled since the switch of 2026-11-29**; `setup_vm.sh` keeps its enabled state |
 | `so_deploy.py` | (run from nico's clone) | Deploy main to the judge (port of `scripts/deploy_runner.ps1`): STOP set and no job running required, mirror and runner clone to the expected commit, judge hash before and after (typed confirmation when it changes), `refs/deployed`, service restart; STOP stays set |
-| `so_queue.py` | (run from nico's clone) | Queue one run at the deployed commit (port of `scripts/nico_queue.ps1`): HEAD = origin/main = `refs/deployed`, readiness check with the trial log, typed experiment name, `run_queue.py add` |
+| `so_queue.py` | (run from nico's clone) | Queue one run at the deployed commit (port of `scripts/nico_queue.ps1`): HEAD = origin/main = `refs/deployed` = the runner clone's HEAD, the readiness check with the trial log **run as so_runner in the runner clone with a clean environment** (sudo asks for nico's password; audit M10-03, 2026-12-08), typed experiment name, `run_queue.py add` |
 | `so_brief.py` | (run from nico's clone) | The planner's numbers-free brief (2026-12-02, roadmap R5): builds `IDEAS.md` (the idea list without its nicolas-only blocks, in the idea-entry format), `FAMILIES.md` and `FAMILY_LEDGER.csv`, `RUNS.md` (every graded run in words), the research briefs and a README into `~/brief_stage`, with a diff, a scan for result-like text and a hash; `--apply --expect-hash` installs that build in `/home/so_planner/planner/brief/`. `PLANNER_LESSONS.md` there is Nicolas's (created once, never rewritten). No STOP needed; the judge is not touched |
 | `check_imports.py` | (run from a clone) | Every third-party module of `so/`, `experiments/` and `scripts/` imports as so_runner (found from the import statements; run by `check_vm_access.sh`) |
 | `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; the research records, the runner clone's `.git`, `/etc/so` (not the agent token), and since 2026-12-02 the planner's folder (brief, lessons, plans) and the plan inbox `/srv/so/plans` (`_evidence` until 2026-12-01). Installed by `install_backup.sh` (no judge stop); a failed night emails |
@@ -72,9 +72,20 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   read it fail safe: a slow clock makes the host status look ahead of it, so the update guard refuses jobs.
 - **Approving a plan (2026-12-02, roadmap R5 decision 6).** The planner writes `~/planner/plans/P-YYYYMMDD-NN_<idea>.md`
   (format: `docs/agents/FILE_FORMATS.md`). Nicolas reads it, edits it if needed (with an "Edited by Nicolas:" line),
-  and approves it by copying it into the inbox the coder reads, as nico:
-  `install -m 640 /home/so_planner/planner/plans/P-YYYYMMDD-NN_<idea>.md /srv/so/plans/approved/`. Only nico writes
+  and approves it by copying it into the inbox the coder reads, as nico, **without its section 1** (the grades of
+  earlier runs are for Nicolas only; audit M10-01, 2026-12-08). With the plan's file name in `P` (for example
+  `P=P-20261208-01_X2.md`):
+  `awk '/^## 1\. /{s=1;next} /^## 2\. /{s=0} !s' /home/so_planner/planner/plans/$P > ~/plan_to_approve.md`, then
+  `grep -n -i -E 'grade|passed all checks|failed:|not better than buy-and-hold|gain disappears|inconsistent over time|could be luck|technical problem' ~/plan_to_approve.md`
+  must print nothing (else edit `~/plan_to_approve.md`), then `install -m 640 ~/plan_to_approve.md /srv/so/plans/approved/$P`
+  and `rm ~/plan_to_approve.md`. Only nico writes
   `/srv/so/plans/approved/` (nico:so_agent 2750, under root-owned `/srv/so/plans`); so_agent only reads it.
+- **Never run code an agent wrote as nico (audit M10-03, 2026-12-08).** nico reads the quarantine and the holdout and
+  has sudo. The queue's readiness check already runs as so_runner. To run an agent pull request's tests yourself, run
+  them as so_agent in the coder's clone, at the pull request's branch: `sudo -iu so_agent`, then
+  `cd ~/agent_workspace && git status --short && git log -1 --oneline`, then
+  `python -I tests/run_all_tests.py --experiment expNN_name` (and `--fast` for the rest), then `exit`. CI's `tests` job
+  is the other run.
 - **Refreshing the planner's brief (2026-12-02, roadmap R5).** After each records pull request and each graded run, as
   nico: `cd ~/workspace && git pull --ff-only`, then `python3 -I vm/so_brief.py` (a dry run: the build in
   `~/brief_stage`, the diff in `~/brief_stage.diff`, `BRIEF_HASH=`). Read the diff, then

@@ -37,14 +37,21 @@ in the multiple-testing N; a pass is frozen and paper-traded on data after its f
 
 Taken before any design has passed the verdict. They are not amended after a result.
 
+**Amended on 2026-12-08** (audit AUD-20261207, recommendation R-1; project document
+`claude/DECISIONS_2026-12-08_r1_method.md`), before any design reached the lower tier: points 2, 4, 5 and 7, and new
+points 10 and 11. No recorded result or verdict changes.
+
 1. **Goal.** More total return than buy-and-hold after costs. Lower risk is not the aim (Nicolas already holds SPY
    and similar ETFs long term); the 90% band stays reported only. A long-only, unlevered strategy gains only by being
    in cash on sessions that would have lost, so a realistic edge is a few points a year at most.
 2. **The multiple-testing bar stays as it is** (N with the pilot included, V frozen; no counting of "independent"
    designs). What it means: with N = 266, the frozen V and 42 scored quarters, a path needs a quarterly excess Sharpe
    ratio of about 0.58 over buy-and-hold, about 1.2 a year. A single untuned design would need about 0.5 a year on
-   this span. Published timing effects, where they hold, are around 0.3-0.5 a year. **A fail on multiple testing
-   alone is expected for a real but modest edge; it is not evidence that the edge is absent.** Each result is read by
+   this span. Published timing effects, where they hold, are around 0.3-0.5 a year. **Any edge of the size published
+   for long-only index timing is expected to fail it** (about 1.2 a year is needed at N = 274; published effects are
+   about 0.3-0.5): the full verdict is a falsification screen. The lower tier (point 4) nominates, and the holdout and
+   the live test carry the evidence (amended 2026-12-08). A fail on multiple testing alone is not evidence that an edge
+   is absent. Each result is read by
    the parts that carry information: the return at zero and at standard slippage, the constant-exposure baseline, the
    plain random-timing count (draws at or above the path, of the registered draws) and consistency.
 3. **A reported-only distance to the bar** in every report: the path's quarterly excess Sharpe ratio, the bar it was
@@ -56,16 +63,26 @@ Taken before any design has passed the verdict. They are not amended after a res
    `claude/RULE_2026-11-17_lower_tier.md`). Never called a pass; the full verdict stays the only pass; not part of the
    judge, not in the grades and not shown to agents. Nicolas reads it from `report.md` / `report.json`. A frozen design
    reaches it when all of these hold on its development run:
-   (a) every verdict part passes except multiple testing: return strictly above buy-and-hold after standard costs;
-   consistency; baselines (strictly above constant exposure and above at least 95 of the 100 registered random-timing
-   draws, `random_timing_beaten_count`); look-ahead;
+   (a) every verdict part passes except multiple testing and consistency: return strictly above buy-and-hold after
+   standard costs; baselines (strictly above constant exposure and above at least 95 of the 100 registered random-timing
+   draws, `random_timing_beaten_count`); look-ahead; and, **in place of consistency** (amended 2026-12-08, D9), the path
+   is still strictly above buy-and-hold after costs once the sessions of its best rolling 12-month window (the window,
+   among those the consistency rule uses, with the largest excess over buy-and-hold) are removed from both paths. The
+   full verdict keeps consistency;
    (b) still strictly above buy-and-hold at $0.02 slippage (`cost_sensitivity_list`) and with cash at the T-bill yield
    minus 0.5% (`cash_rate_sensitivity_dict`);
    (c) the idea is in `docs/IDEA_LIST.md` with a published mechanism and out-of-sample evidence, recorded in the
    protocol before the first run; the version is 1.0 or a `bug-fix` amendment (not `data-dependent`), and "Derived
    from:" is `none`.
+   **Computed by the code** from the next scoring judge pull request (`lower_tier_dict` in `report.json`, one line in
+   `report.md` and in Nicolas's e-mail; never in the grade, the status, `state.json` or `visible/`); part (c)'s
+   reading of the idea list stays Nicolas's. Until then he reads it by hand as above.
    Then: at most **two** such designs go to the holdout in stage 1, in the order they reach the tier (a third waits for
-   stage 2); a holdout confirmation (point 5) allows a live test whose amount, length (about 2-3 months) and stop rule
+   stage 2). **A design that reaches the tier is frozen and evaluated once on its confirming data (point 5) before
+   anyone studies what made it good**; after that Nicolas may study it. Any later design that uses an element learned
+   from it carries `Derived from: expNN (element learned from its lower-tier result)`, is labelled data-dependent and
+   cannot reach the tier itself; what the study learns stays out of agent lessons and briefs, or enters only as a
+   numbers-free note Nicolas writes (amended 2026-12-08, D6). A holdout confirmation (point 5) allows a live test whose amount, length (about 2-3 months) and stop rule
    are written per strategy before it starts. What it means: (a) needs roughly an annual information ratio of 0.5; a
    no-edge design meets the random-timing condition about 5% of the time, so over the remaining experiments one may
    reach the tier by luck, and the holdout confirms a no-edge design about half the time. The tier is a small, bounded
@@ -76,7 +93,14 @@ Taken before any design has passed the verdict. They are not amended after a res
    (b) its total return after costs (standard slippage and fees, dividends and T-bill interest on both sides) is
    strictly above buy-and-hold's; (c) it is strictly above the constant-exposure baseline's. Random timing,
    consistency and multiple testing are reported, not decisive: one year cannot support them. A design that fails is
-   dropped; there is no second evaluation of it, or of a version derived from it after the result. A design with no
+   dropped; there is no second evaluation of it, on any window, or of a version derived from it after the result. A
+   **confirmed** design may get a forward-only evaluation on sessions after its last one. **Confirming data** (amended
+   2026-12-08, D4) are the sessions after the latest of: the training cutoff of every model that designed the design
+   (`records/designing_models.csv`) or produced an input it reads; 2026-04-15 (the last date protocol-1.0 experiments
+   read); and the design's freeze date. Today that is from 2026-07-01. The window is moved to cover them when the first
+   design reaches the lower tier, not before; the mechanism is written with the refresh-and-slide procedure, before any
+   slide. The repeat rule and the two-design cap are checked by `scripts/holdout_evaluate.py` from the next scoring
+   judge pull request (D8). A design with no
    edge beats buy-and-hold in a given year about half the time, so a confirmation means "not contradicted by new
    data"; a failure is the more informative outcome. The holdout report still applies the development verdict, which
    cannot pass on one year (consistency needs 24 decisive windows); its own label (`holdout_label_dict`: confirmed,
@@ -84,10 +108,16 @@ Taken before any design has passed the verdict. They are not amended after a res
 6. **Other indices confirm; they do not search.** A design that reaches the lower tier or passes is tested frozen,
    without re-tuning, on similar indices (QQQ, IWM and others). No "any stock" support is built until a second symbol
    is actually needed; experiments come first.
-7. **End of stage 1:** after **15 experiments** or when the family budget (section 4) is spent, whichever comes first.
-   Counted from exp14 (experiment 1 of 15), hand-designed and agent experiments together. Reruns, pre-run fixes and
-   amended versions of an experiment do not count as new experiments. If nothing reaches even the lower tier, that is
-   the stage-1 result, recorded as a negative result.
+7. **End of stage 1** (amended 2026-12-08, D5; this point is the only source of the rule): after **25 supervised
+   experiments** or when the family budget (section 4) is spent, whichever comes first. Counted from exp14 (experiment
+   1 of 25), hand-designed and agent experiments together. Reruns, pre-run fixes and amended versions of an experiment
+   do not count as new experiments. Each plan states its purpose in one line, `Purpose: research` or
+   `Purpose: pipeline learning`: pipeline-learning cycles teach how the automated pipeline should work and may use any
+   eligible idea; **research ends earlier**, when the eligible ideas rated above "low" in `docs/IDEA_LIST.md` are
+   spent. A lower-tier result from a pipeline-learning cycle is read with that label. **Review point:** after exp20,
+   Nicolas decides whether research continues, with one paragraph written then (what was learned, what is left). If
+   nothing reaches even the lower tier, that is the stage-1 result, recorded as a negative result with its size
+   (point 10).
 8. **Forward data.** Nicolas keeps downloading new data into the quarantine. The development view and the holdout
    window stay frozen (no `refresh_development_view.py`) until a deliberate refresh, so results stay comparable and
    the new months stay untouched by any experiment.
@@ -100,6 +130,27 @@ Taken before any design has passed the verdict. They are not amended after a res
      the part of the verdict most likely to fail.
    - Two Claude reviews per experiment (brief and protocol; design and tests). The third is replaced by the
      readiness check and a diff showing that only the DRAFT marker changed.
+10. **Scored span and power** (2026-12-08, D3 and D7). From the next new experiment version on, a **rule design** sets
+   `FOLD_TRAIN_WINDOW_YEARS` to the smallest value its warm-up allows (the template's 1: scoring from about 2006), so
+   the 2008-09 crash is scored; a **model design** keeps the training window its protocol needs; a source that starts
+   later sets its own start. The convention "same scored span as exp14 and the frozen V" is retired (V stays the frozen
+   reference: its dispersion is not smaller than a longer path's own sampling noise). exp14-exp16 keep their sealed
+   settings. Such rows are not comparable in span with the nine baseline rows. Each protocol states, before its first
+   run, `Scored span: from <first quarter> (reason)` and `Power: at a true annual edge of 0.5 over random timing, the
+   random-timing condition alone passes with probability about P over this span`, with P about 49% over 10.5 years
+   and about 71% over 19.5 years (audit M1, an estimate). At the end of stage 1, one paragraph states the size of edge
+   the stage could have found.
+11. **The text-data stage** (decided in principle 2026-12-08, T1-T9; built only after the stage-1 research
+   concludes, except the forward collection of news, which starts now on the infra side). Its design is
+   `docs/TEXT_DATA_PIPELINE.md` in `stock_overflow_infra`. The research rules, fixed now: a model that produced an
+   input counts for the confirming data like a designing model (`records/input_models.csv`, created with the first such
+   source); rows a language model produced are in-sample before that model's training cutoff, so the registry refuses
+   them for earlier decisions unless they come from a point-in-time model vintage trained before the row's date; a model
+   never runs inside design code (scores are computed offline by a protected data-building step and registered as a
+   source); a scoring recipe (model, vintage, prompt, aggregation) is registered before any design reads it, and a new
+   recipe is a new source; a text idea's out-of-sample evidence must be for an index or the market, or its protocol
+   says why not; text designs count in the same N and face the same verdict and holdout; collected news is quarantine
+   data, and items inside a holdout window are holdout data.
 
 ---
 

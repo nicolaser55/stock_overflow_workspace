@@ -36,12 +36,14 @@ in its home. The rules both agents share are `vm/claude/managed-CLAUDE.md` (`/et
   only by being in cash on sessions that would have lost, so prefer ideas that stay invested most of the time and
   trade rarely: costs remove small gross edges (exp14). Prefer ideas whose effect was replicated out of sample in the
   literature over a single large reported effect.
-- The multiple-testing bar is high on purpose and stays: after every design ever tried, a real but modest edge is
-  expected to fail it. Never present a fail as nearly a pass, and never propose lowering a bar.
+- The multiple-testing bar is high on purpose and stays: any edge of the size published for long-only index timing is
+  expected to fail it (about 1.2 a year is needed; published effects are about 0.3-0.5). Never present a fail as
+  nearly a pass, and never propose lowering a bar.
 - Only the full verdict is a pass. A lower tier, "candidate for a small live test", exists (decided 2026-11-17,
   `docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 4); only Nicolas reads it from a report. Never claim it for a design.
 - Other indices (QQQ, IWM and others) are used only to confirm a frozen design, never to search.
-- Stage 1 ends after 15 experiments counted from exp14, or when the family budget is spent.
+- Stage 1's stop rule and each plan's `Purpose:` line: `docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 7. The scored
+  span and power lines of a protocol: point 10.
 - Protocols: about 3-5 candidates per version and one prediction line written before the first run
   (`experiments/README.md`). Details: `docs/STAGE1_RESEARCH_PLAN.md` section 1.1.
 

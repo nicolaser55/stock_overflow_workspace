@@ -56,14 +56,15 @@ Our question is narrow: **a long-only, unlevered SPY strategy must beat buy-and-
 4. **Published effects shrink.** Anomaly portfolio returns were 26% lower out of sample and 58% lower after
    publication (McLean & Pontiff, *Journal of Finance* 2016). Most market-level predictors fail out of sample (Goyal, Welch & Zafirov 2024).
    Several entries below have documented decay; they are marked.
-5. **Every variant tested raises the bar for all later ones** (multiple testing<!-- nicolas-only -->; 260 designs counted so far<!-- /nicolas-only -->). An
-   idea that the evidence already says is dead still costs budget. Those are in section 3, "considered, not
+5. **Every variant tested is counted against the multiple-testing bar** (multiple testing<!-- nicolas-only -->; 260 designs counted so far<!-- /nicolas-only -->). At
+   this count one more design barely moves the bar (audit 2026-12-08), but every variant spends the family budget and
+   makes the random-timing count harder to read. An idea that the evidence already says is dead still costs budget. Those are in section 3, "considered, not
    recommended", rather than in the list.
 6. **The bar is high.** exp13 <!-- nicolas-only -->returned +344.27% against +256.72% for buy-and-hold and <!-- /nicolas-only -->still failed: its edge was not
    consistent year to year<!-- nicolas-only -->, and its deflated Sharpe probability was 0.08 against the 0.95 needed at N = 260<!-- /nicolas-only -->. A pass
    needs a large edge that shows up in most years. Ideas that trade a few times in 20 years (C4, M1) can almost never
    clear it.
-7. **Our data overlaps many published samples.** The development data runs 2005-2024. Where a paper's sample overlaps
+7. **Our data overlaps many published samples.** The development data runs from 2005 to mid-2025. Where a paper's sample overlaps
    it (for example Gao et al. 1993-2013 for I1), our test is partly a replication on data the authors saw, not an
    independent test; the protocol must say so, and only the holdout and the live test are fully out of sample.
 8. **"Not re-checked" sources are verified before use.** The research brief of the experiment that uses an idea reads

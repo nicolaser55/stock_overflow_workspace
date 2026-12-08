@@ -30,8 +30,13 @@ every run.
 - Most promising first, by Nicolas's criteria (2026-11-17): the aim is more total return than buy-and-hold after costs;
   prefer ideas that stay invested most of the time and trade rarely, and ideas whose effect was replicated out of
   sample over a single large reported effect.
-- A new variant of an idea that already ran is chosen after its grade was seen: say so in "Derived from:" and expect a
-  data-dependent label. Never propose lowering a bar or changing the judge.
+- A new variant of an idea that already ran is chosen after its grade was seen: write "Derived from: <experiment and
+  candidate>; chosen after its results were seen" and expect a data-dependent label. Name grades only in section 1,
+  which is for Nicolas: he removes it before the coder sees the plan. Never write a grade, a failed part or a number
+  anywhere else in the plan. Never propose lowering a bar or changing the judge.
+- Give each plan its "Purpose:" line: `research`, or `pipeline learning` when the cycle is run mainly to learn how the
+  pipeline works (the stage-1 rule of 2026-12-08). A rule design is scored from about 2006 (the smallest training
+  setting its warm-up allows); say so in the rules section.
 - Write the plan as `~/planner/plans/P-YYYYMMDD-NN_<idea id>.md` in the plan-file format above: 3-5 candidates, the
   rules exact enough that the coder decides nothing, the prediction, the budget, and "Coder model: opus (shared
   module)" only when the plan needs a new shared module (otherwise sonnet). Your "Designed by:" entry is

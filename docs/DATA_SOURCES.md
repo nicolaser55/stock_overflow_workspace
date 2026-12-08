@@ -87,6 +87,15 @@ actually have been seen (a wire delay, or the time until the next decision bar).
 day uses the end of that day, not the open. The body is not revised in place; a correction is a new row with its own
 `available_ts`.
 
+**Values a model produced** (decided 2026-12-08, `docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 11; none
+registered yet). A score a language model gave a news item is a feature like any other, with two more rules. Each row
+names the model, its vintage and its training cutoff, and rows dated before that cutoff are refused for decisions (the
+model may remember what followed), unless the row comes from a point-in-time model vintage trained before the row's own
+date. The model never runs inside design code: a protected data-building step computes the scores offline with one
+registered recipe (model, vintage, prompt, how item scores become a value per decision time) and stores them; a new
+recipe is a new source. `available_ts` is the item's own `available_ts` (above), or the time the score was computed if
+that is later.
+
 **Other dividend or rate series.** `available_ts` is the time the value was public. For SPY's dividends that is the
 ex-date's open (registered above): a dividend first known on the morning of the ex-date is not available at the previous
 session's 15:59 decision. For a rate, it is the publication time. If the series is revised, use vintage storage, as for

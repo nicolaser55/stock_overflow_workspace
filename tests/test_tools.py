@@ -2176,6 +2176,13 @@ def test_vm_tools():
     assert "nothing is deployed" in so_queue.get_commit_problem_str(commit_a, commit_a, "")
     assert "not origin/main" in so_queue.get_commit_problem_str(commit_a, commit_b, commit_a)
     assert "not the deployed commit" in so_queue.get_commit_problem_str(commit_a, commit_a, commit_b)
+    # THE READINESS CHECK RUNS AS so_runner WITH A CLEAN ENVIRONMENT, NEVER AS nico (AUDIT M10-03, 2026-12-08)
+    ready_list = so_queue.get_readiness_command_list("/opt/so/venvs/main/bin/python", "experiments/exp17_x", "/srv/so/data")
+    assert ready_list[:4] == ["sudo", "-u", "so_runner", "--"] and ready_list[4:6] == ["/usr/bin/env", "-i"]
+    assert "SO_DATA_PATH=/srv/so/data" in ready_list and "PYTHONDONTWRITEBYTECODE=1" in ready_list
+    assert not [item_str for item_str in ready_list if item_str.startswith(("SO_QUARANTINE", "SO_HOLDOUT"))]
+    assert ready_list[-3:] == ["scripts/check_experiment_ready.py", "experiments/exp17_x", "--require-trial-log"]
+    assert so_queue.RUNNER_ACCOUNT_STR == "so_runner"
     # THE DEPLOY: STOP, A RUNNING JOB, THE LOCK, THEN READY
     data_str = tempfile.mkdtemp(prefix="so_vm_deploy_")
     queue_str = os.path.join(data_str, "store04_experiments", "queue")

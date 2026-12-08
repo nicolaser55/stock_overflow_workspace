@@ -41,8 +41,10 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
    rules, the complete candidate list, selection rule, baselines, stopping rule, limitations, trial budget, the
    "Derived from:" line, the "Family:" line (`Family: C, idea C1, variant 1 of 5`; a variant is a protocol version,
    at most 5 per idea) and the "Designed by:" line (every model that shaped the rules with its training cutoff, from
-   `records/designing_models.csv`; roadmap R5 decision 5, 2026-12-02), about 3-5 candidates, and the prediction line
-   of section 1 (expected direction, the part of the verdict most likely to fail). A required section may be a heading at any level
+   `records/designing_models.csv`; roadmap R5 decision 5, 2026-12-02), about 3-5 candidates, the prediction line
+   of section 1 (expected direction, the part of the verdict most likely to fail), the plan's `Purpose:` line, and the
+   `Scored span:` and `Power:` lines of section 5 (`docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 10: a rule design
+   sets `FOLD_TRAIN_WINDOW_YEARS` to the smallest value its warm-up allows, the template's 1). A required section may be a heading at any level
    (`## 3.1 Data sources` or `### 3.1 Data sources`; since B9 part 2a, 2026-12-01). The first run of a new version is
    refused unless these sections and lines exist, the last commit of the folder is a `preregister` commit, the design
    imports nothing from another experiment's folder, and `records/family_ledger.csv` holds the version's row, equal to
@@ -59,7 +61,8 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
    the idea's status come earlier, in Nicolas's selection pull request,
    before the agent starts (protected files never go in the agent's pull requests). The agent opens the pull request
    as `nicolaser55-agent` (`so-git push agent/<name>`, then `so-git pr agent/<name> "<title>" < body.md`); Nicolas runs
-   `tests/run_all_tests.py --experiment expNN`, approves and merges it (`scripts\nico_merge.ps1 -Pr <n>` on Windows)
+   `tests/run_all_tests.py --experiment expNN` **as so_agent, in the coder's clone, never as nico** (code an agent wrote
+   must not run with nico's rights; audit M10-03, 2026-12-08; the commands are in `vm/README.md`), approves and merges it (`scripts\nico_merge.ps1 -Pr <n>` on Windows)
    and deploys (on so-vm, STOP set:
    `python3 -I vm/so_deploy.py --expect-commit <merge commit>`): a queued
    job may change nothing outside `experiments/`, and a job based on `main` commits that are not deployed is rejected.
@@ -72,7 +75,8 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
    `origin/main` and the deployed commit agree and the readiness check passes with the trial log:
    `python3 -I vm/so_queue.py --experiment expNN_<name> --note "<why>"` (on so-vm).
 7. Read the result: the email (verdict `pass` or `fail`, failed parts, grade), `store04_experiments/runs/<run id>/report.md`
-   (Nicolas and so_runner), and `docs/RESULTS_LOG.md` after `scripts/append_results_log.py` and its pull request. The
+   (Nicolas and so_runner). Agent-era runs get no row in `docs/RESULTS_LOG.md` (decided 2026-12-06): do not run
+   `scripts/append_results_log.py` for them. The
    coder reads only the technical status (`visible/status/<job id>.json`), the planner only the grade.
    What a result can and cannot show, the lower tier and the holdout rule: `docs/STAGE1_RESEARCH_PLAN.md` section 1.1.
 
