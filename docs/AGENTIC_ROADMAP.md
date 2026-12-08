@@ -343,6 +343,11 @@ Built 2026-11-03 (branch `core/r4-grades-only`); decisions of Nicolas on 2026-11
   rule; other indices only confirm a frozen design; stage 1 ends after 15 experiments counted from exp14 or when the
   family budget is spent; forward data are collected without refreshing the development view; research practice
   (rare trading, 3-5 candidates per version, a prediction line, two reviews per experiment).
+  **Amended 2026-12-08** (audit AUD-20261207, R-1; `claude/DECISIONS_2026-12-08_r1_method.md`): the full verdict is a
+  falsification screen; the lower tier is to be computed by the code and replaces consistency by a best-window-removed
+  check; it is confirmed on clean data before any dissection; stage 1 now ends after 25 experiments (review after exp20)
+  with a `Purpose:` line per plan; rule designs are scored from about 2006; the text-data stage rules. The current
+  rules: `docs/STAGE1_RESEARCH_PLAN.md` section 1.1.
 - [x] **Before the second hand-designed experiment** (review 2026-11-17; none of these changes the judge hash). Done:
   PR #54, merge `c6050d0`, deployed 2026-11-17, judge hash unchanged (`5b2eb368`):
   - a readiness check (`scripts/check_experiment_ready.py`) that the agent runs before asking for a review and
@@ -631,6 +636,12 @@ blocks the first cycle; no reset before the flip.*
 - [ ] A pass is frozen (commit + tag), a forward protocol is written for it (design 11), and paper trading starts;
   the rest keeps running. Its duration is set per strategy (about 2-3 months intended): a mechanical and behavioural
   check, not proof of an edge (decided 2026-11-04).
+
+- [x] **Audit AUD-20261207** (2026-12-07/08, project document `claude/AUDIT_AUD-20261207_IMPROVEMENT_REPORT.md`): all
+  seven strategic recommendations R-1 to R-7 adopted by Nicolas on 2026-12-08. R-1's rules are in the stage-1 plan
+  (section 1.1); the readiness check runs as so_runner (M10-03); plans reach the coder without grades (M10-01).
+- [ ] The rest of the audit's work, in the report's order (section 9): the non-scoring judge pull request (PR-J1), the
+  scoring one (PR-J2: `lower_tier_dict`, the random-timing draws), R-2 to R-5 and R-7, then R-6 with R7.
 
 **Done when** several cycles ran with no integrity problem.
 

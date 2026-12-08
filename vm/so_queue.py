@@ -14,7 +14,10 @@ judge; a job on an older commit runs the older copy of the design (finding A1). 
      rewrite state.json, so its "deployed_commit" can be old; it is shown for information);
   3. experiments/<experiment>/design.py exists;
   4. scripts/check_experiment_ready.py passes with --require-trial-log (the runner's pre-registration check, with the
-     trial log, before the job exists);
+     trial log, before the job exists). Since 2026-12-08 (audit AUD-20261207, M10-03) it runs as so_runner, in the
+     runner clone (whose HEAD must be the deployed commit, so it holds the same files), with a clean environment:
+     the check imports the design's design.py and config.py, code the coder writes, and that code must never run
+     with nico's rights (nico can read the quarantine and the holdout, and has sudo). sudo asks for nico's password;
   5. you type the experiment name: queueing is the moment N is spent (the HAND lines of the check must be done).
 Then it runs run_queue.py add experiments/<experiment> --commit <HEAD> --note <note> with the runner's Python (-I) and checks
 that the job's commit is HEAD. With STOP set the job waits in pending/ until you remove STOP. Standard library only.
@@ -33,6 +36,8 @@ DATA_STR = "/srv/so/data"
 RUNNER_WORKSPACE_STR = "/srv/so/runner_workspace"
 PYTHON_STR = "/opt/so/venvs/main/bin/python"
 NICO_ACCOUNT_STR = "nico"
+RUNNER_ACCOUNT_STR = "so_runner"
+RUNNER_HOME_STR = "/home/so_runner"
 DEPLOYED_REF_STR = "refs/deployed"
 EXPERIMENT_PATTERN = re.compile(r"^exp\d+_[A-Za-z0-9_]+$")
 COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
@@ -81,6 +86,27 @@ def get_commit_problem_str(head_str_in, origin_main_str_in, deployed_str_in):
         return (f"HEAD is not the deployed commit. Deploy origin/main first (STOP set, no job running): "
                 f"python3 -I vm/so_deploy.py --expect-commit {origin_main_str_in}")
     return ""
+
+
+# FUNCTION: THE READINESS CHECK'S COMMAND: AS so_runner, IN A CLEAN ENVIRONMENT (AUDIT M10-03)
+def get_readiness_command_list(python_str_in, folder_str_in, data_str_in):
+    """
+    The command runs in the runner clone (cwd RUNNER_WORKSPACE_STR). sudo starts it as so_runner, which the OS keeps
+    out of the quarantine, the holdout and sudo; env -i drops nico's environment, so only the variables named here
+    reach the design code the check imports. No bytecode is written into the runner clone.
+
+    Args:
+        python_str_in (str): The runner's Python
+        folder_str_in (str): experiments/<experiment>
+        data_str_in (str): The data root
+
+    Returns:
+        list[str]: The command
+    """
+    # sudo, THEN env -i WITH THE FEW VARIABLES THE CHECK NEEDS
+    return ["sudo", "-u", RUNNER_ACCOUNT_STR, "--", "/usr/bin/env", "-i", f"HOME={RUNNER_HOME_STR}", "PATH=/usr/bin:/bin",
+            "LANG=C.UTF-8", f"SO_DATA_PATH={data_str_in}", "PYTHONDONTWRITEBYTECODE=1",
+            python_str_in, "-I", "scripts/check_experiment_ready.py", folder_str_in, "--require-trial-log"]
 
 
 # FUNCTION: RUN A COMMAND IN THE CLONE
@@ -166,15 +192,22 @@ def queue(experiment_str_in, note_str_in, workspace_str_in, data_str_in, python_
     problem_str = get_commit_problem_str(head_str, origin_main_str, deployed_str)
     if problem_str:
         raise QueueStop(problem_str)
+    # THE RUNNER CLONE, WHERE THE READINESS CHECK RUNS, MUST BE AT THE DEPLOYED COMMIT TOO
+    runner_head_str = get_line_str(["git", "-c", f"safe.directory={RUNNER_WORKSPACE_STR}", "-C", RUNNER_WORKSPACE_STR,
+                                    "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], "/")
+    if runner_head_str != deployed_str:
+        raise QueueStop(f"the runner clone's HEAD ({runner_head_str[:8] or 'unreadable'}) is not the deployed commit. "
+                        f"Deploy again (STOP set, no job running): python3 -I vm/so_deploy.py --expect-commit {deployed_str}")
     # 3. THE DESIGN FOLDER
     folder_str = f"experiments/{experiment_str_in}"
     if not os.path.isfile(os.path.join(workspace_str_in, folder_str, "design.py")):
         raise QueueStop(f"{folder_str}/design.py does not exist at {head_str[:8]}")
-    # 4. THE READINESS CHECK WITH THE TRIAL LOG
+    # 4. THE READINESS CHECK WITH THE TRIAL LOG, AS so_runner IN THE RUNNER CLONE (AUDIT M10-03)
     environment_dict = dict(os.environ, SO_DATA_PATH=data_str_in)
-    print("\nreadiness check (scripts/check_experiment_ready.py --require-trial-log):", flush=True)
-    ready_int = subprocess.run([python_str_in, "-I", "scripts/check_experiment_ready.py", folder_str, "--require-trial-log"],
-                               cwd=workspace_str_in, env=environment_dict).returncode
+    print(f"\nreadiness check as {RUNNER_ACCOUNT_STR} in {RUNNER_WORKSPACE_STR} "
+          f"(scripts/check_experiment_ready.py --require-trial-log; sudo may ask for your password):", flush=True)
+    ready_int = subprocess.run(get_readiness_command_list(python_str_in, folder_str, data_str_in),
+                               cwd=RUNNER_WORKSPACE_STR).returncode
     if ready_int != 0:
         raise QueueStop(f"the readiness check failed (exit {ready_int}). Nothing queued")
     # 5. THE DELIBERATE ACT: N IS SPENT WHEN THE JOB RUNS

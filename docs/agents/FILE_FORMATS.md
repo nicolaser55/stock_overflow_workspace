@@ -36,13 +36,16 @@ Plan: P-YYYYMMDD-NN
 Date: YYYY-MM-DD
 Idea: <id> (key <family>:<mechanism>)
 Family: <letter>, idea <id>, variant <k> of 5
-Derived from: none | <experiment and candidate, and how it was chosen>
+Purpose: research | pipeline learning
+Derived from: none | <experiment and candidate>[; chosen after its results were seen]
 Designed by: planner <model id> (trained to YYYY-MM)[, chat <model id> (trained to YYYY-MM)][, Nicolas]
 Coder model: sonnet | opus (shared module)
 Edited by Nicolas: <only when he changed the plan before approving it: what and why>
 
 ## 1. Why this idea now
 Its status and promise, the family budget left, and the earlier runs of the family by run id and grade (words only).
+This section is for Nicolas only: he removes it from the copy he approves, so the coder never reads a grade (audit
+M10-01, 2026-12-08). Grades appear nowhere else in the plan.
 
 ## 2. Research brief
 The brief's path; the coder copies it unchanged into the experiment folder as RESEARCH_BRIEF.md.
@@ -72,7 +75,8 @@ Variant k of 5 for the idea, versions left for the experiment (at most 3), ideas
 Anything the coder must not decide alone for this plan.
 ```
 
-The protocol (`PROTOCOL.md`) copies the plan's "Family:", "Derived from:" and "Designed by:" lines; the coder adds its
+The protocol (`PROTOCOL.md`) copies the plan's "Family:", "Purpose:", "Derived from:" and "Designed by:" lines
+("Derived from:" names the experiment and candidate only, never a grade or a failed part); the coder adds its
 own entry to "Designed by:" (`coder <model id> (trained to YYYY-MM)`).
 
 ## 3. The "Designed by:" line (PROTOCOL.md)

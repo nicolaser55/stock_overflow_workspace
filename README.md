@@ -60,7 +60,6 @@ Environment variables: `SO_DATA_PATH` (the data root, required). Nicolas only: `
 | Queue a run at the current (pushed, clean) commit (low level; the wrapper above checks the commit) | `scripts\run_queue.py add experiments\<exp> --note "<why>"` |
 | Queue state / retry a failed job | `scripts\run_queue.py status`, `scripts\run_queue.py retry <job id>` |
 | Run the queue (so_runner on so-vm; the service `so-queue-runner.service`) | `scripts/run_queue.py watch` (or `run` for one pass) |
-| Append finished runs to `docs/RESULTS_LOG.md` (Nicolas; then a pull request) | `scripts\append_results_log.py` |
 | Reset the development records, keeping the count of designs tried (Nicolas, development phase only) | `scripts\reset_records.py --backup-folder <folder> [--confirm]` |
 | One development run by hand (so_runner, or Nicolas) | `scripts\run_development.py experiments\<exp> --note "<why>"` |
 | Set up so-vm: accounts, folders, egress, runner service (Nicolas, on so-vm) | `sudo bash vm/setup_vm.sh …` (STOP set and the runner stopped first on a rerun; `vm/README.md`); the VM's NAS backup: `vm/backup/install_backup.sh` |
@@ -74,7 +73,8 @@ Nicolas adds jobs (`vm/so_queue.py`; the coder `so_agent` cannot reach `queue/pe
 account (`so_runner`) runs each job at its commit in a temporary worktree and alone writes results. A run writes `store04_experiments/runs/<run id>/` (report.md, report.json, lookahead.json,
 manifest.json, and per candidate the decisions and scores; the large pickles are deleted once the manifest exists),
 appends its rows to the trial log (`store04_experiments/trial_log.csv`), and the queue appends one row per attempt to
-`store04_experiments/run_index.csv`. `docs/RESULTS_LOG.md` gets the finished runs through `scripts/append_results_log.py`.
+`store04_experiments/run_index.csv`. Since 2026-12-06 agent-era runs get no row in `docs/RESULTS_LOG.md` (do not run
+`scripts/append_results_log.py` for them; audit M6-04).
 Agents see only `store04_experiments/visible/`: a grade per run (`grades/`, no numbers), a technical status per job
 (`status/`, numbers scrubbed) and `state.json` (identifiers only); roadmap R4.
 A run refuses uncommitted changes in `so/` or its experiment folder, and a version that breaks pre-registration.
@@ -97,7 +97,7 @@ The nine experiments (exp01-exp07, exp12, exp13) were rerun as the final stage-1
 `docs/STAGE1_RESEARCH_PLAN.md` section 2), and were rerun unchanged under R4e/R4f on 2026-11-15 as the reference
 baseline. The first hand-designed experiment, exp14 (idea I1), ran on 2026-11-16 and failed. Next: the fixes the
 2026-11-17 review listed before the second experiment and the lower-tier rule (roadmap), then the remaining
-hand-designed experiments, then the agents. Stage 1 ends after 15 experiments counted from exp14, or when the family
-budget is spent. The verdict's label is `pass` or `fail` since 2026-11-14 (earlier rows say "email-worthy" /
+hand-designed experiments, then the agents. Stage 1's stop rule: `docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 7 (amended
+2026-12-08). The verdict's label is `pass` or `fail` since 2026-11-14 (earlier rows say "email-worthy" /
 "not email-worthy"). The holdout window is registered and has not been evaluated; the development view stays frozen
 while new data are downloaded.

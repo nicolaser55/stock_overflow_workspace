@@ -455,8 +455,10 @@ committed (section 8 rule 4). The slice is labelled "shaped after the cutoff", n
 "Designed by:" line (he has seen the market after D) or when a research brief written with web search after D
 proposed rules or candidates.
 
-Expected outcome, stated in advance: as search reaches hundreds of designs the multiple-testing bar rises steeply, and
-the likeliest honest result is many well-documented negatives. That is a valid thesis result.
+Expected outcome, stated in advance: the multiple-testing bar is already about 1.2 a year at a few hundred designs
+and grows only slowly after that (audit AUD-20261207, M1-06), far above published long-only timing effects; the
+likeliest honest result is many well-documented negatives, with a lower-tier nomination confirmed or rejected on new
+data. That is a valid thesis result.
 
 ---
 
