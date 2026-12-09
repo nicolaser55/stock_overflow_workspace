@@ -6,6 +6,17 @@ from so.core.data_quality import check_var_type
 # IMPORT PATHS (THE CACHE GUARD APPLIES ONLY TO THE WORK ZONE AND THE GOLD ZONE)
 from so import paths
 
+"""
+Local CSV File And Pipeline Cache Management
+
+Reads, writes, and enumerates daily CSV files in the local data zones, and generates per-date cached outputs for
+pipeline steps (`read_csv_file_from_path`, `write_csv_file_to_path`, `read_date_range_csv_files_from_path`).
+Inputs are DataFrames, file or folder paths, and optional date bounds; outputs are combined DataFrames, file path lists,
+or atomically replaced CSV files written through `<path>.tmp`.
+Reads from the work and gold zones must respect the registered holdout boundary (`enforce_holdout_bool_in=True` by
+default), and cached CSV writes must never leave partial files on disk.
+"""
+
 # DEFINE STORAGE NAME STR
 STORAGE_NAME_STR = "Local File Storage"
 

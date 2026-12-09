@@ -1,5 +1,16 @@
 import pandas as pd
 
+"""
+Data Quality Helpers
+
+Provides lightweight runtime validation helpers (`check_var_type`, `pdf_is_empty`, `validate_all_pdf_cols`) used by
+file loaders and feature builders across `so.core` and `so.features`.
+Inputs are arbitrary Python values, pandas DataFrames, and required column name lists; outputs are booleans indicating
+whether the type, non-emptiness, and schema checks pass (with optional console alerts).
+Callers must check the boolean return value before using the DataFrame, because these helpers return `False` rather
+than raising exceptions.
+"""
+
 # FUNCTION: CHECK VARIABLE TYPE
 def check_var_type(var_in, var_type_in, alert_in=True):
     """
