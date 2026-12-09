@@ -2707,6 +2707,75 @@ def test_atomic_csv_cache_write():
     passed("write_csv_file_to_path writes atomically via .tmp and regenerates unparseable files in mode I")
 
 
+# FUNCTION: ACCOUNT CHECK OF scripts/check_experiment_ready.py (OS EFFECTIVE USER AND so_runner)
+def test_check_experiment_ready_account():
+    """
+    check_experiment_ready.get_account_str() reads the effective OS user on POSIX (ignoring a cleared or spoofed
+    USER/USERNAME), accepts so_runner, nico and so_agent for the folder check, refuses so_planner with exit 2 and a
+    message naming the allowed accounts, and falls back to USER when pwd.getpwuid raises.
+
+    Returns:
+        None
+    """
+    # PATCHED OS EFFECTIVE USER AND ENVIRONMENT (WORKS ON BOTH POSIX AND WINDOWS)
+    import contextlib
+    import io
+    import types
+    from unittest.mock import patch
+    import check_experiment_ready
+    base_env_dict = {key_str: val_str for key_str, val_str in os.environ.items() if key_str not in ("USER", "USERNAME")}
+    # ACCEPTED ACCOUNTS WITH USER/USERNAME REMOVED FROM THE ENVIRONMENT
+    for account_str in ("so_runner", "nico", "so_agent"):
+        fake_pwd = types.SimpleNamespace(getpwuid=lambda uid_int, name_str=account_str: types.SimpleNamespace(pw_name=name_str))
+        called_list = []
+        with patch.dict(os.environ, base_env_dict, clear=True), \
+             patch.object(os, "geteuid", return_value=1001, create=True), \
+             patch.dict(sys.modules, {"pwd": fake_pwd}), \
+             patch.object(check_experiment_ready, "run_folder_check_report",
+                          side_effect=lambda *args: (called_list.append(args), check_experiment_ready.ReadyReport())[1]):
+            assert check_experiment_ready.get_account_str() == account_str
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    check_experiment_ready.main(["experiments/exp99_dummy"])
+                assert False, f"expected SystemExit for {account_str}"
+            except SystemExit as exit_err:
+                assert exit_err.code == 0, f"{account_str}: expected exit 0, got {exit_err.code}: {buf.getvalue()}"
+            assert len(called_list) == 1, f"{account_str}: folder check was not called"
+    # REFUSED ACCOUNT: OS USER so_planner WITH USER=nico IN ENVIRONMENT
+    planner_pwd = types.SimpleNamespace(getpwuid=lambda uid_int: types.SimpleNamespace(pw_name="so_planner"))
+    spoofed_env_dict = dict(base_env_dict, USER="nico")
+    called_list = []
+    with patch.dict(os.environ, spoofed_env_dict, clear=True), \
+         patch.object(os, "geteuid", return_value=1002, create=True), \
+         patch.dict(sys.modules, {"pwd": planner_pwd}), \
+         patch.object(check_experiment_ready, "run_folder_check_report",
+                      side_effect=lambda *args: (called_list.append(args), check_experiment_ready.ReadyReport())[1]):
+        assert check_experiment_ready.get_account_str() == "so_planner"
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                check_experiment_ready.main(["experiments/exp99_dummy"])
+            assert False, "expected SystemExit for so_planner"
+        except SystemExit as exit_err:
+            assert exit_err.code == 2, f"expected exit 2, got {exit_err.code}"
+        out_str = buf.getvalue()
+        assert called_list == [], "refused account must not run folder check"
+        assert "so_planner" in out_str, out_str
+        for allowed_str in ("so_agent", "nico", "so_runner"):
+            assert allowed_str in out_str, f"missing {allowed_str} in {out_str}"
+    # FALLBACK TO USER WHEN pwd.getpwuid RAISES
+    def raise_getpwuid(uid_int):
+        raise KeyError(uid_int)
+    broken_pwd = types.SimpleNamespace(getpwuid=raise_getpwuid)
+    with patch.dict(os.environ, spoofed_env_dict, clear=True), \
+         patch.object(os, "geteuid", return_value=9999, create=True), \
+         patch.dict(sys.modules, {"pwd": broken_pwd}):
+        assert check_experiment_ready.get_account_str() == "nico"
+    passed("check_experiment_ready account check: OS effective user accepted for so_runner/nico/so_agent without USER, "
+           "refuses so_planner even with USER=nico (exit 2), falls back to USER when pwd.getpwuid raises")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2746,4 +2815,5 @@ if __name__ == "__main__":
     test_queue_post_run_error_and_manifest_resume()
     test_write_json_atomic()
     test_atomic_csv_cache_write()
+    test_check_experiment_ready_account()
     print("\nAll tool tests passed ✅")
