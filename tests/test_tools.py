@@ -2556,6 +2556,60 @@ def test_append_results_log_phase_guard():
     passed("append_results_log refuses in agents/missing/unknown phase (exit 1, log unchanged) and appends in development")
 
 
+# FUNCTION: POST-RUN ERROR FILES AS FAILED; RESUME WITH MANIFEST FILES WITHOUT RERUN (M12-03)
+def test_queue_post_run_error_and_manifest_resume():
+    """
+    A raising post-run step leaves no claim in running/ and writes a failed record with a scrubbed post-run reason.
+    A claim in running/ whose run folder already has manifest.json is filed without calling the run function.
+
+    Returns:
+        None
+    """
+    # TEMPORARY QUEUE FOR BOTH CASES
+    zone_str = tempfile.mkdtemp(prefix="so_postrun_", dir=os.environ["SO_DATA_PATH"])
+    path_dict = run_queue.get_queue_path_dict(zone_str)
+    run_queue.make_runner_folder_list(path_dict)
+    sent_list = []
+
+    def send_func(path_dict_in, run_id_str_in, subject_str_in, body_str_in):
+        sent_list.append(subject_str_in)
+        return {"sent_bool": True, "detail": "fake"}
+
+    # CASE 1: POST-RUN STEP RAISES -> FILED AS FAILED, NO CLAIM LEFT IN running/
+    first_dict = run_queue.add_job_dict(path_dict, DESIGN_STR, "postrun", git_func_in=CLEAN_GIT_FUNC)
+    original_email_func = run_queue.get_finished_run_email_tuple
+    def broken_email_func(*args_in, **kwarg_dict_in):
+        raise RuntimeError("email format crash 98765")
+    run_queue.get_finished_run_email_tuple = broken_email_func
+    try:
+        result_list = run_fake_queue_list(path_dict, get_fake_run_func(path_dict, False), send_func)
+    finally:
+        run_queue.get_finished_run_email_tuple = original_email_func
+    assert len(result_list) == 1 and result_list[0]["status"] == "failed", result_list
+    assert result_list[0]["reason"] == "post-run error: RuntimeError", result_list[0]
+    assert not os.listdir(path_dict["running"]), os.listdir(path_dict["running"])
+    failed_file_str = os.path.join(path_dict["failed"], f"{first_dict['job_id']}.json")
+    assert os.path.isfile(failed_file_str)
+    filed_failed_dict = run_queue.read_json(failed_file_str)
+    assert filed_failed_dict["status"] == "failed" and filed_failed_dict["reason"] == "post-run error: RuntimeError"
+    # CASE 2: CLAIM IN running/ WHOSE RUN FOLDER ALREADY HAS manifest.json -> FILED WITHOUT CALLING run_func
+    second_dict = run_queue.add_job_dict(path_dict, DESIGN_STR, "manifest_resume", git_func_in=CLEAN_GIT_FUNC)
+    claimed_dict = run_queue.claim_job_dict(path_dict, second_dict, lambda: FAKE_JUDGE_STR)
+    run_folder_str = os.path.join(path_dict["runs"], claimed_dict["run_id"])
+    os.makedirs(run_folder_str, exist_ok=True)
+    run_queue.write_json_atomic(os.path.join(run_folder_str, "manifest.json"), {
+        "run_id": claimed_dict["run_id"], "verdict": {"label": "fail", "look_ahead": "pass"}})
+    called_list = []
+    def should_not_run_func(job_dict_in, run_id_str_in, log_path_str_in):
+        called_list.append(run_id_str_in)
+        return {"return_code": 0, "log_line_list": [], "timed_out_bool": False}
+    run_fake_queue_list(path_dict, should_not_run_func, send_func)
+    assert called_list == [], f"run_func should not be called when manifest.json exists: {called_list}"
+    assert not os.listdir(path_dict["running"]), os.listdir(path_dict["running"])
+    assert os.path.isfile(os.path.join(path_dict["done"], f"{second_dict['job_id']}.json"))
+    passed("queue post-run error files as failed with claim removed; resume with manifest.json files without rerunning")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2592,4 +2646,5 @@ if __name__ == "__main__":
     test_planner_brief()
     test_frozen_helpers()
     test_append_results_log_phase_guard()
+    test_queue_post_run_error_and_manifest_resume()
     print("\nAll tool tests passed ✅")
