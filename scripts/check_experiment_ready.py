@@ -81,13 +81,14 @@ last reset. so_agent cannot read it: those parts are reported as SKIPPED, never 
 on the records in the repository only. Nicolas's queue tool (vm/so_queue.py) passes --require-trial-log, so
 a missing or unreadable trial log is a FAIL there.
 
-Accounts: the folder check runs only as so_agent or nico (it executes the design's import-time code, behind the same
-guard as a run). --lint-unregistered reads files only and runs from any account, including CI. Exit code 1 when any
-line is FAIL, 2 on a wrong account or wrong arguments, 0 otherwise.
+Accounts: the folder check runs only as so_agent, nico or so_runner (it executes the design's import-time code, behind
+the same guard as a run): so_runner runs it for the queue (vm/so_queue.py, M10-03), so_agent before a review; nico is
+still listed for compatibility. --lint-unregistered reads files only and runs from any account, including CI. Exit code
+1 when any line is FAIL, 2 on a wrong account or wrong arguments, 0 otherwise.
 """
 
-# THE ACCOUNTS THAT MAY RUN THE FOLDER CHECK (THE AGENT BEFORE A REVIEW, NICOLAS BEFORE QUEUEING)
-ALLOWED_ACCOUNT_LIST = ["so_agent", "nico"]
+# THE ACCOUNTS THAT MAY RUN THE FOLDER CHECK (so_runner FOR THE QUEUE, so_agent BEFORE A REVIEW, nico FOR COMPATIBILITY)
+ALLOWED_ACCOUNT_LIST = ["so_agent", "nico", "so_runner"]
 # THE LINE MARKS
 PASS_STR, FAIL_STR, PENDING_STR, SKIPPED_STR, HAND_STR, INFO_STR = "PASS", "FAIL", "PENDING", "SKIPPED", "HAND", "INFO"
 # THE DRAFT MARKER A PREREGISTERED PROTOCOL MAY NOT HOLD
@@ -112,11 +113,19 @@ DESIGNED_BY_ENTRY_PATTERN = re.compile(r"^(planner|coder|chat)\s+([a-z0-9][a-z0-
 # FUNCTION: THE ACCOUNT RUNNING THIS PROCESS
 def get_account_str():
     """
+    On POSIX returns the name of the effective user from the OS (not the environment, which env -i clears when
+    vm/so_queue.py runs as so_runner); falls back to USERNAME / USER on any error (e.g. Windows, where pwd/geteuid are
+    absent). Unlike scripts/run_queue.py get_user_str, this no longer reads the environment first.
+
     Returns:
-        str: USERNAME (Windows), else USER, lower case
+        str: Effective account name, lower case ("" if unknown)
     """
-    # THE SAME SOURCE AS scripts/run_queue.py get_user_str
-    return (os.environ.get("USERNAME") or os.environ.get("USER") or "").strip().lower()
+    # EFFECTIVE USER FROM THE OS ON POSIX; FALL BACK TO USERNAME / USER ON ANY ERROR
+    try:
+        import pwd
+        return pwd.getpwuid(os.geteuid()).pw_name.strip().lower()
+    except Exception:
+        return (os.environ.get("USERNAME") or os.environ.get("USER") or "").strip().lower()
 
 
 # FUNCTION: RUN GIT IN THIS WORKSPACE
@@ -693,8 +702,15 @@ def run_unregistered_lint_report(workspace_path_in=WORKSPACE_PATH):
     return report
 
 
-# PARSE THE COMMAND
-if __name__ == "__main__":
+# FUNCTION: CLI ENTRY POINT FOR THE READINESS CHECK
+def main(argv_list_in=None):
+    """
+    Args:
+        argv_list_in (list[str] | None): Command-line arguments (None = sys.argv[1:])
+
+    Returns:
+        None: Exits via sys.exit (0 ok, 1 FAIL, 2 wrong account or arguments)
+    """
     # DEFINE THE ARGUMENTS
     parser = argparse.ArgumentParser(description="Readiness check of an experiment folder before review and queueing "
                                                  "(calls the runner's own checks; decides nothing).")
@@ -705,7 +721,7 @@ if __name__ == "__main__":
     parser.add_argument("--reviewed", default=None, help="Commit of the second review: print the changes since")
     parser.add_argument("--lint-unregistered", action="store_true",
                         help="Lint PROTOCOL.md of every version not in registered_versions.csv (CI; any account)")
-    arg_dict = parser.parse_args()
+    arg_dict = parser.parse_args(argv_list_in)
     # ONE MODE AT A TIME
     if arg_dict.lint_unregistered:
         if arg_dict.folder:
@@ -730,3 +746,8 @@ if __name__ == "__main__":
           f"{final_report.get_count_int(PASS_STR)} PASS", flush=True)
     print("NOT READY" if fail_int else "no failure found (SKIPPED and HAND lines still need their check)", flush=True)
     sys.exit(1 if fail_int else 0)
+
+
+# PARSE THE COMMAND
+if __name__ == "__main__":
+    main()
