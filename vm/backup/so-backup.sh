@@ -12,8 +12,8 @@
 #   so-backup snapshots      lists the snapshots
 #   so-backup restore-test --records  restores every file under the paths listed in /etc/so/backup/records.txt from
 #                            the latest snapshot into a root-only temporary folder and checks each against the live
-#                            file (identical, grown, changed, gone, not restored); fails only on not restored
-#                            (2026-12-09, audit M12-04)
+#                            file (identical, grown, changed, gone, not restored); fails on not restored or on a path
+#                            with files live but none in the snapshot; an empty folder passes (2026-12-09, M12-04, PR-V2)
 #   so-backup restore-test [n]  restores n (default 30) random files of the latest snapshot into a root-only temporary
 #                            folder and compares their SHA-256 with the live files (counts only; files changed since the
 #                            snapshot are counted apart); the folder is removed afterwards
@@ -154,13 +154,22 @@ for i in range(len(rec_list)):
                 rec_counts[$idx_str]=$((rec_counts[$idx_str] + 1))
             done
             for ((i = 0; i < ${#RECORD_LIST[@]}; i++)); do
-                [ "${rec_counts[$i]}" -gt 0 ] || die "record path has no files in latest snapshot: ${RECORD_LIST[$i]}"
+                if [ "${rec_counts[$i]}" -eq 0 ]; then
+                    rec_path_str="${RECORD_LIST[$i]}"
+                    if [ -f "$rec_path_str" ] || [ -n "$(find "$rec_path_str" -type f -print -quit 2>/dev/null)" ]; then
+                        die "record path has files live but none in the latest snapshot: $rec_path_str"
+                    fi
+                fi
             done
             include_list=()
             for rec_path_str in "${RECORD_LIST[@]}"; do include_list+=(--include "$rec_path_str"); done
             restic_run restore latest --target "$test_dir" "${include_list[@]}" >/dev/null || die "restic restore failed"
             tot_files_int=0; tot_same_int=0; tot_grown_int=0; tot_changed_int=0; tot_gone_int=0; tot_missing_int=0
             for ((i = 0; i < ${#RECORD_LIST[@]}; i++)); do
+                if [ "${rec_counts[$i]}" -eq 0 ]; then
+                    echo "  ${RECORD_LIST[$i]}: 0 files (empty)"
+                    continue
+                fi
                 p_same=0; p_grown=0; p_changed=0; p_gone=0; p_missing=0
                 for entry_str in "${match_list[@]}"; do
                     [ "${entry_str%%$'\t'*}" = "$i" ] || continue
