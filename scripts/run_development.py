@@ -46,9 +46,10 @@ def load_design_module(design_folder_str_in):
     design_module = importlib.util.module_from_spec(design_spec)
     with design_code_guard():
         design_spec.loader.exec_module(design_module)
-    # COPY MISSING CONSTANTS FROM config.py
+    # COPY MISSING CONSTANTS FROM config.py (PREFLIGHT BEFORE EXECUTING, M4-03)
     config_path_str = os.path.join(design_folder_str_in, "config.py")
     if os.path.isfile(config_path_str):
+        check_design_file(config_path_str)
         config_spec = importlib.util.spec_from_file_location("development_design_config", config_path_str)
         config_module = importlib.util.module_from_spec(config_spec)
         with design_code_guard():
