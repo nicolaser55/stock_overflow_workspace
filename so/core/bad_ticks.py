@@ -1,6 +1,8 @@
 """
 Bad Ticks In The Raw Minute Bars: the detection rule (pipeline step 00) and the one-off correction (2026-10-04)
 
+Not run since 2026-11-29: raw data has one writer (the ingest) and is used as it is. Kept for the record.
+
 The correction was applied once on 2026-10-04 (62 cells, records/bad_tick_corrections.csv). Run it again only when new
 raw data arrives and step 00 reports bad ticks:
 
