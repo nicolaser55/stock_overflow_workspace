@@ -30,12 +30,13 @@ the window is opened. It replaces the per-fold 3-month test windows and the fixe
 
 Once opened, the window is frozen: new downloads do not move it. Sessions after its end are forward data. slide
 moves the window to the latest 12 months with no 6-month minimum and no typed confirmation; roll stays the
-non-overlapping successor. A design hash is evaluated once, then only the sessions after its latest reported_end
-when the active window ends later and at least HOLDOUT_MIN_FORWARD_SESSIONS new sessions exist. At most
-HOLDOUT_EVALUATION_BUDGET ledger rows, any status, may have a window that overlaps the active window. Only
-scripts/holdout_evaluate.py, run by Nicolas, may read the window, and it reads that window from the quarantine root
-(SO_QUARANTINE_PATH), not from the development view. Development code stops at get_development_end_date (the session
-an embargo before the window start) and reads only SO_DATA_PATH.
+non-overlapping successor. A design not confirmed on the holdout is never evaluated again; a confirmed design may get
+forward-only sessions after its latest reported_end when the active window ends later and at least
+HOLDOUT_MIN_FORWARD_SESSIONS new sessions exist. At most HOLDOUT_STAGE1_DESIGN_CAP distinct designs go to the holdout
+in stage 1 (D8). At most HOLDOUT_EVALUATION_BUDGET ledger rows, any status, may have a window that overlaps the active
+window. Only scripts/holdout_evaluate.py, run by Nicolas, may read the window, and it reads that window from the
+quarantine root (SO_QUARANTINE_PATH), not from the development view. Development code stops at get_development_end_date
+(the session an embargo before the window start) and reads only SO_DATA_PATH.
 
 records/holdout_windows.csv (window dates) is versioned. Every holdout result (the evaluation ledger
 holdout_evaluations.csv, daily paths, run folders) is written only under SO_HOLDOUT_PATH, which has no default and which
@@ -53,7 +54,8 @@ EVALUATION_COLUMN_LIST = ["window_id", "design_id", "experiment_name", "design_h
                           "comparable_pass", "baselines_beaten", "baseline_returns", "carried_weight", "holdout_candidates", "sources_read",
                           "retrain_frequency", "train_window_candidates", "holdout_refit_count", "average_share_purged",
                           "turnover", "candidate_switches",
-                          "unread_start", "unread_session_count", "unread_total_return", "unread_buy_hold_total_return"]
+                          "unread_start", "unread_session_count", "unread_total_return", "unread_buy_hold_total_return",
+                          "label"]
 # DEFINE THE MESSAGE WHEN NO WINDOW IS REGISTERED
 NO_WINDOW_MESSAGE_STR = "no holdout window registered: Nicolas must run scripts/holdout_window.py open"
 # DEFINE THE RUNNER FLAG (SET INSIDE run_holdout_dict, AND WHILE THE QUARANTINE WINDOW-END LOAD IS IN PROGRESS)
@@ -496,6 +498,132 @@ def check_development_view():
         raise ValueError(VIEW_STALE_MESSAGE_STR)
     return True
 
+
+# FUNCTION: SHA-256 HEX DIGEST OF ONE FILE, READ IN CHUNKS
+def get_file_sha256_str(file_path_str_in, chunk_bytes_int_in=1048576):
+    """
+    Args:
+        file_path_str_in (str): File to hash
+        chunk_bytes_int_in (int): Chunk size in bytes
+
+    Returns:
+        str: Lowercase hex SHA-256 digest
+    """
+    # STREAM IN CHUNKS SO LARGE FILES STAY SMALL IN MEMORY
+    hasher = hashlib.sha256()
+    with open(file_path_str_in, "rb") as raw_file:
+        while True:
+            chunk_bytes = raw_file.read(int(chunk_bytes_int_in))
+            if not chunk_bytes:
+                break
+            hasher.update(chunk_bytes)
+    return hasher.hexdigest()
+
+
+# FUNCTION: VERIFY THE DEVELOPMENT VIEW AGAINST VIEW.json AND view_manifest.json (AUDIT M5-04)
+def check_view_manifest_dict(root_str_in=None):
+    """
+    Checks VIEW.json's manifest_sha256 against view_manifest.json and verifies every manifest record: copy files
+    exist with size == source_size, cut/redact files exist with sha256 == record sha256, remove files are absent.
+    Prints nothing. Raises ValueError with counts only when any check fails.
+
+    Args:
+        root_str_in (str | None): Data root (None = paths.get_data_root_str())
+
+    Returns:
+        dict: Counts of checked records and any mismatches (all zero on pass)
+    """
+    # READ VIEW.json AND view_manifest.json
+    root_abs_str = os.path.abspath(paths.get_data_root_str() if root_str_in is None else str(root_str_in))
+    view_path_str = os.path.join(root_abs_str, "VIEW.json")
+    manifest_path_str = os.path.join(root_abs_str, "view_manifest.json")
+    if not os.path.isfile(view_path_str) or not os.path.isfile(manifest_path_str):
+        raise ValueError("view manifest check failed: missing VIEW.json or view_manifest.json.")
+    try:
+        with open(view_path_str, "r", encoding="utf-8") as view_file:
+            view_dict = json.load(view_file)
+        with open(manifest_path_str, "r", encoding="utf-8") as manifest_file:
+            manifest_dict = json.load(manifest_file)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        raise ValueError("view manifest check failed: unreadable VIEW.json or view_manifest.json.")
+    expected_manifest_sha_str = str((view_dict or {}).get("manifest_sha256") or "")
+    actual_manifest_sha_str = get_file_sha256_str(manifest_path_str)
+    manifest_hash_mismatch_count = 0 if (expected_manifest_sha_str and actual_manifest_sha_str == expected_manifest_sha_str) else 1
+    file_list = list((manifest_dict or {}).get("file_list") or [])
+    copy_count = cut_count = redact_count = remove_count = 0
+    missing_count = copy_size_mismatch_count = hash_mismatch_count = present_removed_count = 0
+    for record_dict in file_list:
+        action_str = str(record_dict.get("action") or "")
+        posix_rel_str = str(record_dict.get("relative_path") or "").replace("\\", "/").lstrip("/")
+        file_path_str = os.path.join(root_abs_str, *posix_rel_str.split("/")) if posix_rel_str else root_abs_str
+        if action_str == "copy":
+            copy_count += 1
+            if not os.path.isfile(file_path_str):
+                missing_count += 1
+            elif int(os.path.getsize(file_path_str)) != int(record_dict.get("source_size", -1)):
+                copy_size_mismatch_count += 1
+        elif action_str in ("cut", "redact"):
+            if action_str == "cut":
+                cut_count += 1
+            else:
+                redact_count += 1
+            if not os.path.isfile(file_path_str):
+                missing_count += 1
+            elif get_file_sha256_str(file_path_str) != str(record_dict.get("sha256") or ""):
+                hash_mismatch_count += 1
+        elif action_str == "remove":
+            remove_count += 1
+            if os.path.exists(file_path_str):
+                present_removed_count += 1
+    count_dict = {"record_count": len(file_list), "copy_count": copy_count, "cut_count": cut_count,
+                  "redact_count": redact_count, "remove_count": remove_count,
+                  "manifest_hash_mismatch_count": manifest_hash_mismatch_count,
+                  "missing_count": missing_count, "copy_size_mismatch_count": copy_size_mismatch_count,
+                  "hash_mismatch_count": hash_mismatch_count, "present_removed_count": present_removed_count}
+    if (manifest_hash_mismatch_count or missing_count or copy_size_mismatch_count
+            or hash_mismatch_count or present_removed_count):
+        raise ValueError(
+            f"view manifest check failed (manifest_hash_mismatch={manifest_hash_mismatch_count}, "
+            f"missing={missing_count}, copy_size_mismatch={copy_size_mismatch_count}, "
+            f"hash_mismatch={hash_mismatch_count}, present_removed={present_removed_count})."
+        )
+    return count_dict
+
+
+# FUNCTION: CHECK THAT EVERY VIEW COPY RECORD STILL MATCHES THE QUARANTINE (AUDIT M5-04)
+def get_quarantine_copy_check_dict(view_root_str_in, quarantine_root_str_in):
+    """
+    For every copy record in the development view's view_manifest.json, checks that the file at the same relative
+    path under quarantine_root_str_in exists and hashes to the record's sha256.
+
+    Args:
+        view_root_str_in (str): Development view root
+        quarantine_root_str_in (str): Quarantine root
+
+    Returns:
+        dict: copy_count, missing_count, changed_count
+    """
+    # READ THE VIEW'S MANIFEST AND HASH EACH COPY FILE IN THE QUARANTINE
+    view_abs_str = os.path.abspath(str(view_root_str_in))
+    quarantine_abs_str = os.path.abspath(str(quarantine_root_str_in))
+    manifest_path_str = os.path.join(view_abs_str, "view_manifest.json")
+    if not os.path.isfile(manifest_path_str):
+        raise ValueError("quarantine copy check failed: missing view_manifest.json in the development view.")
+    with open(manifest_path_str, "r", encoding="utf-8") as manifest_file:
+        manifest_dict = json.load(manifest_file)
+    copy_count = missing_count = changed_count = 0
+    for record_dict in list((manifest_dict or {}).get("file_list") or []):
+        if str(record_dict.get("action") or "") != "copy":
+            continue
+        copy_count += 1
+        posix_rel_str = str(record_dict.get("relative_path") or "").replace("\\", "/").lstrip("/")
+        quarantine_file_str = os.path.join(quarantine_abs_str, *posix_rel_str.split("/"))
+        if not os.path.isfile(quarantine_file_str):
+            missing_count += 1
+        elif get_file_sha256_str(quarantine_file_str) != str(record_dict.get("sha256") or ""):
+            changed_count += 1
+    return {"copy_count": copy_count, "missing_count": missing_count, "changed_count": changed_count}
+
 """
 Evaluation Ledger And Preconditions
 """
@@ -728,6 +856,29 @@ def check_evaluation_precondition_dict(design_module_in, design_id_str_in, token
             raise ValueError(f"❌ fewer than {config.HOLDOUT_MIN_FORWARD_SESSIONS} new sessions after {reported_end_date}.")
     if not report_session_list:
         raise ValueError("❌ This design hash has no new sessions to report on the active window.")
+    # D8 (2026-12-08): A DESIGN NOT CONFIRMED IS NEVER EVALUATED AGAIN; AT MOST HOLDOUT_STAGE1_DESIGN_CAP DISTINCT DESIGNS
+    false_series = pd.Series(False, index=ledger_pdf.index)
+    hash_match_series = ledger_pdf["design_hash"] == design_hash_str if "design_hash" in ledger_pdf.columns else false_series
+    name_str = str(experiment_name_str or "").strip()
+    name_match_series = (ledger_pdf["experiment_name"].astype(str) == name_str
+                         if name_str and "experiment_name" in ledger_pdf.columns else false_series)
+    design_row_pdf = ledger_pdf[hash_match_series | name_match_series] if len(ledger_pdf) else ledger_pdf
+    if len(design_row_pdf) > 0:
+        label_series = design_row_pdf["label"] if "label" in design_row_pdf.columns else pd.Series([""] * len(design_row_pdf))
+        for raw_label in label_series.tolist():
+            label_str = "" if pd.isna(raw_label) else str(raw_label).strip()
+            if label_str != "confirmed":
+                shown_str = label_str if label_str else "blank"
+                raise ValueError(f"❌ this design was evaluated and not confirmed (label {shown_str}): it is never "
+                                 f"evaluated again (D8).")
+    else:
+        distinct_name_set = set()
+        if len(ledger_pdf) and "experiment_name" in ledger_pdf.columns:
+            distinct_name_set = {str(val).strip() for val in ledger_pdf["experiment_name"].dropna().tolist()
+                                 if str(val).strip()}
+        if len(distinct_name_set) >= int(config.HOLDOUT_STAGE1_DESIGN_CAP):
+            raise ValueError(f"❌ {len(distinct_name_set)} designs already went to the holdout in stage 1 "
+                             f"(cap {config.HOLDOUT_STAGE1_DESIGN_CAP}, D8).")
     # RETURN THE CHECKED CONTEXT AND THE REPORTED SPAN
     return {"window_dict": window_dict, "design_hash_str": design_hash_str, "commit_str": git_dict["commit_str"],
             "reported_start": report_session_list[0], "reported_end": report_session_list[-1]}

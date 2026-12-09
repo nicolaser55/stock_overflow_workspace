@@ -46,7 +46,7 @@ from so.core.trial_log import read_trial_log_pdf
 from so.core.trade_execution import get_ohlcv_array_dict
 from so.runner import run_development_dict, run_holdout_dict, MANIFEST_FILE_STR
 from so.runner.lookahead import get_decision_equal_bool
-from so.runner.verdict import REPORT_JSON_FILE_STR, REPORT_MD_FILE_STR
+from so.runner.verdict import REPORT_JSON_FILE_STR, REPORT_MD_FILE_STR, LOOK_AHEAD_PASS_STR
 from synthetic_data import get_synthetic_ohlcv_pdf
 import runner_candidate_design as cand_design
 
@@ -356,8 +356,9 @@ def test_second_evaluation_and_forward_slide():
             ledger_path_str_in=ledger_str, trial_log_path_str_in=os.path.join(TEMP_ROOT_STR, "forward_trial_1.csv"),
             period_pdf_in=period_dict["holdout_pdf"], run_id_str_in="forward_first", n_jobs_int_in=1,
             commit_str_in="testcommit", code_hash_str_in="testhash", baseline_seed_count_int_in=2,
-            run_lookahead_bool_in=False)
+            look_ahead_status_str_in=LOOK_AHEAD_PASS_STR, run_lookahead_bool_in=False)
         assert first_dict["ledger_row_dict"]["status"] == "valid"
+        assert first_dict["ledger_row_dict"]["label"] in ("confirmed", "not confirmed")
         raised_bool = False
         try:
             run_holdout_dict(
@@ -366,11 +367,16 @@ def test_second_evaluation_and_forward_slide():
                 ledger_path_str_in=ledger_str, trial_log_path_str_in=os.path.join(TEMP_ROOT_STR, "forward_trial_2.csv"),
                 period_pdf_in=period_dict["holdout_pdf"], run_id_str_in="forward_again", n_jobs_int_in=1,
                 commit_str_in="testcommit", code_hash_str_in="testhash", baseline_seed_count_int_in=2,
-                run_lookahead_bool_in=False)
+                look_ahead_status_str_in=LOOK_AHEAD_PASS_STR, run_lookahead_bool_in=False)
         except ValueError as error:
             raised_bool = "already evaluated" in str(error)
         assert raised_bool, "a second evaluation of the same design was accepted"
         assert len(read_holdout_evaluation_pdf(ledger_str)) == 1
+        # D8: FORWARD REPEAT NEEDS A CONFIRMED FIRST ROW; COPY IT WITH LABEL "confirmed" TO A NEW LEDGER FILE
+        confirmed_ledger_str = os.path.join(TEMP_ROOT_STR, "forward_confirmed_ledger.csv")
+        confirmed_pdf = read_holdout_evaluation_pdf(ledger_str).copy()
+        confirmed_pdf["label"] = "confirmed"
+        confirmed_pdf.to_csv(confirmed_ledger_str, index=False)
         new_end = after_list[config.HOLDOUT_MIN_FORWARD_SESSIONS - 1]
         new_window_list = [session_date for session_date in session_date_list if first_start <= session_date <= new_end]
         write_active_window_pdf(first_start, new_end, "w_slid")
@@ -379,10 +385,10 @@ def test_second_evaluation_and_forward_slide():
         second_dict = run_holdout_dict(
             cand_design, "forward_enough", enough_bars_dict, env_dict["token_path_str"],
             git_precondition_dict_in=get_git_dict(), design_folder_str_in=os.path.dirname(cand_design.__file__),
-            ledger_path_str_in=ledger_str, trial_log_path_str_in=os.path.join(TEMP_ROOT_STR, "forward_trial_3.csv"),
+            ledger_path_str_in=confirmed_ledger_str, trial_log_path_str_in=os.path.join(TEMP_ROOT_STR, "forward_trial_3.csv"),
             period_pdf_in=enough_period_dict["holdout_pdf"], run_id_str_in="forward_enough", n_jobs_int_in=1,
             commit_str_in="testcommit", code_hash_str_in="testhash", baseline_seed_count_int_in=2,
-            run_lookahead_bool_in=False)
+            look_ahead_status_str_in=LOOK_AHEAD_PASS_STR, run_lookahead_bool_in=False)
         assert second_dict["ledger_row_dict"]["status"] == "valid"
         report_session_list = [get_date(session_date) for session_date in second_dict["report_session_date_list"]]
         expected_list = [session_date for session_date in new_window_list if session_date > first_end]
@@ -550,13 +556,16 @@ def test_evaluate_script_runner_only():
     # A DESIGN WITHOUT get_candidate_design STOPS BEFORE ANY DATA IS LOADED
     import subprocess
     script_path_str = os.path.join(WORKSPACE_PATH_STR, "scripts", "holdout_evaluate.py")
-    design_folder_str = tempfile.mkdtemp(prefix="replay_design_", dir=TEMP_ROOT_STR)
-    with open(os.path.join(design_folder_str, "design.py"), "w", encoding="utf-8") as file_obj:
-        file_obj.write("EXPERIMENT_NAME = 'replay_design'\n")
-    result = subprocess.run([sys.executable, script_path_str, "--design", design_folder_str, "--token-file",
-                             os.path.join(design_folder_str, "missing_token.txt")], capture_output=True, text=True,
-                            encoding="utf-8", errors="replace")
-    assert result.returncode != 0 and "has no get_candidate_design" in result.stderr, result.stderr
+    design_folder_str = tempfile.mkdtemp(prefix="so_holdout_script_")
+    try:
+        with open(os.path.join(design_folder_str, "design.py"), "w", encoding="utf-8") as file_obj:
+            file_obj.write("EXPERIMENT_NAME = 'replay_design'\n")
+        result = subprocess.run([sys.executable, script_path_str, "--design", design_folder_str, "--token-file",
+                                 os.path.join(design_folder_str, "missing_token.txt")], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
+        assert result.returncode != 0 and "has no get_candidate_design" in result.stderr, result.stderr
+    finally:
+        shutil.rmtree(design_folder_str, ignore_errors=True)
     script_text = open(script_path_str, encoding="utf-8").read()
     assert "run_holdout_dict(" in script_text and "run_holdout_evaluation" not in script_text
     assert "get_holdout_label_line_str(result_dict[\"holdout_label_dict\"])" in script_text

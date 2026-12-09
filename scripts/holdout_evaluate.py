@@ -14,7 +14,10 @@ from so.runner.total_return import get_total_return_bundle_dict
 TOTAL_RETURN_SOURCE_NAME_LIST = ["SPY_DIVIDENDS", "TBILL_3M"]
 TOTAL_RETURN_FRAME_KEY_STR = "_total_return_frame_tuple"
 # IMPORT THE HOLDOUT EVALUATION AND THE QUARANTINE WINDOW-END LOADER
-from so.core.holdout import load_evaluation_source_frame_dict
+from so import paths
+from so.core.data_quality import get_bar_quality_count_dict, get_bar_quality_signature_str
+from so.core.holdout import (load_evaluation_source_frame_dict, get_quarantine_copy_check_dict,
+                             check_evaluation_precondition_dict, get_date)
 from so.core.point_in_time import (get_declared_source_name_list, get_minute_bar_available_ts, get_runner_context)
 from so.runner import run_holdout_dict
 
@@ -38,7 +41,8 @@ print("Only Nicolas may run scripts/holdout_evaluate.py. Agents must not.")
 def load_design_module(design_folder_str_in):
     """
     Loads <folder>/design.py and copies uppercase constants from <folder>/config.py onto it when the design does not
-    already define them (the trial log and the design hash read those constants).
+    already define them (the trial log, the design hash, the parent and the spawned workers must read the same
+    constants; audit M4-02). Preflights and guards both files like run_development.py.
 
     Args:
         design_folder_str_in (str): Experiment folder
@@ -46,20 +50,20 @@ def load_design_module(design_folder_str_in):
     Returns:
         module: The design
     """
-    # LOAD design.py
+    # THE PREFLIGHT RUNS BEFORE ANY DESIGN CODE; THE IMPORT RUNS BEHIND THE FILE GUARD AND MAY NOT CHANGE so.*
+    from so.runner.preflight import check_design_file
+    from so.runner.guard import design_code_guard, get_module_snapshot_dict, check_module_snapshot
+    from so.runner.run import copy_design_config_constant_list
     design_path_str = os.path.join(design_folder_str_in, "design.py")
+    check_design_file(design_path_str)
+    module_snapshot_dict = get_module_snapshot_dict()
     design_spec = importlib.util.spec_from_file_location("holdout_design", design_path_str)
     design_module = importlib.util.module_from_spec(design_spec)
-    design_spec.loader.exec_module(design_module)
-    # COPY MISSING CONSTANTS FROM config.py
-    config_path_str = os.path.join(design_folder_str_in, "config.py")
-    if os.path.isfile(config_path_str):
-        config_spec = importlib.util.spec_from_file_location("holdout_design_config", config_path_str)
-        config_module = importlib.util.module_from_spec(config_spec)
-        config_spec.loader.exec_module(config_module)
-        for key_str, value in vars(config_module).items():
-            if key_str.isupper() and not hasattr(design_module, key_str):
-                setattr(design_module, key_str, value)
+    with design_code_guard():
+        design_spec.loader.exec_module(design_module)
+    # COPY MISSING CONSTANTS FROM config.py VIA THE SHARED HELPER (AUDIT M4-02)
+    copy_design_config_constant_list(design_module, design_path_str)
+    check_module_snapshot(module_snapshot_dict, f"while importing {design_folder_str_in}")
     # RETURN THE DESIGN
     return design_module
 
@@ -95,18 +99,45 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Evaluate one frozen design on the active holdout (Nicolas only).")
     parser.add_argument("--design", required=True, help="Experiment folder (contains design.py)")
     parser.add_argument("--token-file", required=True, help="Token file outside the workspace and the data folder")
+    parser.add_argument("--accept-quality", default="", help="Exact bar-quality signature to accept non-zero counts")
     arg_dict = parser.parse_args()
     # LOAD THE DESIGN, SAY WHICH PATH WILL RUN, THEN LOAD DECLARED SOURCES THROUGH THE WINDOW END
     design_module = load_design_module(arg_dict.design)
     if not hasattr(design_module, "get_candidate_design"):
         raise SystemExit(f"{arg_dict.design} has no get_candidate_design: only runner designs are evaluated.")
+    design_id_str = os.path.basename(os.path.abspath(arg_dict.design))
     frame_dict = get_evaluation_frame_dict(design_module, arg_dict.token_file)
     ohlcv_array_dict = get_ohlcv_array_dict(frame_dict["SPY_1MIN"])
+    # CHECK EVALUATION PRECONDITIONS FIRST SO NOTHING ABOUT THE WINDOW IS PRINTED FOR A REFUSED DESIGN (M5-03)
+    precondition_dict = check_evaluation_precondition_dict(
+        design_module, design_id_str, arg_dict.token_file, design_folder_str_in=arg_dict.design,
+        session_date_list_in=ohlcv_array_dict["session_date_list"])
+    # CHECK THAT EVERY VIEW COPY RECORD STILL MATCHES THE QUARANTINE (AUDIT M5-04)
+    copy_check_dict = get_quarantine_copy_check_dict(paths.get_data_root_str(), paths.get_quarantine_root_str())
+    print(f"Quarantine copy check: copy={copy_check_dict['copy_count']}, "
+          f"missing={copy_check_dict['missing_count']}, changed={copy_check_dict['changed_count']}")
+    if copy_check_dict["missing_count"] != 0 or copy_check_dict["changed_count"] != 0:
+        raise SystemExit(f"Quarantine copy check failed (missing={copy_check_dict['missing_count']}, "
+                         f"changed={copy_check_dict['changed_count']}): development view and quarantine diverge.")
+    # COUNTS-ONLY BAR QUALITY GATE OVER THE ACTIVE WINDOW'S LOADED SESSIONS (AUDIT M5-03; REPORTS ONLY, CORRECTS NOTHING)
+    window_dict = precondition_dict["window_dict"]
+    window_start = get_date(window_dict["start"])
+    window_end = get_date(window_dict["end"])
+    window_session_list = [get_date(d) for d in ohlcv_array_dict["session_date_list"] if window_start <= get_date(d) <= window_end]
+    last_loaded_date = window_session_list[-1] if window_session_list else window_end
+    quality_count_dict = get_bar_quality_count_dict(frame_dict["SPY_1MIN"], window_start, last_loaded_date)
+    quality_sig_str = get_bar_quality_signature_str(quality_count_dict)
+    print(f"Bar quality check ({window_start}..{last_loaded_date}): {quality_sig_str}")
+    if any(int(value) > 0 for value in quality_count_dict.values()):
+        if str(arg_dict.accept_quality or "").strip() != quality_sig_str:
+            raise SystemExit(
+                f"Bar quality check found non-zero counts ({quality_sig_str}). Inspect the bars and, if you accept "
+                f"them as-is, rerun with --accept-quality {quality_sig_str}"
+            )
     # TOTAL RETURNS (R4b): THE SCHEDULE FROM THE QUARANTINE FRAMES LOADED ABOVE, THROUGH THE WINDOW END
     ohlcv_array_dict = get_total_return_bundle_dict(ohlcv_array_dict, None, frame_tuple_in=frame_dict[TOTAL_RETURN_FRAME_KEY_STR])
     declared_name_list = get_declared_source_name_list(design_module)
     source_frame_dict = {source_name_str: frame_dict[source_name_str] for source_name_str in declared_name_list}
-    design_id_str = os.path.basename(os.path.abspath(arg_dict.design))
     limit_ts = get_minute_bar_available_ts(ohlcv_array_dict["timestamp_index"][-1])
     data_context = get_runner_context(ohlcv_array_dict, source_frame_dict, limit_ts, declared_name_list)
     # THE FROZEN V (R4d), READ BEFORE THE EVALUATION STARTS: A MISSING, BROKEN OR UNPINNED REFERENCE (D7, B9 PART 2a)

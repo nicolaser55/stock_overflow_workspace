@@ -15,9 +15,9 @@ from so import config, paths
 from so.core.trial_log import log_trial_dict
 from so.core.point_in_time import (set_direct_read_blocked_bool, get_declared_source_name_list, get_source_spec_dict)
 from so.core.reentry_simulation import get_window_session_idx_arr
-from so.core.holdout import (check_development_view, check_evaluation_precondition_dict, get_holdout_period_pdf,
-                             get_date, get_unread_report_dict, append_holdout_evaluation_dict, set_runner_active_bool,
-                             UNREAD_SANITY_CHECK_STR)
+from so.core.holdout import (check_development_view, check_view_manifest_dict, check_evaluation_precondition_dict,
+                             get_holdout_period_pdf, get_date, get_unread_report_dict, append_holdout_evaluation_dict,
+                             set_runner_active_bool, UNREAD_SANITY_CHECK_STR)
 from so.core.baseline_report import get_baseline_json_str
 from so.core.continuous_replay import get_log_excess_bootstrap_dict
 from so.core.evaluation import get_mde_float
@@ -44,7 +44,7 @@ from so.runner.guard import design_code_guard, call_design_func, get_module_snap
 from so.runner.verdict import (get_equity_daily_return_pdf, get_runner_verdict_dict, get_report_payload_dict,
                                write_run_report_dict, write_run_manifest_dict, get_view_stamp_dict, get_json_value,
                                LOOK_AHEAD_PENDING_STR, LOOK_AHEAD_FAIL_STR, REPORT_JSON_FILE_STR, REPORT_MD_FILE_STR,
-                               MANIFEST_FILE_STR, get_holdout_label_dict)
+                               MANIFEST_FILE_STR, get_holdout_label_dict, get_lower_tier_dict)
 from so.runner.lookahead import run_lookahead_check_dict, LOOKAHEAD_FILE_STR
 from so.runner.grade import get_run_grade_dict
 from so.runner.verdict import get_return_verdict_dict
@@ -343,10 +343,46 @@ def check_resume_identity(stored_dict_in, commit_str_in, code_hash_str_in):
         raise RuntimeError(RESUME_IDENTITY_MESSAGE_STR)
 
 
+# FUNCTION: COPY UPPERCASE CONSTANTS FROM SIBLING config.py ONTO A DESIGN MODULE (AUDIT M4-02)
+def copy_design_config_constant_list(design_module_in, design_file_path_str_in):
+    """
+    If config.py sits next to design_file_path_str_in, runs the preflight on it, loads it behind design_code_guard()
+    under a path-hashed module name, and copies each UPPERCASE name not already defined on design_module_in. Shared by
+    the parent loaders and the spawned workers so both read the same constants (audit M4-02). The caller keeps its
+    module-snapshot check around this call.
+
+    Args:
+        design_module_in (module): The loaded design module
+        design_file_path_str_in (str): Path of design.py
+
+    Returns:
+        list[str]: Sorted list of copied constant names
+    """
+    # NO SIBLING config.py: NOTHING TO COPY
+    config_path_str = os.path.join(os.path.dirname(os.path.abspath(design_file_path_str_in)), "config.py")
+    if not os.path.isfile(config_path_str):
+        return []
+    abs_config_path_str = os.path.abspath(config_path_str)
+    check_design_file(abs_config_path_str)
+    config_module_name_str = "so_runner_design_config_" + hashlib.md5(abs_config_path_str.encode("utf-8")).hexdigest()
+    config_spec = importlib.util.spec_from_file_location(config_module_name_str, abs_config_path_str)
+    config_module = importlib.util.module_from_spec(config_spec)
+    with design_code_guard():
+        config_spec.loader.exec_module(config_module)
+    copied_list = []
+    for key_str, value in vars(config_module).items():
+        if key_str.isupper() and not hasattr(design_module_in, key_str):
+            setattr(design_module_in, key_str, value)
+            copied_list.append(key_str)
+    return sorted(copied_list)
+
+
 # FUNCTION: LOAD A DESIGN FILE INTO A NAMED MODULE
 def get_file_design_module(file_path_str_in):
     """
-    Executes the file into sys.modules under a stable name so a pickled design class can be found on resume.
+    Executes the file into sys.modules under a stable name so a pickled design class can be found on resume, and
+    copies missing uppercase constants from a sibling config.py so spawned workers read the same constants as the
+    parent (audit M4-02).
 
     Args:
         file_path_str_in (str): Path of design.py
@@ -364,9 +400,14 @@ def get_file_design_module(file_path_str_in):
     sys.modules[module_name_str] = module
     # THE MODULE'S TOP-LEVEL CODE IS DESIGN CODE; IT MAY NOT CHANGE SHARED MODULES
     module_snapshot_dict = get_module_snapshot_dict()
-    with design_code_guard():
-        spec.loader.exec_module(module)
-    check_module_snapshot(module_snapshot_dict, f"while importing {abs_path_str}")
+    try:
+        with design_code_guard():
+            spec.loader.exec_module(module)
+        copy_design_config_constant_list(module, abs_path_str)
+        check_module_snapshot(module_snapshot_dict, f"while importing {abs_path_str}")
+    except Exception:
+        sys.modules.pop(module_name_str, None)
+        raise
     return module
 
 
@@ -758,7 +799,7 @@ def run_candidate_streams_dict(design_module_in, ohlcv_array_dict_in, period_pdf
 def write_runner_finish_dict(design_module_in, ohlcv_array_dict_in, stream_dict_in, prior_only_dict_in, date1_in,
                              date2_in, baseline_seed_count_int_in=None, look_ahead_status_str_in=LOOK_AHEAD_PENDING_STR,
                              run_lookahead_bool_in=True, extra_report_dict_in=None, extra_manifest_dict_in=None,
-                             write_files_bool_in=True, v_reference_dict_in=None):
+                             write_files_bool_in=True, v_reference_dict_in=None, lower_tier_bool_in=False):
     """
     The shared tail of a development run and a holdout run. Look-ahead re-runs the full stream (stream_dict_in
     dates). Baselines and the verdict use prior_only_dict_in over date1_in..date2_in (the reported span).
@@ -776,29 +817,36 @@ def write_runner_finish_dict(design_module_in, ohlcv_array_dict_in, stream_dict_
         write_files_bool_in (bool): Write report.json, report.md and the manifest. Holdout leaves this False
             until the ledger row and the stage-test trial are appended.
         v_reference_dict_in (dict | None): The frozen V the verdict uses (R4d); None = the live spread
+        lower_tier_bool_in (bool): Compute lower_tier_dict for report.json (development runs only; D2, D9)
 
     Returns:
         dict: baseline_dict, verdict_dict, report_dict, manifest_dict, lookahead_dict
     """
     # LOOK-AHEAD WALKS THE FULL STREAM; BASELINES AND THE VERDICT SEE THE REPORTED PATH
-    # INTRADAY DESIGNS (R4c) PASS THEIR TIMES AND WINDOW-START WEIGHT; A DAILY DESIGN PASSES AN EMPTY TUPLE
+    # WINDOW-START WEIGHT: CARRIED WEIGHT ON A REBASED SLICE, ELSE INITIAL_WEIGHT; DEAD BAND FOR FRACTIONAL DRAWS (M4-01)
     intraday_time_tuple = get_intraday_time_tuple(design_module_in)
-    path_initial_weight = float(getattr(design_module_in, "INITIAL_WEIGHT",
-                                        0.0 if get_design_mode_str(design_module_in) == MODE_MINUTE_STR else 1.0))
+    default_initial_weight = float(getattr(design_module_in, "INITIAL_WEIGHT",
+                                           0.0 if get_design_mode_str(design_module_in) == MODE_MINUTE_STR else 1.0))
+    carried_weight = (prior_only_dict_in or {}).get("carried_weight")
+    path_initial_weight = (float(carried_weight) if carried_weight is not None and np.isfinite(carried_weight)
+                           else default_initial_weight)
+    realized_exposure_bool = get_realized_exposure_bool(design_module_in)
+    draw_dead_band = float(getattr(design_module_in, "DEAD_BAND", 0.0)) if not realized_exposure_bool else 0.0
     baseline_dict = get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only_dict_in,
                                              seed_count_int_in=baseline_seed_count_int_in,
-                                             realized_exposure_bool_in=get_realized_exposure_bool(design_module_in),
+                                             realized_exposure_bool_in=realized_exposure_bool,
                                              intraday_time_tuple_in=intraday_time_tuple,
-                                             initial_weight_in=path_initial_weight)
+                                             initial_weight_in=path_initial_weight,
+                                             draw_dead_band_in=draw_dead_band)
     # THE MULTIPLE-TESTING RANDOM-TIMING COUNT: EXTRA DRAWS ONLY WHEN THE PATH IS STILL NEAR PASSING (ROADMAP R3,
     # 2026-11-02); N IS COUNTED AS THE VERDICT COUNTS IT (THE PILOT-INCLUDED COUNT SINCE 2026-11-10). A REDUCED SEED
     # COUNT (TESTS) DRAWS NOTHING EXTRA (STRICTER).
     tail_count_dict = get_tried_design_count_dict(stream_dict_in.get("trial_log_path_str"))
     baseline_dict["random_timing_tail_dict"] = get_random_timing_tail_dict(
         ohlcv_array_dict_in, date1_in, date2_in, baseline_dict, prior_only_dict_in, tail_count_dict["total_count"],
-        realized_exposure_bool_in=get_realized_exposure_bool(design_module_in),
+        realized_exposure_bool_in=realized_exposure_bool,
         extend_bool_in=baseline_seed_count_int_in is None, intraday_time_tuple_in=intraday_time_tuple,
-        initial_weight_in=path_initial_weight)
+        initial_weight_in=path_initial_weight, draw_dead_band_in=draw_dead_band)
     lookahead_dict = None
     look_ahead_status_str = look_ahead_status_str_in
     if run_lookahead_bool_in:
@@ -820,6 +868,12 @@ def write_runner_finish_dict(design_module_in, ohlcv_array_dict_in, stream_dict_
         verdict_dict["look_ahead_dict"]["first_fail_dict"] = lookahead_dict.get("first_fail_dict")
         verdict_dict["look_ahead_dict"]["elapsed_seconds"] = lookahead_dict.get("elapsed_seconds")
     extra_report_dict = dict(extra_report_dict_in or {})
+    if lower_tier_bool_in:
+        # LOWER TIER (D2, D9): WRITTEN TO report.json ONLY (NEVER MANIFEST, GRADE, VISIBLE OR RUN INDEX)
+        extra_report_dict["lower_tier_dict"] = get_lower_tier_dict(
+            verdict_dict, extra_report_dict.get("cost_sensitivity_list"),
+            extra_report_dict.get("cash_rate_sensitivity_dict"), stream_dict_in.get("preregistration_dict"),
+            strategy_return_pdf, buy_hold_return_pdf)
     # THE GRADE THE PLANNER SEES (ROADMAP R4): ONE GRADE AND ONE REASON FROM THE VERDICT AND THE ZERO-SLIPPAGE REPLAY
     grade_dict = get_run_grade_dict(verdict_dict, extra_report_dict.get("cost_sensitivity_list"))
     # THE JUDGE THAT SCORED THIS RUN (HASH OF THE PROTECTED CORE CODE; DESIGN 2026-10-27)
@@ -1028,6 +1082,7 @@ def run_development_dict(design_module_in, ohlcv_array_dict_in, data_context_in=
     check_quarantine_refused()
     if check_view_bool_in:
         check_development_view()
+        check_view_manifest_dict()
         # THE RECORDS THIS JUDGE READS MUST BE THE ONES THE LAST RESET WROTE (2026-11-14; FAILS CLOSED ON A MISMATCH)
         check_reset_marker_dict()
     # THE FROZEN V (R4d): A RUN ON THE REAL DEVELOPMENT VIEW NEEDS IT, READ ONCE BEFORE ANY STREAM (FAILS CLOSED), AND
@@ -1053,7 +1108,7 @@ def run_development_dict(design_module_in, ohlcv_array_dict_in, data_context_in=
         extra_report_dict_in={"cost_sensitivity_list": cost_sensitivity_list,
                               "cash_rate_sensitivity_dict": cash_rate_sensitivity_dict,
                               "preregistration_dict": stream_dict.get("preregistration_dict")},
-        v_reference_dict_in=v_reference_dict)
+        v_reference_dict_in=v_reference_dict, lower_tier_bool_in=True)
     # THE MANIFEST EXISTS: THE PICKLES AND CHECKPOINTS ARE NO LONGER NEEDED (AUDIT S11)
     finish_dict["pruned_bytes"] = prune_finished_run_folder(stream_dict["run_folder_str"])
     return {**stream_dict, **finish_dict}
@@ -1257,6 +1312,7 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
                 "sources_read": ",".join(access_name_list)}
     if undeclared_error is not None or undeclared_name_list:
         row_dict["status"] = "invalid_undeclared"
+        row_dict["label"] = "invalid"
         append_holdout_evaluation_dict(row_dict, ledger_path_str_in)
         log_trial_dict(design_module_in, "test", {"design_id": design_id_str_in, "design_hash": precondition_dict["design_hash_str"]},
                        {}, True, fold_row_in={"test_start": reported_start, "test_end": reported_end},
@@ -1294,6 +1350,7 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
     finish_dict["report_dict"]["holdout_label_dict"] = holdout_label_dict
     if look_ahead_status_str == LOOK_AHEAD_FAIL_STR:
         row_dict["status"] = "invalid_lookahead"
+        row_dict["label"] = "invalid"
         append_holdout_evaluation_dict(row_dict, ledger_path_str_in)
         log_trial_dict(design_module_in, "test", {"design_id": design_id_str_in, "design_hash": precondition_dict["design_hash_str"]},
                        {}, True, fold_row_in={"test_start": reported_start, "test_end": reported_end},
@@ -1309,6 +1366,7 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
         finish_dict["verdict_dict"], finish_dict["baseline_dict"], reported_path_dict, unread_dict,
         ohlcv_array_dict_in, reported_start, reported_end, stream_dict["governing_dict"], stream_dict["period_pdf"])
     row_dict["status"] = "valid"
+    row_dict["label"] = holdout_label_dict["label_str"]
     row_dict.update(ledger_fields_dict)
     append_holdout_evaluation_dict(row_dict, ledger_path_str_in)
     # THE SHARED TRIAL LOG COUNTS THE EVALUATION BUT CARRIES NO HOLDOUT NUMBER (AGENTS READ IT; THE LEDGER HAS THEM)

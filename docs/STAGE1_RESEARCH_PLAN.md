@@ -74,9 +74,8 @@ points 10 and 11. No recorded result or verdict changes.
    (c) the idea is in `docs/IDEA_LIST.md` with a published mechanism and out-of-sample evidence, recorded in the
    protocol before the first run; the version is 1.0 or a `bug-fix` amendment (not `data-dependent`), and "Derived
    from:" is `none`.
-   **Computed by the code** from the next scoring judge pull request (`lower_tier_dict` in `report.json`, one line in
-   `report.md` and in Nicolas's e-mail; never in the grade, the status, `state.json` or `visible/`); part (c)'s
-   reading of the idea list stays Nicolas's. Until then he reads it by hand as above.
+   **Computed in `report.json` `lower_tier_dict` (PR-J2)** (also one line in `report.md` and in Nicolas's e-mail; never
+   in the grade, the status, `state.json` or `visible/`); part (c)'s reading of the idea list stays Nicolas's.
    Then: at most **two** such designs go to the holdout in stage 1, in the order they reach the tier (a third waits for
    stage 2). **A design that reaches the tier is frozen and evaluated once on its confirming data (point 5) before
    anyone studies what made it good**; after that Nicolas may study it. Any later design that uses an element learned
@@ -99,8 +98,8 @@ points 10 and 11. No recorded result or verdict changes.
    (`records/designing_models.csv`) or produced an input it reads; 2026-04-15 (the last date protocol-1.0 experiments
    read); and the design's freeze date. Today that is from 2026-07-01. The window is moved to cover them when the first
    design reaches the lower tier, not before; the mechanism is written with the refresh-and-slide procedure, before any
-   slide. The repeat rule and the two-design cap are checked by `scripts/holdout_evaluate.py` from the next scoring
-   judge pull request (D8). A design with no
+   slide. The repeat rule and the two-design cap are enforced by `so.core.holdout.check_evaluation_precondition_dict`
+   (and `scripts/holdout_evaluate.py`, PR-J2, D8). A design with no
    edge beats buy-and-hold in a given year about half the time, so a confirmation means "not contradicted by new
    data"; a failure is the more informative outcome. The holdout report still applies the development verdict, which
    cannot pass on one year (consistency needs 24 decisive windows); its own label (`holdout_label_dict`: confirmed,

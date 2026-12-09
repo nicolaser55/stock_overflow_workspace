@@ -2875,6 +2875,74 @@ def test_closure_by_reach():
     passed("closure by reach (real list clean, notebook/join/string/bare/template edges caught, frozen set honoured, test strings ignored)")
 
 
+# FUNCTION: TEST THE PR-J2 DECLARED CHANGE IN check_equivalence.py
+def test_declared_change_pr_j2():
+    """
+    pr-j2-2026-12-09 explains lower_tier_dict, view_stamp_dict.manifest_sha256 and fractional random-timing draw
+    fields; changing constant_exposure_total_return, failed_list or baseline_dict.pass_bool stays not equivalent.
+
+    Returns:
+        None
+    """
+    # MINIMAL BASELINE AND NEW RUN FOLDERS
+    import copy
+    import pandas as pd
+    import check_equivalence
+    root_str = tempfile.mkdtemp(prefix="equivalence_prj2_", dir=os.environ["SO_DATA_PATH"])
+    base_report_dict = {
+        "run_id_str": "exp_a_1", "experiment_name_str": "exp_a", "protocol_version_str": "1.0",
+        "date1": "2010-01-04", "date2": "2020-12-31", "label_str": "fail", "verdict_pass_bool": False,
+        "failed_list": ["return", "baselines"],
+        "return_dict": {"strategy_total_return": 0.5, "pass_bool": False},
+        "baseline_dict": {
+            "pass_bool": False, "constant_exposure_total_return": 0.4, "constant_pass_bool": True,
+            "random_timing_return_list": [0.1, 0.2, 0.3, 0.4], "random_timing_beaten_count": 3,
+            "random_timing_beaten_share": 0.75, "random_pass_bool": False, "random_timing_switch_count": 10,
+        },
+        "multiple_testing_dict": {"design_count": 274, "random_timing_p": 0.2, "random_pass_bool": False,
+                                  "random_timing_tail_dict": {"at_or_above_count": 1, "draw_count": 4, "p": 0.4,
+                                                              "stopped_early_bool": False, "extension_bool": False,
+                                                              "pass_bool": False}},
+        "view_stamp_dict": {"window_id": "w1", "window_start": "2025-01-02", "built_ts": "2026-12-01T00:00:00"},
+        "grade_dict": {"grade_str": "Not better than buy-and-hold"},
+    }
+
+    def make_run_str(name_str_in, report_in):
+        folder_str = os.path.join(root_str, name_str_in)
+        os.makedirs(os.path.join(folder_str, "candidates", "c0"), exist_ok=True)
+        pd.DataFrame({"date": ["2010-01-04"], "target": [1.0]}).to_pickle(
+            os.path.join(folder_str, "candidates", "c0", "decisions.pkl"))
+        pd.Series([0.1]).to_pickle(os.path.join(folder_str, "candidates", "c0", "scores.pkl"))
+        Path(folder_str, "report.json").write_text(json.dumps(report_in), encoding="utf-8")
+        return folder_str
+
+    base_str = make_run_str("base", base_report_dict)
+    # (i) ONLY DECLARED PR-J2 CHANGES: EQUIVALENT WITH pr-j2-2026-12-09, NOT EQUIVALENT WITHOUT IT
+    new_dict = copy.deepcopy(base_report_dict)
+    new_dict["lower_tier_dict"] = {"verdict_str": "not reached", "reached_bool": False}
+    new_dict["view_stamp_dict"]["manifest_sha256"] = "3651fe20" + "0" * 56
+    new_dict["baseline_dict"]["random_timing_return_list"] = [0.11, 0.22, 0.33, 0.4]
+    new_dict["baseline_dict"]["random_timing_beaten_count"] = 2
+    new_str = make_run_str("new_ok", new_dict)
+    assert not check_equivalence.get_equivalence_dict(base_str, new_str)["equivalent_bool"]
+    ok_out_dict = check_equivalence.get_equivalence_dict(base_str, new_str, "pr-j2-2026-12-09")
+    assert ok_out_dict["equivalent_bool"], ok_out_dict
+    assert len(ok_out_dict["declared_difference_list"]) == 6
+    # (ii) CHANGED constant_exposure_total_return: NOT EQUIVALENT
+    bad_const_dict = copy.deepcopy(new_dict)
+    bad_const_dict["baseline_dict"]["constant_exposure_total_return"] = 0.41
+    assert not check_equivalence.get_equivalence_dict(base_str, make_run_str("bad_const", bad_const_dict), "pr-j2-2026-12-09")["equivalent_bool"]
+    # (iii) CHANGED failed_list: NOT EQUIVALENT
+    bad_fail_dict = copy.deepcopy(new_dict)
+    bad_fail_dict["failed_list"] = ["return"]
+    assert not check_equivalence.get_equivalence_dict(base_str, make_run_str("bad_fail", bad_fail_dict), "pr-j2-2026-12-09")["equivalent_bool"]
+    # (iv) CHANGED baseline_dict.pass_bool: NOT EQUIVALENT
+    bad_pass_dict = copy.deepcopy(new_dict)
+    bad_pass_dict["baseline_dict"]["pass_bool"] = True
+    assert not check_equivalence.get_equivalence_dict(base_str, make_run_str("bad_pass", bad_pass_dict), "pr-j2-2026-12-09")["equivalent_bool"]
+    passed("declared change pr-j2-2026-12-09: accepts declared keys/draws; refuses constant exposure, failed_list and baseline pass_bool")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2907,6 +2975,7 @@ if __name__ == "__main__":
     test_watch_log()
     test_check_equivalence()
     test_check_equivalence_tolerance()
+    test_declared_change_pr_j2()
     test_designed_by_line()
     test_vm_tools()
     test_planner_brief()

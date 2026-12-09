@@ -49,7 +49,33 @@ time of day; the draw starts at the base pattern's daily weight, and an entry th
 early close, the last session) is skipped and counted (random_timing_intraday_skip_count). Constant exposure uses the
 bar-weighted mean weight (the weight held through each minute bar), still rebalanced daily. Buy-and-hold is unchanged.
 A design without intraday times takes exactly the code above.
+
+Fractional designs (audit M4-01, PR-J2): leading keeps are held at the window-start weight (get_leading_filled_weight_arr),
+and draws rebalance only outside the design's dead band (draw_dead_band_in), as the strategy does.
 """
+
+
+# FUNCTION: FILL LEADING KEEP-NaN TARGETS WITH THE WINDOW-START WEIGHT
+def get_leading_filled_weight_arr(target_weight_arr_in, initial_weight_in):
+    """
+    Replaces every NaN before the first finite target with initial_weight_in (an all-NaN array becomes all
+    initial_weight_in). Later NaN stay NaN so they remain keep decisions filled forward.
+
+    Args:
+        target_weight_arr_in (array-like): One target per window session
+        initial_weight_in (float): The path's window-start weight
+
+    Returns:
+        np.ndarray: Copy with leading NaN replaced by initial_weight_in
+    """
+    # WALK UNTIL THE FIRST FINITE VALUE; AN ALL-NaN ARRAY FILLS EVERY SESSION
+    weight_arr = np.asarray(target_weight_arr_in, dtype=float).copy()
+    start_weight = float(initial_weight_in)
+    for idx in range(len(weight_arr)):
+        if np.isfinite(weight_arr[idx]):
+            break
+        weight_arr[idx] = start_weight
+    return weight_arr
 
 
 # FUNCTION: FILL KEEP-NaN TARGETS WITH THE LAST FINITE WEIGHT
@@ -424,7 +450,8 @@ def get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only
                              initial_capital_in=config.INITIAL_CAPITAL,
                              entry_slippage_in=config.ENTRY_SLIPPAGE_PER_SHARE,
                              market_exit_slippage_in=config.MARKET_EXIT_SLIPPAGE_PER_SHARE,
-                             realized_exposure_bool_in=False, intraday_time_tuple_in=None, initial_weight_in=1.0):
+                             realized_exposure_bool_in=False, intraday_time_tuple_in=None, initial_weight_in=1.0,
+                             draw_dead_band_in=0.0):
     """
     Baselines over the prior-only path's span, same engine and costs. Constant exposure uses the path's mean
     exposure and rebalances when it drifts more than RUNNER_CONSTANT_EXPOSURE_DEAD_BAND (0.05; audit S8). Random timing places the path's non-base spells at random (same time
@@ -440,7 +467,8 @@ def get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only
         initial_capital_in, entry_slippage_in, market_exit_slippage_in (float): Engine costs
         realized_exposure_bool_in (bool): Exposure from the realized position (trailing stop, barrier)
         intraday_time_tuple_in (tuple | None): The design's intraday times (R4c; None or empty = daily only)
-        initial_weight_in (float): The path's window-start weight (used only for intraday patterns)
+        initial_weight_in (float): The path's window-start weight: the leading-keep fill and the intraday patterns
+        draw_dead_band_in (float): Dead band for daily random-timing draws (0.0 for all-or-nothing designs; M4-01)
 
     Returns:
         dict: Buy-and-hold, constant-exposure and random-timing returns and the random-family stats
@@ -453,6 +481,14 @@ def get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only
     if session_count == 0:
         raise ValueError("the prior-only path has no sessions.")
     metric_dict = dict(prior_only_dict_in.get("metric_dict") or {})
+    # INTRADAY DESIGNS (R4c): PATTERNS, AND THE BAR-WEIGHTED MEAN WEIGHT
+    intraday_exposure_dict = None
+    if not realized_exposure_bool_in:
+        intraday_exposure_dict = get_intraday_exposure_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only_dict_in,
+                                                            intraday_time_tuple_in, initial_weight_in)
+        if intraday_exposure_dict is None:
+            # FRACTIONAL DAILY DESIGNS (M4-01): LEADING KEEPS HOLD THE WINDOW-START WEIGHT
+            target_arr = get_leading_filled_weight_arr(target_arr, initial_weight_in)
     filled_arr = get_filled_target_weight_arr(target_arr)
     counted_arr = filled_arr[:-1] if len(filled_arr) > 1 else filled_arr
     counted_arr = counted_arr[np.isfinite(counted_arr)]
@@ -463,11 +499,6 @@ def get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only
             raise ValueError("the fractional prior-only path has no mean_weight.")
         mean_weight = float(metric_dict["mean_weight"])
     path_return = float(metric_dict["total_return"]) if np.isfinite(metric_dict.get("total_return", np.nan)) else np.nan
-    # INTRADAY DESIGNS (R4c): PATTERNS, AND THE BAR-WEIGHTED MEAN WEIGHT
-    intraday_exposure_dict = None
-    if not realized_exposure_bool_in:
-        intraday_exposure_dict = get_intraday_exposure_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only_dict_in,
-                                                            intraday_time_tuple_in, initial_weight_in)
     if intraday_exposure_dict is not None:
         mean_weight = get_bar_weighted_mean_weight_float(
             ohlcv_array_dict_in, intraday_exposure_dict["window_session_idx_arr"], intraday_exposure_dict["pattern_list"],
@@ -484,6 +515,7 @@ def get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only
     seed_list = get_random_timing_seed_list(seed_count_int_in)
     random_return_list = []
     intraday_skip_int = 0
+    draw_dead_band = float(draw_dead_band_in)
     for seed_int in seed_list:
         if intraday_exposure_dict is not None:
             random_dict = get_intraday_draw_result_dict(ohlcv_array_dict_in, date1_in, date2_in, intraday_exposure_dict,
@@ -494,8 +526,9 @@ def get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only
             continue
         random_arr = get_random_timing_weight_arr(target_arr, seed_int)
         initial_weight = float(random_arr[0]) if len(random_arr) and np.isfinite(random_arr[0]) else 0.0
-        random_dict = run_weight_path_dict(ohlcv_array_dict_in, date1_in, date2_in, random_arr, initial_weight, 0.0,
-                                           initial_capital_in, entry_slippage_in, market_exit_slippage_in)
+        random_dict = run_weight_path_dict(ohlcv_array_dict_in, date1_in, date2_in, random_arr, initial_weight,
+                                           draw_dead_band, initial_capital_in, entry_slippage_in,
+                                           market_exit_slippage_in)
         random_return_list.append(float(random_dict["metric_dict"]["total_return"]))
     family_dict = get_random_family_stat_dict("random_timing", random_return_list, path_return)
     intraday_field_dict = {}
@@ -531,32 +564,35 @@ _TAIL_WORKER_STATE_DICT = {}
 
 
 # FUNCTION: SET A TAIL-DRAW WORKER'S BARS AND EXPOSURE PATH
-def init_tail_draw_worker(ohlcv_array_dict_in, date1_in, date2_in, exposure_arr_in):
+def init_tail_draw_worker(ohlcv_array_dict_in, date1_in, date2_in, exposure_arr_in, draw_dead_band_in=0.0):
     """
     Args:
         ohlcv_array_dict_in (dict): Bars
         date1_in, date2_in: Span
         exposure_arr_in (np.ndarray | dict): The path's exposure (as get_exposure_weight_arr returns it), or an
             intraday exposure (get_intraday_exposure_dict)
+        draw_dead_band_in (float): Dead band for daily random-timing draws
 
     Returns:
         None
     """
     # ONE COPY PER PROCESS
     _TAIL_WORKER_STATE_DICT.update({"ohlcv": ohlcv_array_dict_in, "date1": date1_in, "date2": date2_in,
-                                    "exposure": exposure_arr_in})
+                                    "exposure": exposure_arr_in, "draw_dead_band": float(draw_dead_band_in)})
 
 
 # FUNCTION: THE TOTAL RETURN OF ONE RANDOM-TIMING DRAW (THE LOOP BODY OF get_runner_baseline_dict)
 def get_random_timing_draw_return_float(seed_in, ohlcv_array_dict_in=None, date1_in=None, date2_in=None,
                                         exposure_arr_in=None, initial_capital_in=config.INITIAL_CAPITAL,
                                         entry_slippage_in=config.ENTRY_SLIPPAGE_PER_SHARE,
-                                        market_exit_slippage_in=config.MARKET_EXIT_SLIPPAGE_PER_SHARE):
+                                        market_exit_slippage_in=config.MARKET_EXIT_SLIPPAGE_PER_SHARE,
+                                        draw_dead_band_in=None):
     """
     Args:
         seed_in (int): Seed
         ohlcv_array_dict_in, date1_in, date2_in, exposure_arr_in: The span (None = the worker's)
         initial_capital_in, entry_slippage_in, market_exit_slippage_in (float): Engine costs
+        draw_dead_band_in (float | None): Dead band for daily draws (None = the worker's value)
 
     Returns:
         float: Total return of the draw
@@ -566,6 +602,8 @@ def get_random_timing_draw_return_float(seed_in, ohlcv_array_dict_in=None, date1
     date1 = date1_in if date1_in is not None else _TAIL_WORKER_STATE_DICT["date1"]
     date2 = date2_in if date2_in is not None else _TAIL_WORKER_STATE_DICT["date2"]
     exposure_arr = exposure_arr_in if exposure_arr_in is not None else _TAIL_WORKER_STATE_DICT["exposure"]
+    draw_dead_band = float(draw_dead_band_in if draw_dead_band_in is not None
+                           else _TAIL_WORKER_STATE_DICT.get("draw_dead_band", 0.0))
     # AN INTRADAY EXPOSURE (R4c) DRAWS PATTERNS
     if isinstance(exposure_arr, dict):
         intraday_dict = get_intraday_draw_result_dict(ohlcv, date1, date2, exposure_arr, int(seed_in), initial_capital_in,
@@ -573,8 +611,8 @@ def get_random_timing_draw_return_float(seed_in, ohlcv_array_dict_in=None, date1
         return float(intraday_dict["metric_dict"]["total_return"])
     random_arr = get_random_timing_weight_arr(exposure_arr, int(seed_in))
     initial_weight = float(random_arr[0]) if len(random_arr) and np.isfinite(random_arr[0]) else 0.0
-    random_dict = run_weight_path_dict(ohlcv, date1, date2, random_arr, initial_weight, 0.0, initial_capital_in,
-                                       entry_slippage_in, market_exit_slippage_in)
+    random_dict = run_weight_path_dict(ohlcv, date1, date2, random_arr, initial_weight, draw_dead_band,
+                                       initial_capital_in, entry_slippage_in, market_exit_slippage_in)
     return float(random_dict["metric_dict"]["total_return"])
 
 
@@ -582,7 +620,7 @@ def get_random_timing_draw_return_float(seed_in, ohlcv_array_dict_in=None, date1
 def get_random_timing_tail_dict(ohlcv_array_dict_in, date1_in, date2_in, baseline_dict_in, prior_only_dict_in,
                                 design_count_int_in, realized_exposure_bool_in=False, extend_bool_in=True,
                                 process_count_int_in=None, batch_int_in=None, max_draw_int_in=None, alpha_in=None,
-                                intraday_time_tuple_in=None, initial_weight_in=1.0):
+                                intraday_time_tuple_in=None, initial_weight_in=1.0, draw_dead_band_in=0.0):
     """
     k = draws at or above the path; the budget M + 1 = ceil(factor * N / alpha); after the registered draws, batches of
     further seeds run while fewer than M draws are done and k is still at most k_max(M). Stopping early cannot change
@@ -603,7 +641,8 @@ def get_random_timing_tail_dict(ohlcv_array_dict_in, date1_in, date2_in, baselin
         process_count_int_in, batch_int_in, max_draw_int_in (int | None): None = the config values
         alpha_in (float | None): Family-wise alpha (None = RUNNER_MULTIPLE_TESTING_ALPHA)
         intraday_time_tuple_in (tuple | None): The design's intraday times (R4c; the draws are pattern draws)
-        initial_weight_in (float): The path's window-start weight (intraday patterns only)
+        initial_weight_in (float): The path's window-start weight: the leading-keep fill and the intraday patterns
+        draw_dead_band_in (float): Dead band for daily random-timing draws (0.0 for all-or-nothing designs; M4-01)
 
     Returns:
         dict: method_str, design_count, alpha, p_max, path_return_used, draw_target, draw_count,
@@ -637,6 +676,9 @@ def get_random_timing_tail_dict(ohlcv_array_dict_in, date1_in, date2_in, baselin
                                                             intraday_time_tuple_in, initial_weight_in)
         if intraday_exposure_dict is not None:
             exposure_arr = intraday_exposure_dict
+        else:
+            exposure_arr = get_leading_filled_weight_arr(exposure_arr, initial_weight_in)
+    draw_dead_band = float(draw_dead_band_in)
     batch_int = max(1, int(config.RUNNER_RANDOM_TIMING_TAIL_BATCH if batch_int_in is None else batch_int_in))
     process_count = max(1, int(config.RUNNER_RANDOM_TIMING_TAIL_PROCESS_COUNT if process_count_int_in is None
                                else process_count_int_in))
@@ -649,13 +691,14 @@ def get_random_timing_tail_dict(ohlcv_array_dict_in, date1_in, date2_in, baselin
             if process_count > 1 and pool is None:
                 pool = multiprocessing.get_context("spawn").Pool(
                     processes=process_count, initializer=init_tail_draw_worker,
-                    initargs=(ohlcv_array_dict_in, date1_in, date2_in, exposure_arr))
+                    initargs=(ohlcv_array_dict_in, date1_in, date2_in, exposure_arr, draw_dead_band))
             if pool is not None:
                 return_list = pool.map(get_random_timing_draw_return_float, seed_list,
                                        chunksize=max(1, len(seed_list) // (4 * process_count)))
             else:
                 return_list = [get_random_timing_draw_return_float(seed_int, ohlcv_array_dict_in, date1_in, date2_in,
-                                                                   exposure_arr) for seed_int in seed_list]
+                                                                   exposure_arr, draw_dead_band_in=draw_dead_band)
+                               for seed_int in seed_list]
             value_arr = np.asarray(return_list, dtype=float)
             at_or_above_int += int(np.sum(~(value_arr < path_float)))
             draw_count += len(seed_list)

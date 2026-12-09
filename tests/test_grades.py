@@ -607,6 +607,62 @@ def test_reset_records():
            "folders kept, results moved, one note row; --register-from idempotent)")
 
 
+# FUNCTION: LOWER TIER APPEARS ONLY IN NICOLAS'S EMAIL, NEVER IN VISIBLE OR RUN INDEX (D2 BLINDING)
+def test_lower_tier_blinding():
+    """
+    A finished run whose report.json carries lower_tier_dict puts the lower-tier line in Nicolas's email only;
+    visible/state.json, visible/grades/*.json, visible/status/*.json and run_index.csv carry none of it, and the
+    grade dict and RUN_INDEX_COLUMN_LIST are unchanged.
+
+    Returns:
+        None
+    """
+    # TWO FINISHED JOBS WITH IDENTICAL VERDICT: ONE WITH lower_tier_dict IN report.json, ONE WITHOUT
+    path_dict = get_fresh_path_dict()
+    git_func = lambda arg_list_in, **kwarg_dict_in: FAKE_COMMIT_STR + "\n" if arg_list_in[0] == "rev-parse" else ""
+    added_now = datetime.datetime.now()
+    run_queue.add_job_dict(path_dict, DESIGN_STR, "with_lt", now_in=added_now, git_func_in=git_func)
+    run_queue.add_job_dict(path_dict, DESIGN_STR, "without_lt", now_in=added_now + datetime.timedelta(seconds=1),
+                           git_func_in=git_func)
+    verdict_dict = get_verdict_dict("pass", True, False, True, False)
+    sent_list = []
+
+    def send_func(path_dict_in, run_id_str_in, subject_str_in, body_str_in):
+        sent_list.append(body_str_in)
+        return {"sent_bool": True, "detail": "fake"}
+
+    def run_func(job_dict_in, run_id_str_in, log_path_str_in):
+        out_dict = get_graded_run_func(path_dict, verdict_dict)(job_dict_in, run_id_str_in, log_path_str_in)
+        run_folder = Path(path_dict["runs"]) / run_id_str_in
+        report_payload_dict = {"return_dict": {"strategy_total_return": 1.25, "buy_hold_total_return": 1.10},
+                               "multiple_testing_dict": {"design_count": 274}, "judge_hash_str": FAKE_JUDGE_STR}
+        if job_dict_in["note"] == "with_lt":
+            report_payload_dict["lower_tier_dict"] = {"verdict_str": "reached, (c) to confirm", "reached_bool": True}
+        (run_folder / "report.json").write_text(json.dumps(report_payload_dict), encoding="utf-8")
+        return out_dict
+    common_dict = {"judge_func_in": lambda: FAKE_JUDGE_STR, "git_func_in": lambda *args_in, **kwargs_in: "",
+                   "prepare_func_in": lambda job_in: FAKE_RUN_COMMIT_STR}
+    result_list = run_queue.run_queue_list(path_dict, run_func, send_func, **common_dict)
+    assert len(result_list) == 2 and len(sent_list) == 2
+    assert "Lower tier (Nicolas only) REACHED, (C) TO CONFIRM; the parts are in report.md" in sent_list[0]
+    assert "Lower tier n/a" in sent_list[1]
+    # NOTHING IN visible/ OR run_index.csv CARRIES lower, tier OR to confirm
+    check_path_list = [path_dict["state"], path_dict["run_index"]]
+    check_path_list += [os.path.join(path_dict["grades"], name_str) for name_str in os.listdir(path_dict["grades"])]
+    check_path_list += [os.path.join(path_dict["status"], name_str) for name_str in os.listdir(path_dict["status"])]
+    for file_path_str in check_path_list:
+        text_lower_str = Path(file_path_str).read_text(encoding="utf-8").lower()
+        for banned_str in ("lower", "tier", "to confirm"):
+            assert banned_str not in text_lower_str, (file_path_str, banned_str)
+    # RUN_INDEX_COLUMN_LIST AND GRADE DICT ARE UNCHANGED
+    assert all("lower" not in col_str.lower() and "tier" not in col_str.lower() for col_str in run_queue.RUN_INDEX_COLUMN_LIST)
+    grade_with_dict = check_allowed_file(os.path.join(path_dict["grades"], f"{result_list[0]['run_id']}.json"), "grade")
+    grade_without_dict = check_allowed_file(os.path.join(path_dict["grades"], f"{result_list[1]['run_id']}.json"), "grade")
+    assert (grade_with_dict["grade"], grade_with_dict["reason_code"], grade_with_dict["reason"], grade_with_dict["audit"]) == (
+        grade_without_dict["grade"], grade_without_dict["reason_code"], grade_without_dict["reason"], grade_without_dict["audit"])
+    passed("lower tier blinding: email carries the line; visible/, grades, status and run_index.csv carry none of it")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_grade_every_combination()
@@ -614,6 +670,7 @@ if __name__ == "__main__":
     test_error_scrubber()
     test_state_trimmed()
     test_agent_view_end_to_end()
+    test_lower_tier_blinding()
     test_results_log_switch()
     test_reset_records()
     print("\nAll grade tests passed ✅")

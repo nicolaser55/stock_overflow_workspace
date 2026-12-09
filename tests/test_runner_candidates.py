@@ -604,6 +604,61 @@ def test_missing_or_mismatched_view_is_refused():
     passed("a missing or mismatched VIEW.json is refused")
 
 
+# FUNCTION: SPAWNED WORKERS LOAD SIBLING config.py CONSTANTS AS THE PARENT DOES (AUDIT M4-02)
+def test_worker_reads_config_constants():
+    """
+    get_file_design_module copies uppercase constants from a sibling config.py when design.py does not define them,
+    keeps design.py's value when both define it, and runs the preflight on config.py before executing anything.
+
+    Returns:
+        None
+    """
+    # CASE 1: design.py LACKS DEAD_BAND AND INITIAL_WEIGHT; config.py DEFINES THEM
+    from so.runner.run import get_file_design_module, get_candidate_engine
+    case_folder_list = []
+    try:
+        case1_folder_str = tempfile.mkdtemp(prefix="so_worker_cfg_")
+        case_folder_list.append(case1_folder_str)
+        case1_design_str = os.path.join(case1_folder_str, "design.py")
+        with open(case1_design_str, "w", encoding="utf-8") as design_file:
+            design_file.write('EXPERIMENT_NAME = "exp_cfg_1"\n')
+        with open(os.path.join(case1_folder_str, "config.py"), "w", encoding="utf-8") as config_file:
+            config_file.write('DEAD_BAND = 0.2\nINITIAL_WEIGHT = 0.5\nENGINE_NAME = "fractional"\nlower_name = 9\n')
+        mod1 = get_file_design_module(case1_design_str)
+        assert float(mod1.DEAD_BAND) == 0.2 and float(mod1.INITIAL_WEIGHT) == 0.5
+        assert mod1.ENGINE_NAME == "fractional" and not hasattr(mod1, "lower_name")
+        engine1 = get_candidate_engine(mod1)
+        assert abs(engine1.dead_band_float - 0.2) < 1e-12
+        # CASE 2: A CONSTANT DEFINED IN BOTH FILES KEEPS design.py'S VALUE
+        case2_folder_str = tempfile.mkdtemp(prefix="so_worker_cfg_")
+        case_folder_list.append(case2_folder_str)
+        case2_design_str = os.path.join(case2_folder_str, "design.py")
+        with open(case2_design_str, "w", encoding="utf-8") as design_file:
+            design_file.write('EXPERIMENT_NAME = "exp_cfg_2"\nDEAD_BAND = 0.05\n')
+        with open(os.path.join(case2_folder_str, "config.py"), "w", encoding="utf-8") as config_file:
+            config_file.write('DEAD_BAND = 0.2\nINITIAL_WEIGHT = 0.7\n')
+        mod2 = get_file_design_module(case2_design_str)
+        assert float(mod2.DEAD_BAND) == 0.05 and float(mod2.INITIAL_WEIGHT) == 0.7
+        # CASE 3: A config.py WITH A PREFLIGHT-REFUSED CONSTRUCT RAISES BEFORE EXECUTING
+        case3_folder_str = tempfile.mkdtemp(prefix="so_worker_cfg_")
+        case_folder_list.append(case3_folder_str)
+        case3_design_str = os.path.join(case3_folder_str, "design.py")
+        with open(case3_design_str, "w", encoding="utf-8") as design_file:
+            design_file.write('EXPERIMENT_NAME = "exp_cfg_3"\n')
+        with open(os.path.join(case3_folder_str, "config.py"), "w", encoding="utf-8") as config_file:
+            config_file.write('import subprocess\nraise RuntimeError("config.py executed despite preflight")\n')
+        preflight_raised_bool = False
+        try:
+            get_file_design_module(case3_design_str)
+        except ValueError:
+            preflight_raised_bool = True
+        assert preflight_raised_bool, "preflight did not refuse forbidden config.py before execution"
+    finally:
+        for folder_str in case_folder_list:
+            shutil.rmtree(folder_str, ignore_errors=True)
+    passed("worker reads config.py constants: copies missing, keeps design.py override, preflights before executing")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE A TEMPORARY FOLDER THIS FILE CREATED
@@ -621,6 +676,7 @@ if __name__ == "__main__":
         test_resume_after_code_change_is_refused()
         test_dirty_so_is_refused()
         test_missing_or_mismatched_view_is_refused()
+        test_worker_reads_config_constants()
         print("\nAll runner candidate tests passed ✅")
     finally:
         paths.HOLDOUT_WINDOWS_FILE_PATH_STR = REAL_WINDOWS_PATH_STR

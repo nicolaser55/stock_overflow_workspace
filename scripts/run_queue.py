@@ -1910,6 +1910,31 @@ def get_trial_log_count_email_str(path_dict_in, run_id_str_in):
     return f" (pilot included; {multiple_dict.get('current_design_count', 'n/a')} in the trial log)"
 
 
+# FUNCTION: THE LOWER-TIER LINE FOR NICOLAS'S EMAIL ONLY (D2; NEVER IN RUN INDEX OR VISIBLE)
+def get_lower_tier_email_line_str(path_dict_in, run_id_str_in):
+    """
+    Reads lower_tier_dict directly from report.json (not through get_report_number_dict, which feeds
+    run_index.csv). Shown only in Nicolas's email, never in visible/ or the run index.
+
+    Args:
+        path_dict_in (dict): Queue paths
+        run_id_str_in (str): Run id
+
+    Returns:
+        str: One line for the email body
+    """
+    # MISSING REPORT OR MISSING KEY: n/a
+    try:
+        report_dict = read_json(os.path.join(path_dict_in["runs"], run_id_str_in, "report.json"))
+    except (OSError, ValueError):
+        return "Lower tier n/a"
+    lower_tier_dict = report_dict.get("lower_tier_dict")
+    if not isinstance(lower_tier_dict, dict) or not lower_tier_dict.get("verdict_str"):
+        return "Lower tier n/a"
+    verdict_str = re.sub(r"[\x00-\x1f\x7f]+", " ", str(lower_tier_dict["verdict_str"])).strip().upper()[:80]
+    return f"Lower tier (Nicolas only) {verdict_str}; the parts are in report.md"
+
+
 # FUNCTION: THE EMAIL OF A FINISHED RUN (ONE PER FULL RUN, POSITIVE OR NEGATIVE)
 def get_finished_run_email_tuple(path_dict_in, result_dict_in, manifest_dict_in):
     """
@@ -1934,6 +1959,7 @@ def get_finished_run_email_tuple(path_dict_in, result_dict_in, manifest_dict_in)
     line_list = [f"Run {result_dict_in['run_id']}", f"Design {result_dict_in['design']}",
                  f"Note {result_dict_in.get('note', '')}", f"Verdict {label_str}",
                  f"Failed parts {', '.join(failed_list) if failed_list else 'none'}",
+                 get_lower_tier_email_line_str(path_dict_in, result_dict_in["run_id"]),
                  f"Look-ahead check {verdict_dict.get('look_ahead', '')}",
                  f"Total return {get_percent_str(number_dict['strategy_total_return'])} vs buy-and-hold "
                  f"{get_percent_str(number_dict['buy_hold_total_return'])}",
