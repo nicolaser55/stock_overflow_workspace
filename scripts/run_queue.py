@@ -1,5 +1,6 @@
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -1359,42 +1360,66 @@ def get_pid_alive_bool(pid_int_in):
     return True
 
 
-# FUNCTION: TAKE THE RUNNER LOCK (A STALE LOCK IS REPLACED)
-def acquire_runner_lock(path_dict_in, pid_alive_func_in=None):
+# FUNCTION: TAKE THE RUNNER LOCK (NON-BLOCKING FLOCK HELD FOR THE RUNNER'S LIFE)
+def acquire_runner_lock(path_dict_in):
     """
-    The lock holds {pid, host, started_ts}. An existing lock from this host whose process is gone is stale and is
-    replaced; any other existing lock refuses the start.
+    Acquires a non-blocking exclusive flock on runner.lock and keeps the descriptor open for the runner's life (the
+    kernel releases the lock if the process dies). Writes {pid, host, started_ts} into the file for humans.
 
     Args:
         path_dict_in (dict): Queue paths
-        pid_alive_func_in (callable | None): pid -> bool (tests)
+
+    Returns:
+        TextIO: Open lock file object (pass to release_runner_lock in finally)
+    """
+    # OPEN WITHOUT TRUNCATING SO A HELD LOCK KEEPS ITS HOLDER RECORD INTACT
+    lock_file = open(path_dict_in["lock"], "a+", encoding="utf-8")
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        try:
+            lock_file.seek(0)
+            holder_dict = json.loads(lock_file.read())
+        except (ValueError, OSError):
+            holder_dict = {}
+        if not isinstance(holder_dict, dict):
+            holder_dict = {}
+        lock_file.close()
+        raise SystemExit(f"another queue runner holds {path_dict_in['lock']} ({holder_dict or 'unreadable'})")
+    except Exception:
+        lock_file.close()
+        raise
+    # WRITE HOLDER METADATA FOR HUMANS WHILE HOLDING THE EXCLUSIVE LOCK
+    payload_str = json.dumps({"pid": os.getpid(), "host": socket.gethostname(),
+                              "started_ts": datetime.datetime.now().isoformat(timespec="seconds")})
+    lock_file.seek(0)
+    lock_file.truncate(0)
+    lock_file.write(payload_str)
+    lock_file.flush()
+    return lock_file
+
+
+# FUNCTION: RELEASE THE RUNNER LOCK
+def release_runner_lock(lock_file_in, path_dict_in=None):
+    """
+    Removes the lock file on clean exit while holding the lock, then unlocks and closes the descriptor.
+
+    Args:
+        lock_file_in (object): Open file object returned by acquire_runner_lock
+        path_dict_in (dict | None): Queue paths (when given, removes the lock file)
 
     Returns:
         None
     """
-    # CREATE EXCLUSIVELY; ON A CONFLICT, LOOK AT THE HOLDER ONCE
-    pid_alive_func = pid_alive_func_in or get_pid_alive_bool
-    payload_bytes = json.dumps({"pid": os.getpid(), "host": socket.gethostname(),
-                                "started_ts": datetime.datetime.now().isoformat(timespec="seconds")}).encode("utf-8")
-    for _attempt_int in range(2):
+    # REMOVE ON CLEAN EXIT, THEN UNLOCK AND CLOSE
+    try:
+        if path_dict_in is not None and os.path.exists(path_dict_in["lock"]):
+            os.remove(path_dict_in["lock"])
+    finally:
         try:
-            lock_fd = os.open(path_dict_in["lock"], os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            try:
-                holder_dict = read_json(path_dict_in["lock"])
-            except (ValueError, OSError):
-                holder_dict = {}
-            if not isinstance(holder_dict, dict):
-                holder_dict = {}
-            same_host_bool = holder_dict.get("host") == socket.gethostname()
-            if same_host_bool and not pid_alive_func(int(holder_dict.get("pid") or 0)):
-                os.remove(path_dict_in["lock"])
-                continue
-            raise SystemExit(f"another queue runner holds {path_dict_in['lock']} ({holder_dict or 'unreadable'})")
-        os.write(lock_fd, payload_bytes)
-        os.close(lock_fd)
-        return
-    raise SystemExit(f"could not take {path_dict_in['lock']}")
+            fcntl.flock(lock_file_in.fileno(), fcntl.LOCK_UN)
+        finally:
+            lock_file_in.close()
 
 
 # FUNCTION: THE JUDGE COMMIT OF A NEW JOB
@@ -2261,7 +2286,7 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
     """
     # THE RUNNER'S FOLDERS, THE LOCK, THE INDEX COLUMNS, THEN THE JOBS
     make_runner_folder_list(path_dict_in)
-    acquire_runner_lock(path_dict_in, pid_alive_func_in)
+    lock_file = acquire_runner_lock(path_dict_in)
     result_list = []
     prepare_func = prepare_func_in or (lambda job_in: prepare_run_commit_str(job_in, git_func_in))
 
@@ -2314,7 +2339,7 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
             run_one_func(claim_job_dict(path_dict_in, job_dict, lambda: judge_commit_str))
     finally:
         write_state_dict(path_dict_in, None)
-        os.remove(path_dict_in["lock"])
+        release_runner_lock(lock_file, path_dict_in)
     return result_list
 
 

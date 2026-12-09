@@ -237,17 +237,33 @@ def test_queue_runs_files_and_emails():
     assert list(index_pdf["attempt"]) == ["1", "1", "1", "2"] and set(index_pdf["commit"]) == {FAKE_COMMIT_STR} and set(index_pdf["judge_commit"]) == {FAKE_JUDGE_STR}
     assert os.path.isdir(path_dict["running"]) and not os.listdir(path_dict["running"]) and not os.listdir(path_dict["rejected"])
     passed("queue (commit pinned, dirty clone refused, oldest first, filing, failure email, retry under the same run id and judge, run index)")
-    # A SECOND RUNNER IS REFUSED WHILE A LIVE LOCK EXISTS; A STALE LOCK (DEAD PROCESS, SAME HOST) IS REPLACED
-    import socket
-    Path(path_dict["lock"]).write_text(json.dumps({"pid": 4242, "host": socket.gethostname()}), encoding="utf-8")
+    # A SECOND RUNNER IS REFUSED WHILE ANOTHER PROCESS HOLDS THE FLOCK; A STALE FILE DOES NOT BLOCK (M12-02)
+    import subprocess
+    holder_code_str = (
+        "import fcntl, json, os, sys; "
+        "f = open(sys.argv[1], 'a+', encoding='utf-8'); "
+        "fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB); "
+        "f.seek(0); f.truncate(0); f.write(json.dumps({'pid': os.getpid(), 'host': 'holder'})); f.flush(); "
+        "print('LOCKED', flush=True); "
+        "sys.stdin.read()"
+    )
+    holder_proc = subprocess.Popen([sys.executable, "-c", holder_code_str, path_dict["lock"]],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
-        run_fake_queue_list(path_dict, run_func, send_func, pid_alive_func_in=lambda pid_in: True)
-        raise AssertionError("a second runner started")
-    except SystemExit as error:
-        assert "another queue runner" in str(error)
-    assert run_fake_queue_list(path_dict, run_func, send_func, pid_alive_func_in=lambda pid_in: False) == []
+        assert holder_proc.stdout.readline().strip() == "LOCKED"
+        try:
+            run_fake_queue_list(path_dict, run_func, send_func)
+            raise AssertionError("a second runner started while flock was held")
+        except SystemExit as error:
+            assert "another queue runner" in str(error), str(error)
+    finally:
+        holder_proc.stdin.close()
+        holder_proc.wait(timeout=10)
+    # STALE LOCK FILE LEFT ON DISK (NO PROCESS HOLDING FLOCK) DOES NOT BLOCK
+    assert os.path.exists(path_dict["lock"])
+    assert run_fake_queue_list(path_dict, run_func, send_func) == []
     assert not os.path.exists(path_dict["lock"])
-    passed("queue lock (a live runner refuses a second one; a stale lock is replaced)")
+    passed("queue lock (a held flock in another process refuses a second runner; a stale lock file does not block)")
 
 
 # FUNCTION: A JOB OVER ITS TIME LIMIT IS KILLED WITH ITS CHILDREN
@@ -2193,9 +2209,26 @@ def test_vm_tools():
     Path(queue_str, "running", "20261129_x.json").write_text("{}")
     assert "a job is running (20261129_x)" in so_deploy.get_queue_problem_str(data_str)
     os.remove(os.path.join(queue_str, "running", "20261129_x.json"))
-    Path(queue_str, "runner.lock").write_text("1")
-    assert "runner.lock" in so_deploy.get_queue_problem_str(data_str)
-    os.remove(os.path.join(queue_str, "runner.lock"))
+    # A HELD FLOCK ON runner.lock BLOCKS DEPLOY; A STALE OR MISSING FILE DOES NOT (M12-02)
+    import subprocess
+    lock_path_str = os.path.join(queue_str, "runner.lock")
+    holder_code_str = (
+        "import fcntl, sys; "
+        "f = open(sys.argv[1], 'a+', encoding='utf-8'); "
+        "fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB); "
+        "print('LOCKED', flush=True); "
+        "sys.stdin.read()"
+    )
+    holder_proc = subprocess.Popen([sys.executable, "-c", holder_code_str, lock_path_str],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder_proc.stdout.readline().strip() == "LOCKED"
+        assert "runner.lock" in so_deploy.get_queue_problem_str(data_str)
+    finally:
+        holder_proc.stdin.close()
+        holder_proc.wait(timeout=10)
+    assert os.path.exists(lock_path_str) and so_deploy.get_queue_problem_str(data_str) == ""
+    os.remove(lock_path_str)
     assert so_deploy.get_queue_problem_str(data_str) == ""
     judge_dict = so_deploy.get_judge_output_dict(["NEW_JUDGE_HASH=abc", "OLD_JUDGE_HASH=abd", "JUDGE_FILE_CHANGED=scripts/x.py",
                                                   "PROTECTED_CHANGED=vm/y.sh", "PROTECTED_CHANGED=docs/z.md", "noise"])
