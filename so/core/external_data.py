@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 import pandas as pd
 from so import paths
 
@@ -20,7 +21,11 @@ Rules every reader applies (the same pattern as so.features.vix_features):
     - the cutoff date is required; with the holdout guard on it must lie strictly before the replay boundary;
     - the header must equal the contract exactly (another version raises instead of being guessed);
     - date must be the New York date of available_ts (the refresh cuts the view on date, so the two must agree);
-    - rows dated after the cutoff are dropped right after parsing; with the guard on, a row on or after the boundary raises.
+    - rows dated after the cutoff are dropped right after parsing; with the guard on, a row on or after the boundary raises;
+    - vintage clock checks (audit M5-09; refusals only): non-revision SPY dividend rows must have available_ts at or after
+      09:30 New York on ex_date, and revision rows must have available_ts strictly after the earliest non-revision row of
+      the same (ex_date, distribution_type) when loaded; 3-month T-bill rows must have available_ts at or after 16:30 New
+      York on the first weekday after observation_date and date at or after vintage_realtime_start.
 
 Both sources are vintage sources: each row carries its own available_ts, and a revision is a later row with the same key.
 The registry (so.core.point_in_time) collapses them to the release known at the decision.
@@ -144,6 +149,29 @@ def read_spy_dividends_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_hol
     # ONE ROW PER (EX-DATE, TYPE, RELEASE)
     if dividend_pdf.duplicated(SPY_DIVIDENDS_KEY_STR_LIST + ["available_ts"]).any():
         raise ValueError("❌ SPY dividends: two rows with the same ex_date, distribution_type and available_ts")
+    # VINTAGE CLOCKS (AUDIT M5-09): NON-REVISION AT/AFTER EX-DATE 09:30 NY; REVISION STRICTLY AFTER FIRST NON-REVISION
+    if len(dividend_pdf):
+        non_rev_pdf = dividend_pdf[dividend_pdf["vintage_kind"] != "revision"]
+        early_count = 0
+        for row in non_rev_pdf.itertuples(index=False):
+            floor_ts = pd.Timestamp(year=row.ex_date.year, month=row.ex_date.month, day=row.ex_date.day,
+                                    hour=9, minute=30, tz=NY_TZ_STR)
+            if row.available_ts < floor_ts:
+                early_count += 1
+        if early_count:
+            raise ValueError(f"❌ SPY dividends: {early_count} non-revision rows with available_ts before 09:30 New York on ex_date")
+        earliest_by_key_dict = {}
+        for row in non_rev_pdf.itertuples(index=False):
+            key_tuple = (row.ex_date, row.distribution_type)
+            if key_tuple not in earliest_by_key_dict or row.available_ts < earliest_by_key_dict[key_tuple]:
+                earliest_by_key_dict[key_tuple] = row.available_ts
+        rev_early_count = 0
+        for row in dividend_pdf[dividend_pdf["vintage_kind"] == "revision"].itertuples(index=False):
+            key_tuple = (row.ex_date, row.distribution_type)
+            if key_tuple in earliest_by_key_dict and row.available_ts <= earliest_by_key_dict[key_tuple]:
+                rev_early_count += 1
+        if rev_early_count:
+            raise ValueError(f"❌ SPY dividends: {rev_early_count} revision rows not strictly after the earliest non-revision release")
     return dividend_pdf.sort_values(["ex_date", "available_ts"]).reset_index(drop=True)
 
 # FUNCTION: READ THE 3-MONTH T-BILL RATE (FRED DTB3, DISCOUNT BASIS, PERCENT)
@@ -178,4 +206,20 @@ def read_tbill_3m_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_holdout_
     # ONE ROW PER (OBSERVATION, RELEASE)
     if rate_pdf.duplicated(TBILL_3M_KEY_STR_LIST + ["available_ts"]).any():
         raise ValueError("❌ 3-month T-bill: two rows with the same observation_date and available_ts")
+    # VINTAGE CLOCKS (AUDIT M5-09): AT/AFTER 16:30 NY ON THE FIRST WEEKDAY AFTER OBSERVATION_DATE, AND DATE >= REALTIME_START
+    if len(rate_pdf):
+        early_clock_count = 0
+        for row in rate_pdf.itertuples(index=False):
+            next_weekday = row.observation_date + timedelta(days=1)
+            while next_weekday.weekday() >= 5:
+                next_weekday += timedelta(days=1)
+            floor_ts = pd.Timestamp(year=next_weekday.year, month=next_weekday.month, day=next_weekday.day,
+                                    hour=16, minute=30, tz=NY_TZ_STR)
+            if row.available_ts < floor_ts:
+                early_clock_count += 1
+        if early_clock_count:
+            raise ValueError(f"❌ 3-month T-bill: {early_clock_count} rows with available_ts before 16:30 New York on the next weekday")
+        before_realtime_count = int((rate_pdf["date"] < rate_pdf["vintage_realtime_start"]).sum())
+        if before_realtime_count:
+            raise ValueError(f"❌ 3-month T-bill: {before_realtime_count} rows dated before vintage_realtime_start")
     return rate_pdf.sort_values(["observation_date", "available_ts"]).reset_index(drop=True)

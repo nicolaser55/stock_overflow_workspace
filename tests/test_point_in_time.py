@@ -438,6 +438,71 @@ def test_external_sources():
     passed("SPY_DIVIDENDS and TBILL_3M: contract, clocks, cutoff, vintage as-of, guard, disk loader, runner view = development")
 
 
+# FUNCTION: TEST VINTAGE SOURCE CLOCK RULES (AUDIT M5-09)
+def test_external_source_clocks():
+    """
+    Non-revision SPY dividends before 09:30 NY on ex_date, revisions at or before the first release, T-bill rows
+    before 16:30 NY on the next weekday, and T-bill rows dated before vintage_realtime_start each raise ValueError.
+
+    Returns:
+        None
+    """
+    # TEMPORARY FOLDER FOR CONTRACT CSVs
+    from so.core.external_data import (read_spy_dividends_pdf, read_tbill_3m_pdf,
+                                       SPY_DIVIDENDS_COLUMN_STR_LIST, TBILL_3M_COLUMN_STR_LIST)
+    clock_dir_str = os.path.join(TEMP_ROOT_STR, "external_clocks")
+    os.makedirs(clock_dir_str, exist_ok=True)
+    # VALID DIVIDEND + REVISION PASSES
+    good_div_rows = [
+        ["2010-03-19", "2010-03-19 09:30:00-04:00", "2010-03-19", "2010-03-23", "2010-04-30", "", "0.5128", "regular", "USD", "first_seen", "r1"],
+        ["2010-03-22", "2010-03-22 10:00:00-04:00", "2010-03-19", "2010-03-23", "2010-04-30", "", "0.5130", "regular", "USD", "revision", "r2"],
+    ]
+    pd.DataFrame(good_div_rows, columns=SPY_DIVIDENDS_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "spy_dividends.csv"), index=False)
+    assert len(read_spy_dividends_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)) == 2
+    # FIRST-SEEN DIVIDEND AT 09:29 ON EX-DATE RAISES
+    early_div_rows = [
+        ["2010-03-19", "2010-03-19 09:29:00-04:00", "2010-03-19", "2010-03-23", "2010-04-30", "", "0.5128", "regular", "USD", "first_seen", "r1"],
+    ]
+    pd.DataFrame(early_div_rows, columns=SPY_DIVIDENDS_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "spy_dividends.csv"), index=False)
+    try:
+        read_spy_dividends_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)
+        raise AssertionError("first-seen dividend at 09:29 was accepted")
+    except ValueError as error:
+        assert "1" in str(error)
+    # REVISION BEFORE ITS FIRST RELEASE RAISES
+    bad_rev_rows = [
+        ["2010-03-19", "2010-03-19 10:00:00-04:00", "2010-03-19", "2010-03-23", "2010-04-30", "", "0.5128", "regular", "USD", "first_seen", "r1"],
+        ["2010-03-19", "2010-03-19 09:30:00-04:00", "2010-03-19", "2010-03-23", "2010-04-30", "", "0.5130", "regular", "USD", "revision", "r2"],
+    ]
+    pd.DataFrame(bad_rev_rows, columns=SPY_DIVIDENDS_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "spy_dividends.csv"), index=False)
+    try:
+        read_spy_dividends_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)
+        raise AssertionError("revision before first release was accepted")
+    except ValueError as error:
+        assert "1" in str(error)
+    # VALID T-BILL ROW (FRIDAY 2010-01-08 -> NEXT WEEKDAY MONDAY 2010-01-11 AT 16:30 NY) PASSES
+    good_tbill_rows = [["2010-01-11", "2010-01-11 16:30:00-05:00", "2010-01-08", "0.08", "2010-01-11", "first_seen", "r1"]]
+    pd.DataFrame(good_tbill_rows, columns=TBILL_3M_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "dtb3.csv"), index=False)
+    assert len(read_tbill_3m_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)) == 1
+    # T-BILL ROW AT 16:29 ON THE NEXT WEEKDAY RAISES
+    early_tbill_rows = [["2010-01-11", "2010-01-11 16:29:00-05:00", "2010-01-08", "0.08", "2010-01-11", "first_seen", "r1"]]
+    pd.DataFrame(early_tbill_rows, columns=TBILL_3M_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "dtb3.csv"), index=False)
+    try:
+        read_tbill_3m_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)
+        raise AssertionError("T-bill row at 16:29 on next weekday was accepted")
+    except ValueError as error:
+        assert "1" in str(error)
+    # T-BILL ROW DATED BEFORE vintage_realtime_start RAISES
+    bad_rt_rows = [["2010-01-11", "2010-01-11 16:30:00-05:00", "2010-01-08", "0.08", "2010-01-12", "first_seen", "r1"]]
+    pd.DataFrame(bad_rt_rows, columns=TBILL_3M_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "dtb3.csv"), index=False)
+    try:
+        read_tbill_3m_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)
+        raise AssertionError("T-bill row before vintage_realtime_start was accepted")
+    except ValueError as error:
+        assert "1" in str(error)
+    passed("external source clocks (M5-09): dividend 09:30 & revision order, T-bill 16:30 next weekday & realtime_start")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -451,6 +516,7 @@ if __name__ == "__main__":
         test_unregistered()
         test_vix_regression()
         test_external_sources()
+        test_external_source_clocks()
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL
         if REAL_WINDOWS_EXISTS_BOOL:
             assert os.path.getsize(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_SIZE_INT
