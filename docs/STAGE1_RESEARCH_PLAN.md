@@ -119,7 +119,7 @@ points 10 and 11. No recorded result or verdict changes.
    (point 10).
 8. **Forward data.** Nicolas keeps downloading new data into the quarantine. The development view and the holdout
    window stay frozen (no `refresh_development_view.py`) until a deliberate refresh, so results stay comparable and
-   the new months stay untouched by any experiment.
+   the new months stay untouched by any experiment. The refresh and its slide rule are in `pipeline/README.md`.
 9. **Research practice.**
    - Prefer ideas that trade rarely and stay invested most of the time: costs removed exp14's small gross gain.
    - Rank eligible ideas by expected turnover and by out-of-sample evidence (replications across periods and
