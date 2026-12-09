@@ -15,8 +15,9 @@ running:
   3. the runner clone has no change to tracked files and core.autocrlf is "true" (the registered folder hashes were
      taken with it; another value would make every registered version look changed);
   4. HEAD moves to the commit; the judge hash (so.runner.judge_identity of each commit's git objects, computed as
-     so_runner with the runner's Python) of the last deployed commit and of the new one are printed with the judge and
-     protected files changed between them. When the judge hash changes, or on a first deploy, you type the first 8
+     so_runner with the runner's Python) of the last deployed commit and of the new one are printed with the judge
+     files changed, added to or removed from the judge set, and other protected files changed between them. When the
+     judge hash changes, or on a first deploy, you type the first 8
      characters of the new hash (the deploy is where a judge change must be seen);
   5. refs/deployed = the commit (a reflog entry with the time and the account), checked with HEAD;
   6. the service is restarted when it is enabled (so the new queue script runs), and the watch must log
@@ -79,6 +80,10 @@ if old_str:
             print(f"JUDGE_FILE_CHANGED={path_str}")
         elif get_judge_glob_match_bool(path_str, old_dict["glob_list"]) or get_judge_glob_match_bool(path_str, new_dict["glob_list"]):
             print(f"PROTECTED_CHANGED={path_str}")
+    for path_str in sorted(new_dict["rel_set"] - old_dict["rel_set"]):
+        print(f"JUDGE_FILE_ADDED={path_str}")
+    for path_str in sorted(old_dict["rel_set"] - new_dict["rel_set"]):
+        print(f"JUDGE_FILE_REMOVED={path_str}")
     print(f"CHANGED_FILE_COUNT={len(changed_list)}")
 '''
 
@@ -133,10 +138,11 @@ def get_judge_output_dict(line_list_in):
         line_list_in (list[str]): Output lines of JUDGE_CODE_STR
 
     Returns:
-        dict: the KEY=VALUE pairs, plus "judge_file_list" and "protected_list" (the repeated keys)
+        dict: the KEY=VALUE pairs, plus "judge_file_list", "judge_added_list", "judge_removed_list" and "protected_list"
+              (the repeated keys)
     """
     # REPEATED KEYS ARE LISTS
-    output_dict = {"judge_file_list": [], "protected_list": []}
+    output_dict = {"judge_file_list": [], "judge_added_list": [], "judge_removed_list": [], "protected_list": []}
     for line_str in line_list_in:
         match = re.match(r"^([A-Z_]+)=(.*)$", line_str.strip())
         if not match:
@@ -144,6 +150,10 @@ def get_judge_output_dict(line_list_in):
         key_str, value_str = match.group(1), match.group(2)
         if key_str == "JUDGE_FILE_CHANGED":
             output_dict["judge_file_list"].append(value_str)
+        elif key_str == "JUDGE_FILE_ADDED":
+            output_dict["judge_added_list"].append(value_str)
+        elif key_str == "JUDGE_FILE_REMOVED":
+            output_dict["judge_removed_list"].append(value_str)
         elif key_str == "PROTECTED_CHANGED":
             output_dict["protected_list"].append(value_str)
         else:
@@ -324,6 +334,13 @@ def deploy(expect_str_in, data_str_in, input_func_in=input):
         print(f"files changed since the last deploy: {judge_dict.get('CHANGED_FILE_COUNT')}")
         print(f"  judge files changed:     {'' if judge_dict['judge_file_list'] else 'none'}")
         for path_str in judge_dict["judge_file_list"]:
+            print(f"    {path_str}")
+        print(f"  judge files added (in the judge set now, content may be unchanged): "
+              f"{'' if judge_dict['judge_added_list'] else 'none'}")
+        for path_str in judge_dict["judge_added_list"]:
+            print(f"    {path_str}")
+        print(f"  judge files removed from the judge set: {'' if judge_dict['judge_removed_list'] else 'none'}")
+        for path_str in judge_dict["judge_removed_list"]:
             print(f"    {path_str}")
         print(f"  other protected changed: {'' if judge_dict['protected_list'] else 'none'}")
         for path_str in judge_dict["protected_list"]:
