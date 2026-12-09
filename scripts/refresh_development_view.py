@@ -1213,7 +1213,6 @@ def build_development_view_list(view_root_str_in, quarantine_root_str_in, start_
     # EACH RESEARCH FOLDER, FILES ONLY
     for name_str in VIEW_PATH_NAME_LIST:
         source_folder_str = paths.get_quarantine_named_path_str(name_str)
-        dest_folder_str = paths.get_named_data_path_str(name_str)
         if not os.path.isdir(source_folder_str):
             continue
         for file_name_str in os.listdir(source_folder_str):

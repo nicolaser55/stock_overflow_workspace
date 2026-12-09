@@ -597,7 +597,6 @@ def run_lookahead_job_dict(job_dict_in):
     data_context = (read_pickle(job_dict_in["context_path_str"])
                     if get_file_exists_bool(job_dict_in["context_path_str"]) else None)
     date1 = get_date(job_dict_in["date1"])
-    date2 = get_date(job_dict_in["date2"])
     cut_ts = None
     cut_time_str = job_dict_in.get("cut_time_str")
     if kind_str in INTRADAY_KIND_STR_LIST:

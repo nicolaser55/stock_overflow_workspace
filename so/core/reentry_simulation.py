@@ -4,8 +4,8 @@ import numpy as np
 from so import config
 # IMPORT TRADE EXECUTION FUNCTIONS (FEES AND SHARE COUNT)
 from so.core.trade_execution import calculate_side_fee, get_affordable_share_count
-# IMPORT BACKTEST FUNCTIONS (DAILY EQUITY, FIRST ENTRY BAR, BUY AND HOLD)
-from so.core.backtest_simulation import get_daily_equity_pdf, get_session_first_entry_idx, simulate_buy_and_hold_dict
+# IMPORT BACKTEST FUNCTIONS (DAILY EQUITY, FIRST ENTRY BAR)
+from so.core.backtest_simulation import get_daily_equity_pdf, get_session_first_entry_idx
 # IMPORT PERFORMANCE METRICS
 from so.core.performance_metrics import get_sharpe_ratio, get_max_drawdown
 # IMPORT DAILY FEATURE FUNCTIONS (DECISION AND FILL BARS)

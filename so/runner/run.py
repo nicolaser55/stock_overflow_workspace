@@ -1142,7 +1142,7 @@ def get_holdout_ledger_fields_dict(verdict_dict_in, baseline_dict_in, reported_p
         strategy_log=("daily_return_strategy", lambda series: float(np.log1p(series).sum())),
         buy_hold_log=("daily_return_buy_hold", lambda series: float(np.log1p(series).sum())))
     month_excess_arr = (month_pdf["strategy_log"] - month_pdf["buy_hold_log"]).to_numpy(dtype=float)
-    start_date, end_date = get_date(start_date_in), get_date(end_date_in)
+    start_date = get_date(start_date_in)
     holdout_period_pdf = period_pdf_in[period_pdf_in["period_end"].map(get_date) >= start_date]
     candidate_dict = {int(period_row.period_id): governing_dict_in.get(int(period_row.period_id))
                       for period_row in holdout_period_pdf.itertuples(index=False)}
