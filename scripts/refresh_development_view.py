@@ -17,8 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from so import config, paths
 # IMPORT THE NEW YORK TIME ZONE
 from so.core.datetime_utils import ny_tz
-# IMPORT THE DATED SPY FILE NAME CHECK
-from so.core.raw_data import is_valid_spy_file_name_bool
+# IMPORT THE BAR-QUALITY GATE (AUDIT M5-03)
+from so.core.data_quality import (
+    get_bar_quality_gate_dict,
+    get_bar_quality_issue_pdf,
+    read_bar_quality_allow_pdf,
+)
+# IMPORT THE DATED SPY FILE NAME CHECK AND RAW LOADER
+from so.core.raw_data import get_complete_ohlcv_pdf, is_valid_spy_file_name_bool
 # IMPORT THE HOLDOUT HELPERS (LATEST SESSION, SESSION LIST, SLIDE, PLANNED WINDOW)
 from so.core.holdout import (
     compute_holdout_window_dict,
@@ -56,6 +62,8 @@ holdout). The scanned tail is twice that window.
 WORKSPACE_PATH_STR = str(Path(__file__).resolve().parents[1])
 # THE ONLY REGISTRY FILE THIS SCRIPT MAY COMMIT
 REGISTRY_COMMIT_PATH_STR = os.path.normcase(os.path.abspath(os.path.join(WORKSPACE_PATH_STR, "records", "holdout_windows.csv")))
+# THE BAR-QUALITY ALLOW-LIST CSV (AUDIT M5-03; NO CLI OPTION SWITCHES THE GATE OFF)
+BAR_QUALITY_ALLOW_PATH_STR = os.path.join(WORKSPACE_PATH_STR, "records", "bar_quality_allow.csv")
 # THE BUILDER SOURCE FILES RECORDED IN view_manifest.json (AUDIT M5-02)
 BUILDER_PROVENANCE_FILE_LIST = [
     "scripts/build_pipeline_data.py",
@@ -1492,6 +1500,31 @@ def write_plan_lines(folder_plan_list_in, start_date_in, would_slide_str_in=None
             bytes_int = int(plan_dict.get(f"{action_str}_bytes", 0))
             print(f"  {action_str:8} {count_int:6d} files {bytes_int:15d} bytes")
 
+# FUNCTION: FORMAT BAR-QUALITY GATE LINES (COUNTS ONLY ON OR AFTER WINDOW START)
+def get_bar_quality_gate_line_list(gate_dict_in):
+    """
+    Formats unaccepted pre-window issues, unmatched allow rows, and the single window_issue_count total.
+    Never includes any date on or after the window start.
+
+    Args:
+        gate_dict_in (dict): Output of get_bar_quality_gate_dict
+
+    Returns:
+        list[str]: Lines to print
+    """
+    # PRE-WINDOW DATES ONLY; WINDOW/FORWARD ISSUES APPEAR AS ONE COUNT
+    line_list = []
+    for item_dict in gate_dict_in["unaccepted"]:
+        line_list.append(
+            f"bar quality unaccepted: {item_dict['session_date']} {item_dict['kind']} count={item_dict['count']}"
+        )
+    for item_dict in gate_dict_in["unmatched"]:
+        line_list.append(
+            f"bar quality unmatched allow row: {item_dict['session_date']} {item_dict['kind']} count={item_dict['count']}"
+        )
+    line_list.append(f"bar quality window_issue_count={gate_dict_in['window_issue_count']}")
+    return line_list
+
 # FUNCTION: RUN THE DEVELOPMENT VIEW REFRESH
 def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_in=None, plan_bool_in=False):
     """
@@ -1511,30 +1544,41 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
     root_dict = check_refresh_roots_dict()
     view_root_str = root_dict["view_root_str"]
     quarantine_root_str = root_dict["quarantine_root_str"]
+    # READ RAW BARS ONCE AND DECIDE THE WINDOW BEFORE ANYTHING IS WRITTEN OR DELETED
+    raw_path_str = paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR")
+    tsday_path_str = paths.get_quarantine_named_path_str("LOCAL_TSDAY_DATA_FILE_PATH_STR") + "TSDAY_data.csv"
+    raw_ohlcv_pdf = get_complete_ohlcv_pdf(raw_path_str, enforce_holdout_bool_in=False)
+    session_date_list = sorted(set(raw_ohlcv_pdf["date"].tolist()))
+    before_dict = get_active_holdout_window_dict()
+    proposed_dict = compute_holdout_window_dict(session_date_list)
+    would_slide_str = None
+    if str(proposed_dict["start"]) == str(before_dict["start"]) and str(proposed_dict["end"]) == str(before_dict["end"]):
+        target_start_date = pd.Timestamp(before_dict["start"]).date()
+        planned_window_dict = before_dict
+    elif pd.Timestamp(proposed_dict["start"]).date() > pd.Timestamp(before_dict["start"]).date():
+        target_start_date = pd.Timestamp(proposed_dict["start"]).date()
+        planned_window_dict = proposed_dict
+        would_slide_str = f"would slide {before_dict['window_id']} -> {proposed_dict['window_id']} (not written)"
+    else:
+        target_start_date = pd.Timestamp(before_dict["start"]).date()
+        planned_window_dict = before_dict
+        would_slide_str = f"would refuse to slide {before_dict['window_id']} (not written)"
+    # RUN THE BAR-QUALITY GATE BEFORE WRITING OR DELETING ANYTHING (AUDIT M5-03)
+    issue_pdf = get_bar_quality_issue_pdf(raw_ohlcv_pdf, session_date_list[0], session_date_list[-1])
+    allow_pdf = read_bar_quality_allow_pdf(BAR_QUALITY_ALLOW_PATH_STR)
+    gate_dict = get_bar_quality_gate_dict(issue_pdf, allow_pdf, target_start_date)
+    if not gate_dict["pass_bool"]:
+        for gate_line_str in get_bar_quality_gate_line_list(gate_dict):
+            print(gate_line_str, flush=True)
+        if not plan_bool_in:
+            raise SystemExit(1)
     if plan_bool_in:
-        raw_path_str = paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR")
-        tsday_path_str = paths.get_quarantine_named_path_str("LOCAL_TSDAY_DATA_FILE_PATH_STR") + "TSDAY_data.csv"
         last_session_date = get_latest_session_date(raw_path_str, tsday_path_str)
-        session_date_list = get_raw_session_date_list(raw_path_str)
-        before_dict = get_active_holdout_window_dict()
-        proposed_dict = compute_holdout_window_dict(session_date_list)
-        would_slide_str = None
-        if str(proposed_dict["start"]) == str(before_dict["start"]) and str(proposed_dict["end"]) == str(before_dict["end"]):
-            start_date = pd.Timestamp(before_dict["start"]).date()
-            window_dict = before_dict
-        elif pd.Timestamp(proposed_dict["start"]).date() > pd.Timestamp(before_dict["start"]).date():
-            start_date = pd.Timestamp(proposed_dict["start"]).date()
-            window_dict = proposed_dict
-            would_slide_str = f"would slide {before_dict['window_id']} -> {proposed_dict['window_id']} (not written)"
-        else:
-            start_date = pd.Timestamp(before_dict["start"]).date()
-            window_dict = before_dict
-            would_slide_str = f"would refuse to slide {before_dict['window_id']} (not written)"
-        folder_plan_list = get_folder_plan_list(view_root_str, quarantine_root_str, start_date, session_date_list)
-        write_plan_lines(folder_plan_list, start_date, would_slide_str_in=would_slide_str)
-        return {"window_dict": window_dict, "last_session_date": last_session_date, "slid_bool": False,
+        folder_plan_list = get_folder_plan_list(view_root_str, quarantine_root_str, target_start_date, session_date_list)
+        write_plan_lines(folder_plan_list, target_start_date, would_slide_str_in=would_slide_str)
+        return {"window_dict": planned_window_dict, "last_session_date": last_session_date, "slid_bool": False,
                 "finding_list": [], "view_path_str": None, "log_path_str": None, "plan_bool": True,
-                "folder_plan_list": folder_plan_list, "build_seconds": 0.0, "scan_seconds": 0.0}
+                "folder_plan_list": folder_plan_list, "build_seconds": 0.0, "scan_seconds": 0.0, "gate_dict": gate_dict}
     run_ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_folder_str = os.path.join(os.path.abspath(quarantine_root_str), "refresh_logs")
     os.makedirs(log_folder_str, exist_ok=True)
@@ -1543,6 +1587,7 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         write_log_line(log_file, f"refresh {run_ts_str}")
         write_log_line(log_file, f"SO_DATA_PATH={view_root_str}")
         write_log_line(log_file, f"SO_QUARANTINE_PATH={quarantine_root_str}")
+        write_log_line(log_file, f"bar quality gate passed (window_issue_count={gate_dict['window_issue_count']})")
         # DELETE THE STAMP FIRST SO A HALF-BUILT VIEW CAN NEVER BE USED
         delete_view_stamp(view_root_str)
         write_log_line(log_file, "deleted VIEW.json")
@@ -1550,13 +1595,9 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         if run_pipeline_bool_in:
             run_pipeline_build_step(quarantine_root_str, execute_func_in=execute_func_in, log_file_in=log_file)
         # LATEST QUARANTINE SESSION: RAW SPY MUST EQUAL STEP06
-        raw_path_str = paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR")
-        tsday_path_str = paths.get_quarantine_named_path_str("LOCAL_TSDAY_DATA_FILE_PATH_STR") + "TSDAY_data.csv"
         last_session_date = get_latest_session_date(raw_path_str, tsday_path_str)
-        session_date_list = get_raw_session_date_list(raw_path_str)
         write_log_line(log_file, f"quarantine last session {last_session_date}")
         # SLIDE THE REGISTERED WINDOW TO THE LATEST TWELVE MONTHS
-        before_dict = get_active_holdout_window_dict()
         reason_str = f"new data through {last_session_date}"
         after_dict = slide_holdout_window_dict(session_date_list, reason_str)
         slid_bool = str(after_dict["window_id"]) != str(before_dict["window_id"])
@@ -1586,7 +1627,7 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         write_log_line(log_file, f"wrote {view_path_str}")
     return {"window_dict": window_dict, "last_session_date": last_session_date, "slid_bool": slid_bool,
             "finding_list": finding_list, "view_path_str": view_path_str, "log_path_str": log_path_str,
-            "build_seconds": build_seconds, "scan_seconds": scan_seconds}
+            "build_seconds": build_seconds, "scan_seconds": scan_seconds, "gate_dict": gate_dict}
 
 # IF RUN AS A SCRIPT
 if __name__ == "__main__":

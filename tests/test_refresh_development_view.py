@@ -34,9 +34,12 @@ assert_temporary_data_root()
 # IMPORT THE SHARED MODULES AND THE REFRESH SCRIPT
 import pandas as pd
 from so import paths, config
+from so.core.data_quality import get_bar_quality_issue_pdf
 from so.core.datetime_utils import ny_tz, get_date_range_market_schedule_pdf
 from so.core.holdout import compute_holdout_window_dict, open_holdout_window_dict, get_active_holdout_window_dict
+from so.core.raw_data import get_complete_ohlcv_pdf
 from so.features.barrier_labels import encode_TSBAR_cell_str
+import refresh_development_view
 from refresh_development_view import (
     UNRESOLVED_TSBAR_CELL_STR,
     check_refresh_roots_dict,
@@ -51,9 +54,34 @@ from refresh_development_view import (
 REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
 REAL_WINDOWS_EXISTS_BOOL = os.path.isfile(REAL_WINDOWS_PATH_STR)
 REAL_WINDOWS_SIZE_INT = os.path.getsize(REAL_WINDOWS_PATH_STR) if REAL_WINDOWS_EXISTS_BOOL else None
-# POINT THE SUITE AT A TEMPORARY REGISTRY
+# POINT THE SUITE AT A TEMPORARY REGISTRY AND A TEMPORARY BAR-QUALITY ALLOW-LIST
 REGISTRY_PATH_STR = os.path.join(TEMP_VIEW_STR, "holdout_windows.csv")
+TEMP_ALLOW_PATH_STR = os.path.join(TEMP_VIEW_STR, "bar_quality_allow.csv")
 paths.HOLDOUT_WINDOWS_FILE_PATH_STR = REGISTRY_PATH_STR
+refresh_development_view.BAR_QUALITY_ALLOW_PATH_STR = TEMP_ALLOW_PATH_STR
+
+
+# FUNCTION: WRITE A TEMPORARY BAR-QUALITY ALLOW-LIST FROM THE SYNTHETIC TREE'S PRE-WINDOW ISSUES
+def write_allow_list_from_bars_str(raw_path_str_in, start_date_in, dest_path_str_in):
+    """
+    Computes get_bar_quality_issue_pdf on a synthetic raw folder and writes pre-window issues as the allow-list.
+
+    Args:
+        raw_path_str_in (str): Synthetic raw SPY folder
+        start_date_in (datetime.date): Window start
+        dest_path_str_in (str): Destination allow-list CSV
+
+    Returns:
+        str: Destination path
+    """
+    # TWO-BAR SYNTHETIC SESSIONS HAVE KNOWN QUALITY ISSUES BEFORE THE WINDOW START
+    ohlcv_pdf = get_complete_ohlcv_pdf(raw_path_str_in, enforce_holdout_bool_in=False)
+    session_list = sorted(set(ohlcv_pdf["date"].tolist()))
+    issue_pdf = get_bar_quality_issue_pdf(ohlcv_pdf, session_list[0], session_list[-1])
+    before_pdf = issue_pdf[issue_pdf["session_date"] < pd.Timestamp(start_date_in).date()].copy()
+    before_pdf["reason"] = "synthetic fixture"
+    before_pdf[["session_date", "kind", "count", "reason"]].to_csv(dest_path_str_in, index=False)
+    return dest_path_str_in
 
 # FUNCTION: PRINT A PASSED TEST
 def passed(name_str_in):
@@ -472,6 +500,7 @@ def test_first_view_cut_and_redact():
         marker_file.write("keep\n")
     # THE TWO UNDATED CONTRACT FILES (SPY DIVIDENDS, T-BILL): ROWS ARE CUT ON date, THE DAY EACH VALUE BECAME PUBLIC
     external_dict = write_external_quarantine_files(start_date)
+    write_allow_list_from_bars_str(paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR"), start_date, TEMP_ALLOW_PATH_STR)
     result_dict = run_refresh_development_view_dict(run_pipeline_bool_in=False)
     assert result_dict["slid_bool"] is False
     for relative_str, kept_line_list in external_dict.items():
@@ -601,6 +630,8 @@ def test_slide_moves_sessions_and_fills_labels(tree_dict_in):
     later_list = tree_dict["session_date_list"]
     later_window_dict = compute_holdout_window_dict(later_list)
     assert later_window_dict["start"] > tree_dict_in["start_date"]
+    write_allow_list_from_bars_str(paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR"),
+                                   later_window_dict["start"], TEMP_ALLOW_PATH_STR)
     result_dict = run_refresh_development_view_dict(run_pipeline_bool_in=False)
     assert result_dict["slid_bool"] is True
     window_dict = get_active_holdout_window_dict()
@@ -909,11 +940,16 @@ def test_refresh_timing_and_projection():
     saved_view_str = os.environ["SO_DATA_PATH"]
     saved_quarantine_str = os.environ["SO_QUARANTINE_PATH"]
     saved_registry_str = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
+    saved_allow_str = refresh_development_view.BAR_QUALITY_ALLOW_PATH_STR
     try:
         os.environ["SO_DATA_PATH"] = timing_view_str
         os.environ["SO_QUARANTINE_PATH"] = timing_quarantine_str
         paths.HOLDOUT_WINDOWS_FILE_PATH_STR = os.path.join(timing_view_str, "holdout_windows.csv")
         tree_dict = build_timing_tree_dict(timing_quarantine_str)
+        timing_allow_str = os.path.join(timing_view_str, "bar_quality_allow.csv")
+        write_allow_list_from_bars_str(paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR"),
+                                       tree_dict["start_date"], timing_allow_str)
+        refresh_development_view.BAR_QUALITY_ALLOW_PATH_STR = timing_allow_str
         open_holdout_window_dict(tree_dict["session_date_list"],
                                  f"OPEN {tree_dict['window_dict']['start']} {tree_dict['window_dict']['end']}",
                                  file_path_str_in=paths.HOLDOUT_WINDOWS_FILE_PATH_STR)
@@ -954,6 +990,7 @@ def test_refresh_timing_and_projection():
         os.environ["SO_DATA_PATH"] = saved_view_str
         os.environ["SO_QUARANTINE_PATH"] = saved_quarantine_str
         paths.HOLDOUT_WINDOWS_FILE_PATH_STR = saved_registry_str
+        refresh_development_view.BAR_QUALITY_ALLOW_PATH_STR = saved_allow_str
         shutil.rmtree(timing_view_str, ignore_errors=True)
         shutil.rmtree(timing_quarantine_str, ignore_errors=True)
 
@@ -1030,6 +1067,82 @@ def test_stray_spy_csv_fails_scan(tree_dict_in):
     passed("stray CSV planted in the view's SPY folder fails the scan")
 
 
+# FUNCTION: TEST THE BAR-QUALITY GATE INSIDE THE REFRESH (AUDIT M5-03)
+def test_bar_quality_gate_in_refresh(tree_dict_in):
+    """
+    An unaccepted pre-window issue, a count mismatch, or an unmatched allow row makes the refresh exit 1 with
+    VIEW.json byte-identical; an allow row on the window start raises; printed text holds no date on or after the
+    window start; --plan prints the gate lines and continues.
+
+    Args:
+        tree_dict_in (dict): Tree after the first build
+
+    Returns:
+        None
+    """
+    # SAVE THE EXISTING VIEW.json BYTES AND THE VALID ALLOW-LIST
+    view_path_str = os.path.join(TEMP_VIEW_STR, "VIEW.json")
+    before_view_bytes = Path_read_bytes(view_path_str)
+    valid_allow_pdf = pd.read_csv(TEMP_ALLOW_PATH_STR)
+    assert len(valid_allow_pdf) >= 1
+    start_date = tree_dict_in["start_date"]
+    window_date_str_list = [str(d) for d in tree_dict_in["session_date_list"] if d >= start_date]
+    try:
+        # UNACCEPTED ISSUE: DROP THE FIRST ALLOW ROW -> EXIT 1, VIEW.json UNTOUCHED, NO WINDOW DATE PRINTED
+        valid_allow_pdf.iloc[1:].to_csv(TEMP_ALLOW_PATH_STR, index=False)
+        out_buf = io.StringIO()
+        with redirect_stdout(out_buf):
+            try:
+                run_refresh_development_view_dict(run_pipeline_bool_in=False)
+                raise AssertionError("unaccepted bar quality issue was allowed")
+            except SystemExit as error:
+                assert error.code == 1
+        gate_text_str = out_buf.getvalue()
+        assert "bar quality unaccepted:" in gate_text_str, gate_text_str
+        assert "bar quality window_issue_count=" in gate_text_str, gate_text_str
+        for win_date_str in window_date_str_list:
+            assert win_date_str not in gate_text_str, f"window date leaked: {win_date_str}"
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+        # --plan PRINTS THE SAME GATE LINES AND CONTINUES
+        plan_buf = io.StringIO()
+        with redirect_stdout(plan_buf):
+            plan_res = run_refresh_development_view_dict(run_pipeline_bool_in=False, plan_bool_in=True)
+        assert plan_res["plan_bool"] is True
+        assert "bar quality unaccepted:" in plan_buf.getvalue()
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+        # DIFFERENT COUNT -> EXIT 1, VIEW.json UNTOUCHED
+        diff_pdf = valid_allow_pdf.copy()
+        diff_pdf.loc[0, "count"] = int(diff_pdf.loc[0, "count"]) + 1
+        diff_pdf.to_csv(TEMP_ALLOW_PATH_STR, index=False)
+        try:
+            run_refresh_development_view_dict(run_pipeline_bool_in=False)
+            raise AssertionError("allow row with wrong count was accepted")
+        except SystemExit as error:
+            assert error.code == 1
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+        # UNMATCHED ALLOW ROW -> EXIT 1, VIEW.json UNTOUCHED
+        extra_pdf = pd.concat([valid_allow_pdf, pd.DataFrame([{"session_date": "2020-01-02", "kind": "missing", "count": 1, "reason": "gone"}])], ignore_index=True)
+        extra_pdf.to_csv(TEMP_ALLOW_PATH_STR, index=False)
+        try:
+            run_refresh_development_view_dict(run_pipeline_bool_in=False)
+            raise AssertionError("unmatched allow row was accepted")
+        except SystemExit as error:
+            assert error.code == 1
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+        # ALLOW ROW ON WINDOW START -> RAISES ValueError, VIEW.json UNTOUCHED
+        bad_start_pdf = pd.concat([valid_allow_pdf, pd.DataFrame([{"session_date": str(start_date), "kind": "no_entry", "count": 1, "reason": "bad"}])], ignore_index=True)
+        bad_start_pdf.to_csv(TEMP_ALLOW_PATH_STR, index=False)
+        try:
+            run_refresh_development_view_dict(run_pipeline_bool_in=False)
+            raise AssertionError("allow row on window start was accepted")
+        except ValueError as error:
+            assert str(start_date) not in str(error)
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+    finally:
+        valid_allow_pdf.to_csv(TEMP_ALLOW_PATH_STR, index=False)
+    passed("bar-quality gate in refresh: unaccepted/mismatch/unmatched exit 1 leaving VIEW.json untouched; window dates hidden; --plan continues")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -1039,6 +1152,7 @@ if __name__ == "__main__":
         test_tsbar_exit_dict_matches_linear_walk()
         tree_dict = test_first_view_cut_and_redact()
         test_plan_does_not_write(tree_dict)
+        test_bar_quality_gate_in_refresh(tree_dict)
         test_stray_spy_csv_fails_scan(tree_dict)
         test_second_run_copies_nothing(tree_dict)
         test_run_pipeline_command_and_env()
