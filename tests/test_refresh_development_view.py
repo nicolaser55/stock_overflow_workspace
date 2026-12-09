@@ -1006,6 +1006,30 @@ def test_copy_mode_from_0400_source():
     passed("copy mode from 0400 source: view file is owner-writable and replaceable on a second build")
 
 
+# FUNCTION: TEST THAT A STRAY CSV IN THE VIEW'S SPY FOLDER FAILS THE SCAN
+def test_stray_spy_csv_fails_scan(tree_dict_in):
+    """
+    A non-dated CSV planted in the view's SPY folder produces a scan finding.
+
+    Args:
+        tree_dict_in (dict): Tree after the build
+
+    Returns:
+        None
+    """
+    # PLANT A STRAY CSV IN THE VIEW'S SPY FOLDER AND SCAN
+    from refresh_development_view import get_view_scan_finding_list
+    stray_path_str = os.path.join(TEMP_VIEW_STR, "store01_rawzone", "ibkr_spy_1min", "ohlcv_data_2023 - Copy.csv")
+    write_raw_csv_bytes(stray_path_str, [tree_dict_in["early_list"][0]])
+    try:
+        finding_list = get_view_scan_finding_list(TEMP_VIEW_STR, tree_dict_in["start_date"], tree_dict_in["session_date_list"])
+        assert any("ohlcv_data_2023 - Copy.csv" in finding_str for finding_str in finding_list), finding_list
+    finally:
+        if os.path.isfile(stray_path_str):
+            os.remove(stray_path_str)
+    passed("stray CSV planted in the view's SPY folder fails the scan")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -1015,6 +1039,7 @@ if __name__ == "__main__":
         test_tsbar_exit_dict_matches_linear_walk()
         tree_dict = test_first_view_cut_and_redact()
         test_plan_does_not_write(tree_dict)
+        test_stray_spy_csv_fails_scan(tree_dict)
         test_second_run_copies_nothing(tree_dict)
         test_run_pipeline_command_and_env()
         slid_tree_dict = test_slide_moves_sessions_and_fills_labels(tree_dict)

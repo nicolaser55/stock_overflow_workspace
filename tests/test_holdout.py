@@ -110,7 +110,7 @@ def write_raw_csv(folder_str_in, date_str_list_in):
     os.makedirs(folder_str, exist_ok=True)
     row_dict_list = [{"timestamp": f"{date_str} 14:30:00+00:00", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000}
                      for date_str in date_str_list_in]
-    pd.DataFrame(row_dict_list).to_csv(f"{folder_str}ohlcv_data_test.csv", index=False)
+    pd.DataFrame(row_dict_list).to_csv(f"{folder_str}ohlcv_data_2025.csv", index=False)
     return folder_str
 
 # FUNCTION: TEST THE WINDOW ARITHMETIC
@@ -1042,6 +1042,41 @@ def test_bar_quality_counts():
     passed("bar quality counts and signature (M5-03): clean zeros, each of 7 defects counts 1")
 
 
+# FUNCTION: TEST THAT THE SPY LOADER READS DATED CSV FILES ONLY
+def test_spy_file_name_rule():
+    """
+    get_spy_file_path_list accepts yearly, monthly and daily names, ignores non-CSV extensions such as .tmp,
+    and refuses stray or invalid-date CSV names.
+
+    Returns:
+        None
+    """
+    # TEMPORARY SPY FOLDER WITH ONE NAME OF EACH FORM AND A .tmp FILE
+    from so.core.raw_data import get_spy_file_path_list
+    spy_dir_str = tempfile.mkdtemp(prefix="so_spy_names_")
+    try:
+        valid_name_list = ["ohlcv_data_2024.csv", "ohlcv_data_202501.csv", "ohlcv_data_20250203.csv"]
+        for name_str in valid_name_list:
+            open(os.path.join(spy_dir_str, name_str), "w", encoding="utf-8").close()
+        open(os.path.join(spy_dir_str, "ohlcv_data_2024.tmp"), "w", encoding="utf-8").close()
+        found_list = [os.path.basename(p) for p in get_spy_file_path_list(spy_dir_str + "/")]
+        assert found_list == sorted(valid_name_list), found_list
+        # REFUSE EACH STRAY OR INVALID-DATE CSV NAME
+        for bad_name_str in ["ohlcv_data_2024 - Copy.csv", "ohlcv_data_test.csv", "ohlcv_data_20241399.csv"]:
+            bad_path_str = os.path.join(spy_dir_str, bad_name_str)
+            open(bad_path_str, "w", encoding="utf-8").close()
+            try:
+                get_spy_file_path_list(spy_dir_str + "/")
+                raise AssertionError(f"bad SPY file name was accepted: {bad_name_str}")
+            except ValueError as error:
+                assert bad_name_str in str(error), str(error)
+            finally:
+                os.remove(bad_path_str)
+    finally:
+        shutil.rmtree(spy_dir_str, ignore_errors=True)
+    passed("SPY file name rule: yearly/monthly/daily accepted, .tmp ignored, stray/invalid names refused")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -1066,6 +1101,7 @@ if __name__ == "__main__":
         test_view_manifest_check()
         test_quarantine_copy_check()
         test_bar_quality_counts()
+        test_spy_file_name_rule()
         # THE REAL REGISTRY IS UNCHANGED (IT MAY ALREADY EXIST; THIS SUITE MUST NOT WRITE IT)
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL
         if REAL_WINDOWS_EXISTS_BOOL:

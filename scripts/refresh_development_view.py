@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from so import config, paths
 # IMPORT THE NEW YORK TIME ZONE
 from so.core.datetime_utils import ny_tz
+# IMPORT THE DATED SPY FILE NAME CHECK
+from so.core.raw_data import is_valid_spy_file_name_bool
 # IMPORT THE HOLDOUT HELPERS (LATEST SESSION, SESSION LIST, SLIDE, PLANNED WINDOW)
 from so.core.holdout import (
     compute_holdout_window_dict,
@@ -499,8 +501,8 @@ def get_spy_bar_timestamp_list(raw_folder_str_in):
     if not os.path.isdir(folder_str):
         return []
     timestamp_list = []
-    for file_name_str in os.listdir(folder_str):
-        if not file_name_str.lower().endswith(".csv"):
+    for file_name_str in sorted(os.listdir(folder_str)):
+        if not is_valid_spy_file_name_bool(file_name_str):
             continue
         file_path_str = folder_str + file_name_str
         try:
@@ -1117,6 +1119,11 @@ def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_lis
                     finding_list.append(f"file name dated on or after {start_date}: {relative_path_str}")
                     continue
                 if not file_name_str.lower().endswith(".csv"):
+                    continue
+                # REFUSE ANY STRAY CSV IN THE VIEW'S SPY FOLDER
+                if (os.path.normcase(os.path.abspath(walk_root_str)) == os.path.normcase(os.path.abspath(spy_folder_str))
+                        and not is_valid_spy_file_name_bool(file_name_str)):
+                    finding_list.append(f"unexpected SPY CSV file name: {relative_path_str}")
                     continue
                 if get_scan_full_row_check_bool(file_name_str, relative_path_str, start_date, tail_date_set, full_scan_relative_set):
                     finding_list.extend(get_file_full_scan_finding_list(
