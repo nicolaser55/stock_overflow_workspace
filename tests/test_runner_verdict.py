@@ -51,8 +51,9 @@ from so.runner import (run_development_dict, check_clean_tree, CLEAN_TREE_MESSAG
                        LOOK_AHEAD_PENDING_STR, LOOK_AHEAD_PASS_STR, LOOK_AHEAD_FAIL_STR, VERDICT_PASS_STR,
                        VERDICT_FAIL_STR, MANIFEST_FILE_STR, LOOKAHEAD_FILE_STR)
 from so.runner.checkpoint import get_run_folder_str
-from so.runner.baselines import (get_filled_target_weight_arr, get_unique_weight_list, get_weight_time_dict,
-                                 get_base_weight_float, get_non_base_spell_list, get_weight_equal_bool)
+from so.runner.baselines import (get_filled_target_weight_arr, get_leading_filled_weight_arr, get_unique_weight_list,
+                                 get_weight_time_dict, get_base_weight_float, get_non_base_spell_list,
+                                 get_weight_equal_bool, get_random_timing_draw_return_float)
 from so.runner.verdict import REPORT_JSON_FILE_STR, REPORT_MD_FILE_STR
 from synthetic_data import get_synthetic_ohlcv_pdf
 import runner_candidate_design as cand_design
@@ -1196,6 +1197,69 @@ def test_holdout_label():
     passed("holdout label: confirmed only when valid and above buy-and-hold and constant exposure; invalid otherwise")
 
 
+# FUNCTION: LEADING KEEPS ARE FILLED WITH THE WINDOW-START WEIGHT BEFORE RANDOM TIMING (M4-01)
+def test_random_timing_leading_keeps():
+    """
+    A fractional path with leading NaN keeps starts at the window-start weight (never cash 0.0), and every draw
+    preserves the filled path's time at each weight. Without the fill, some draws would start in cash.
+
+    Returns:
+        None
+    """
+    # 15 LEADING KEEPS, THEN 0.5, THEN 1.0, THEN TRAILING KEEP
+    target_arr = np.array([np.nan] * 15 + [0.5] * 30 + [1.0] * 40 + [np.nan], dtype=float)
+    filled_arr = get_leading_filled_weight_arr(target_arr, 1.0)
+    assert np.allclose(filled_arr[:15], 1.0) and np.isnan(filled_arr[-1])
+    assert np.allclose(get_leading_filled_weight_arr([np.nan] * 4, 1.0), [1.0] * 4)
+    expected_time_dict = get_weight_time_dict(filled_arr)
+    for seed_int in range(42, 62):
+        draw_arr = get_random_timing_weight_arr(filled_arr, seed_int)
+        assert np.all(np.isfinite(draw_arr)) and float(draw_arr[0]) > 0.0
+        assert get_weight_time_dict(draw_arr) == expected_time_dict
+    # OLD BEHAVIOUR (UNFILLED): AT LEAST ONE DRAW STARTS WITH NaN (WHICH THE ENGINE STARTED IN CASH 0.0)
+    assert any(not np.isfinite(get_random_timing_weight_arr(target_arr, seed_int)[0]) for seed_int in range(42, 542))
+    passed("random timing leading keeps: filled at window-start weight, never cash 0.0, same time at each weight")
+
+
+# FUNCTION: FRACTIONAL RANDOM-TIMING DRAWS USE THE DESIGN'S DEAD BAND (M4-01)
+def test_random_timing_dead_band():
+    """
+    A fractional path whose targets alternate between 0.55 and 0.65 daily under dead band 0.2 has draws with at
+    most the path's own rebalance count; at dead band 0, at least one draw rebalances more. Registered and tail
+    draws of the same seed give the same return.
+
+    Returns:
+        None
+    """
+    # SYNTHETIC BARS AND DAILY 0.55 / 0.65 TARGETS
+    ohlcv_array_dict = get_ohlcv_array_dict(get_synthetic_ohlcv_pdf("2010-06-01", "2010-07-30", seed_in=11))
+    session_list = list(ohlcv_array_dict["session_date_list"])
+    date1, date2 = session_list[0], session_list[-1]
+    target_arr = np.array([0.55 if idx % 2 == 0 else 0.65 for idx in range(len(session_list))], dtype=float)
+    target_arr[-1] = np.nan
+    path_dict = run_weight_path_dict(ohlcv_array_dict, date1, date2, target_arr, 0.55, dead_band_in=0.2)
+    path_rebalance_int = int(path_dict["metric_dict"]["rebalance_count"])
+    filled_arr = get_leading_filled_weight_arr(target_arr, 0.55)
+    zero_band_rebalance_list = []
+    for seed_int in get_random_timing_seed_list(10):
+        draw_arr = get_random_timing_weight_arr(filled_arr, seed_int)
+        start_weight = float(draw_arr[0])
+        dead_band_draw_dict = run_weight_path_dict(ohlcv_array_dict, date1, date2, draw_arr, start_weight, dead_band_in=0.2)
+        assert int(dead_band_draw_dict["metric_dict"]["rebalance_count"]) <= path_rebalance_int
+        zero_band_draw_dict = run_weight_path_dict(ohlcv_array_dict, date1, date2, draw_arr, start_weight, dead_band_in=0.0)
+        zero_band_rebalance_list.append(int(zero_band_draw_dict["metric_dict"]["rebalance_count"]))
+    assert any(count_int > path_rebalance_int for count_int in zero_band_rebalance_list)
+    # REGISTERED DRAWS AND TAIL DRAW HELPER AGREE FOR THE SAME DEAD BAND AND INITIAL WEIGHT
+    prior_only_dict = {**path_dict, "target_weight_arr": target_arr}
+    baseline_dict = get_runner_baseline_dict(ohlcv_array_dict, date1, date2, prior_only_dict, seed_count_int_in=4,
+                                             realized_exposure_bool_in=False, initial_weight_in=0.55,
+                                             draw_dead_band_in=0.2)
+    direct_list = [get_random_timing_draw_return_float(42 + idx, ohlcv_array_dict, date1, date2, filled_arr,
+                                                       draw_dead_band_in=0.2) for idx in range(4)]
+    assert np.allclose(direct_list, baseline_dict["random_timing_return_list"], rtol=0, atol=0)
+    passed("random timing dead band: draws at dead band 0.2 match path rebalances; dead band 0 rebalances more")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE A TEMPORARY FOLDER THIS FILE CREATED
@@ -1211,6 +1275,8 @@ if __name__ == "__main__":
         test_holdout_label()
         test_v_reference()
         test_random_timing_tail_count()
+        test_random_timing_leading_keeps()
+        test_random_timing_dead_band()
         test_baselines_reproducible_and_constant_one_equals_buy_hold()
         test_random_timing_preserves_time_two_three_four_weights()
         test_random_timing_one_exit_spreads_over_the_window()

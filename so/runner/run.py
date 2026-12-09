@@ -781,24 +781,30 @@ def write_runner_finish_dict(design_module_in, ohlcv_array_dict_in, stream_dict_
         dict: baseline_dict, verdict_dict, report_dict, manifest_dict, lookahead_dict
     """
     # LOOK-AHEAD WALKS THE FULL STREAM; BASELINES AND THE VERDICT SEE THE REPORTED PATH
-    # INTRADAY DESIGNS (R4c) PASS THEIR TIMES AND WINDOW-START WEIGHT; A DAILY DESIGN PASSES AN EMPTY TUPLE
+    # WINDOW-START WEIGHT: CARRIED WEIGHT ON A REBASED SLICE, ELSE INITIAL_WEIGHT; DEAD BAND FOR FRACTIONAL DRAWS (M4-01)
     intraday_time_tuple = get_intraday_time_tuple(design_module_in)
-    path_initial_weight = float(getattr(design_module_in, "INITIAL_WEIGHT",
-                                        0.0 if get_design_mode_str(design_module_in) == MODE_MINUTE_STR else 1.0))
+    default_initial_weight = float(getattr(design_module_in, "INITIAL_WEIGHT",
+                                           0.0 if get_design_mode_str(design_module_in) == MODE_MINUTE_STR else 1.0))
+    carried_weight = (prior_only_dict_in or {}).get("carried_weight")
+    path_initial_weight = (float(carried_weight) if carried_weight is not None and np.isfinite(carried_weight)
+                           else default_initial_weight)
+    realized_exposure_bool = get_realized_exposure_bool(design_module_in)
+    draw_dead_band = float(getattr(design_module_in, "DEAD_BAND", 0.0)) if not realized_exposure_bool else 0.0
     baseline_dict = get_runner_baseline_dict(ohlcv_array_dict_in, date1_in, date2_in, prior_only_dict_in,
                                              seed_count_int_in=baseline_seed_count_int_in,
-                                             realized_exposure_bool_in=get_realized_exposure_bool(design_module_in),
+                                             realized_exposure_bool_in=realized_exposure_bool,
                                              intraday_time_tuple_in=intraday_time_tuple,
-                                             initial_weight_in=path_initial_weight)
+                                             initial_weight_in=path_initial_weight,
+                                             draw_dead_band_in=draw_dead_band)
     # THE MULTIPLE-TESTING RANDOM-TIMING COUNT: EXTRA DRAWS ONLY WHEN THE PATH IS STILL NEAR PASSING (ROADMAP R3,
     # 2026-11-02); N IS COUNTED AS THE VERDICT COUNTS IT (THE PILOT-INCLUDED COUNT SINCE 2026-11-10). A REDUCED SEED
     # COUNT (TESTS) DRAWS NOTHING EXTRA (STRICTER).
     tail_count_dict = get_tried_design_count_dict(stream_dict_in.get("trial_log_path_str"))
     baseline_dict["random_timing_tail_dict"] = get_random_timing_tail_dict(
         ohlcv_array_dict_in, date1_in, date2_in, baseline_dict, prior_only_dict_in, tail_count_dict["total_count"],
-        realized_exposure_bool_in=get_realized_exposure_bool(design_module_in),
+        realized_exposure_bool_in=realized_exposure_bool,
         extend_bool_in=baseline_seed_count_int_in is None, intraday_time_tuple_in=intraday_time_tuple,
-        initial_weight_in=path_initial_weight)
+        initial_weight_in=path_initial_weight, draw_dead_band_in=draw_dead_band)
     lookahead_dict = None
     look_ahead_status_str = look_ahead_status_str_in
     if run_lookahead_bool_in:
