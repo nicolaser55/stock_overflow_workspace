@@ -1216,6 +1216,57 @@ def test_bar_quality_gate_in_refresh(tree_dict_in):
     passed("bar-quality gate in refresh: unaccepted/mismatch/unmatched exit 1 leaving VIEW.json untouched; window dates hidden; --plan continues")
 
 
+# FUNCTION: TEST SPY TIMESTAMP DATING AND VIX MIDNIGHT-UTC DATING (AUDIT M5-10)
+def test_spy_timestamp_dating_and_vix_midnight():
+    """
+    A SPY row whose date is before S but whose timestamp is on S is cut and fails the scan if planted; a pre-S
+    SPY date/timestamp mismatch is logged as info only (never a finding); a VIX daily file with midnight-UTC
+    timestamps still uses date so a row dated on S is cut.
+
+    Returns:
+        None
+    """
+    # ISOLATED TEMPORARY VIEW FOLDER
+    from refresh_development_view import get_view_scan_finding_list, write_cut_file_bytes
+    tmp_dir_str = tempfile.mkdtemp(prefix="so_m510_")
+    try:
+        start_date = pd.Timestamp("2024-01-16").date()
+        # SPY FILE WITH ONE CLEAN PRE-S ROW, ONE PRE-S MISMATCH ROW, AND ONE ROW WITH date < S BUT timestamp ON S
+        spy_src_str = os.path.join(tmp_dir_str, "src_spy.csv")
+        spy_dst_str = os.path.join(tmp_dir_str, "store01_rawzone", "ibkr_spy_1min", "ohlcv_data_2024.csv")
+        spy_rel_str = "store01_rawzone/ibkr_spy_1min/ohlcv_data_2024.csv"
+        with open(spy_src_str, "w", encoding="utf-8", newline="\n") as f:
+            f.write("date,timestamp,open,high,low,close,volume\n")
+            f.write("2024-01-11,2024-01-12 14:30:00+00:00,100,101,99,100,100\n")
+            f.write("2024-01-12,2024-01-16 14:30:00+00:00,100,101,99,100,100\n")
+        assert write_cut_file_bytes(spy_src_str, spy_dst_str, start_date, relative_path_str_in=spy_rel_str) is True
+        kept_spy_pdf = pd.read_csv(spy_dst_str, dtype=str)
+        assert len(kept_spy_pdf) == 1 and kept_spy_pdf.iloc[0]["timestamp"].startswith("2024-01-12")
+        # SCAN THE CUT VIEW: PRE-S MISMATCH IS NOT A FINDING AND IS LOGGED
+        log_buf = io.StringIO()
+        clean_findings = get_view_scan_finding_list(tmp_dir_str, start_date, [pd.Timestamp("2024-01-12").date(), start_date], log_file_in=log_buf)
+        assert clean_findings == [], clean_findings
+        assert "SPY date/timestamp mismatch: 1 rows in 1 files" in log_buf.getvalue(), log_buf.getvalue()
+        # PLANT THE UNCUT FILE IN THE VIEW -> SCAN FAILS BECAUSE timestamp IS ON S
+        shutil.copyfile(spy_src_str, spy_dst_str)
+        bad_findings = get_view_scan_finding_list(tmp_dir_str, start_date, [pd.Timestamp("2024-01-12").date(), start_date])
+        assert any("ohlcv_data_2024.csv" in item_str for item_str in bad_findings), bad_findings
+        # VIX DAILY FILE WITH MIDNIGHT-UTC TIMESTAMPS: date WINS SO 2024-01-16 (WHICH IS 2024-01-15 IN NY) IS CUT
+        vix_src_str = os.path.join(tmp_dir_str, "src_vix.csv")
+        vix_dst_str = os.path.join(tmp_dir_str, "store01_rawzone", "ibkr_vix_family", "vix_daily", "ohlcv_data_2024.csv")
+        vix_rel_str = "store01_rawzone/ibkr_vix_family/vix_daily/ohlcv_data_2024.csv"
+        with open(vix_src_str, "w", encoding="utf-8", newline="\n") as f:
+            f.write("date,timestamp,open,high,low,close,volume\n")
+            f.write("2024-01-15,2024-01-15 00:00:00+00:00,13,14,12,13,0\n")
+            f.write("2024-01-16,2024-01-16 00:00:00+00:00,14,15,13,14,0\n")
+        assert write_cut_file_bytes(vix_src_str, vix_dst_str, start_date, relative_path_str_in=vix_rel_str) is True
+        kept_vix_pdf = pd.read_csv(vix_dst_str, dtype=str)
+        assert list(kept_vix_pdf["date"]) == ["2024-01-15"], list(kept_vix_pdf["date"])
+    finally:
+        shutil.rmtree(tmp_dir_str, ignore_errors=True)
+    passed("SPY timestamp dating (cut, scan, info-only mismatch log) and VIX midnight-UTC dating (M5-10)")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -1232,6 +1283,7 @@ if __name__ == "__main__":
         slid_tree_dict = test_slide_moves_sessions_and_fills_labels(tree_dict)
         test_planted_file_fails_scan(slid_tree_dict)
         test_copy_mode_from_0400_source()
+        test_spy_timestamp_dating_and_vix_midnight()
         test_refresh_timing_and_projection()
         # THE REAL REGISTRY IS UNCHANGED
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL

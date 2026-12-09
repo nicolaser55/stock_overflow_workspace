@@ -329,19 +329,37 @@ def get_series_before_start_mask(value_series_in, column_str_in, start_date_in):
     date_series = get_series_session_date_series(value_series_in, column_str_in)
     return date_series.notna() & (date_series < pd.Timestamp(start_date_in))
 
-# FUNCTION: THE DATE COLUMN TO USE ON A HEADER
-def get_row_date_column_str(column_list_in):
+# FUNCTION: WHETHER A PATH IS A RAW SPY MINUTE-BAR FILE
+def get_spy_path_bool(relative_path_str_in):
     """
-    The column that dates a row. date wins, then timestamp, then decision_ts, then entry_ts.
+    True when the relative path is under store01_rawzone/ibkr_spy_1min/.
+
+    Args:
+        relative_path_str_in (str | None): Relative path
+
+    Returns:
+        bool: Raw SPY file
+    """
+    # ONLY RAW SPY MINUTE-BAR FILES USE timestamp OVER date (AUDIT M5-10)
+    posix_str = str(relative_path_str_in or "").replace("\\", "/")
+    return posix_str.startswith("store01_rawzone/ibkr_spy_1min/")
+
+# FUNCTION: THE DATE COLUMN TO USE ON A HEADER
+def get_row_date_column_str(column_list_in, relative_path_str_in=None):
+    """
+    The column that dates a row. For raw SPY files under store01_rawzone/ibkr_spy_1min/, timestamp wins (matching
+    so.core.raw_data). For every other file, date wins, then timestamp, then decision_ts, then entry_ts.
 
     Args:
         column_list_in (list[str]): Header names
+        relative_path_str_in (str | None): Path relative to the root (optional)
 
     Returns:
         str | None: Column name
     """
-    # PREFER THE SESSION DATE, THEN A TIMESTAMP
-    for column_str in ("date", "timestamp", "decision_ts", "entry_ts"):
+    # RAW SPY USES timestamp; EVERY OTHER FILE PREFERS date (VIX DAILY CARRIES MIDNIGHT LABELS)
+    order_tuple = ("timestamp", "date", "decision_ts", "entry_ts") if get_spy_path_bool(relative_path_str_in) else ("date", "timestamp", "decision_ts", "entry_ts")
+    for column_str in order_tuple:
         if column_str in column_list_in:
             return column_str
     return None
@@ -425,7 +443,7 @@ Copy, Cut, Redact
 """
 
 # FUNCTION: COPY ONLY ROWS STRICTLY BEFORE THE HOLDOUT START
-def write_cut_file_bytes(source_path_str_in, dest_path_str_in, start_date_in):
+def write_cut_file_bytes(source_path_str_in, dest_path_str_in, start_date_in, relative_path_str_in=None):
     """
     Writes dest_path_str_in with the source header and every data line whose date is strictly before start_date_in.
     Dates are parsed once per file with pandas. Kept lines are the source bytes, including their original line
@@ -435,6 +453,7 @@ def write_cut_file_bytes(source_path_str_in, dest_path_str_in, start_date_in):
         source_path_str_in (str): Source CSV
         dest_path_str_in (str): Destination CSV
         start_date_in (datetime.date): First date that must not be copied
+        relative_path_str_in (str | None): Relative path (raw SPY files date rows by timestamp)
 
     Returns:
         bool: True when at least one data line was kept
@@ -446,7 +465,7 @@ def write_cut_file_bytes(source_path_str_in, dest_path_str_in, start_date_in):
     line_bytes_list = source_bytes.splitlines(keepends=True)
     header_bytes = line_bytes_list[0]
     header_list = get_csv_header_list(source_bytes)
-    date_column_str = get_row_date_column_str(header_list)
+    date_column_str = get_row_date_column_str(header_list, relative_path_str_in)
     data_line_list = [line_bytes for line_bytes in line_bytes_list[1:] if line_bytes.strip()]
     # WITHOUT A DATE COLUMN THE FILE CANNOT BE CUT SAFELY: KEEP NOTHING
     kept_bytes_list = [header_bytes]
@@ -982,7 +1001,7 @@ def get_scan_full_row_check_bool(file_name_str_in, relative_path_str_in, start_d
     return name_span_tup[0] in tail_date_set_in
 
 # FUNCTION: FULL PANDAS ROW CHECK OF ONE CSV
-def get_file_full_scan_finding_list(file_path_str_in, relative_path_str_in, start_date_in, session_date_list_in, start_idx_in, bar_timestamp_list_in, bar_position_dict_in, bar_ns_arr_in, first_holdout_ts_in):
+def get_file_full_scan_finding_list(file_path_str_in, relative_path_str_in, start_date_in, session_date_list_in, start_idx_in, bar_timestamp_list_in, bar_position_dict_in, bar_ns_arr_in, first_holdout_ts_in, mismatch_counter_dict_in=None):
     """
     Date, TSBAR-exit and TSDAY-forward findings of one CSV, vectorized with pandas.
 
@@ -996,6 +1015,7 @@ def get_file_full_scan_finding_list(file_path_str_in, relative_path_str_in, star
         bar_position_dict_in (dict): Timestamp -> position
         bar_ns_arr_in (np.ndarray): UTC-ns bar starts
         first_holdout_ts_in (pd.Timestamp): First holdout bar
+        mismatch_counter_dict_in (dict | None): Optional {'row_count': int, 'file_count': int} for SPY date/timestamp diffs
 
     Returns:
         list[str]: Findings
@@ -1010,13 +1030,22 @@ def get_file_full_scan_finding_list(file_path_str_in, relative_path_str_in, star
         return finding_list
     if source_pdf.empty:
         return finding_list
-    date_column_str = get_row_date_column_str(list(source_pdf.columns))
+    date_column_str = get_row_date_column_str(list(source_pdf.columns), relative_path_str_in)
     if date_column_str is not None:
         date_series = get_series_session_date_series(source_pdf[date_column_str], date_column_str)
         leak_mask = date_series.notna() & (date_series >= pd.Timestamp(start_date))
         if bool(leak_mask.to_numpy().any()):
             leak_date = pd.Timestamp(date_series.loc[leak_mask].iloc[0]).date()
             finding_list.append(f"row dated {leak_date} on or after {start_date}: {relative_path_str_in}")
+    # COUNT SPY ROWS WHOSE date COLUMN DISAGREES WITH timestamp'S NEW YORK DATE (INFO ONLY, NEVER A FINDING)
+    if (get_spy_path_bool(relative_path_str_in) and mismatch_counter_dict_in is not None
+            and "date" in source_pdf.columns and "timestamp" in source_pdf.columns):
+        col_date_series = get_series_session_date_series(source_pdf["date"], "date")
+        ts_date_series = get_series_session_date_series(source_pdf["timestamp"], "timestamp")
+        diff_int = int((col_date_series.notna() & ts_date_series.notna() & (col_date_series != ts_date_series)).sum())
+        if diff_int > 0:
+            mismatch_counter_dict_in["row_count"] += diff_int
+            mismatch_counter_dict_in["file_count"] += 1
     tsbar_bool = get_tsbar_path_bool(relative_path_str_in)
     tsday_bool = get_tsday_path_bool(relative_path_str_in)
     if tsbar_bool and "entry_ts" in source_pdf.columns and bar_timestamp_list_in:
@@ -1063,7 +1092,7 @@ def get_file_last_line_scan_finding_list(file_path_str_in, relative_path_str_in,
     if not header_str.strip():
         return []
     header_list = next(csv.reader([header_str.rstrip("\r\n")]))
-    date_column_str = get_row_date_column_str(header_list)
+    date_column_str = get_row_date_column_str(header_list, relative_path_str_in)
     if date_column_str is None:
         return []
     last_str = get_last_nonempty_line_str(file_path_str_in)
@@ -1075,7 +1104,7 @@ def get_file_last_line_scan_finding_list(file_path_str_in, relative_path_str_in,
     return []
 
 # FUNCTION: SCAN THE FINISHED VIEW FOR HOLDOUT LEAKS
-def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_list_in, record_list_in=None):
+def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_list_in, record_list_in=None, log_file_in=None):
     """
     Findings in store01-store03 of the view: a file name dated on or after S, a row dated on or after S, a TSBAR
     exit whose clock is on or after S, or a TSDAY forward value whose horizon ends on or after S.
@@ -1089,6 +1118,7 @@ def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_lis
         start_date_in (datetime.date): Holdout start
         session_date_list_in (list[datetime.date]): Quarantine sessions (for the TSDAY horizon)
         record_list_in (list[dict] | None): Manifest records (cut/redact paths get a full row scan)
+        log_file_in: Optional open refresh log (receives the SPY date/timestamp mismatch count line)
 
     Returns:
         list[str]: Findings (empty when the view is clean)
@@ -1097,6 +1127,7 @@ def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_lis
     start_date = pd.Timestamp(start_date_in).date()
     view_root_str = os.path.abspath(view_root_str_in)
     finding_list = []
+    spy_date_mismatch_dict = {"row_count": 0, "file_count": 0}
     spy_folder_str = os.path.join(view_root_str, "store01_rawzone", "ibkr_spy_1min")
     bar_timestamp_list = get_spy_bar_timestamp_list(spy_folder_str) if os.path.isdir(spy_folder_str) else []
     bar_position_dict = get_bar_position_dict(bar_timestamp_list)
@@ -1137,9 +1168,15 @@ def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_lis
                     finding_list.extend(get_file_full_scan_finding_list(
                         file_path_str, relative_path_str, start_date, session_date_list, start_idx,
                         bar_timestamp_list, bar_position_dict, bar_ns_arr, first_holdout_ts,
+                        mismatch_counter_dict_in=spy_date_mismatch_dict,
                     ))
                 else:
                     finding_list.extend(get_file_last_line_scan_finding_list(file_path_str, relative_path_str, start_date))
+    if log_file_in is not None:
+        write_log_line(
+            log_file_in,
+            f"SPY date/timestamp mismatch: {spy_date_mismatch_dict['row_count']} rows in {spy_date_mismatch_dict['file_count']} files (info only)",
+        )
     return finding_list
 
 # FUNCTION: BUILD ONE MANIFEST RECORD
@@ -1262,7 +1299,7 @@ def build_development_view_list(view_root_str_in, quarantine_root_str_in, start_
                 written_bool = True
                 copy_count += 1
             elif action_str == "cut":
-                written_bool = write_cut_file_bytes(source_path_str, dest_path_str, start_date)
+                written_bool = write_cut_file_bytes(source_path_str, dest_path_str, start_date, relative_path_str_in=relative_path_str)
             elif get_tsday_path_bool(relative_path_str):
                 written_bool = write_redact_tsday_file_bool(source_path_str, dest_path_str, start_date, session_date_list_in)
             else:
@@ -1676,7 +1713,7 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         build_seconds = time.perf_counter() - build_start_float
         manifest_path_str = write_manifest_file(view_root_str, start_date, record_list)
         scan_start_float = time.perf_counter()
-        finding_list = get_view_scan_finding_list(view_root_str, start_date, session_date_list, record_list_in=record_list)
+        finding_list = get_view_scan_finding_list(view_root_str, start_date, session_date_list, record_list_in=record_list, log_file_in=log_file)
         scan_seconds = time.perf_counter() - scan_start_float
         write_log_line(log_file, f"build_seconds {build_seconds:.3f} scan_seconds {scan_seconds:.3f}")
         if finding_list:
