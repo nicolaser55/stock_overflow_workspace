@@ -188,7 +188,9 @@ Intraday stops driven by daily decisions (exp02) use daily mode with the trailin
   that places the path's non-base spells at random (same time at each weight; switch count may differ from the
   path only at the two window edges). The exposure is the decision target for the fractional engine and the position
   actually held at each close for the trailing-stop and barrier engines, whose exits happen inside the engine (audit
-  B1, 2026-10-25: the targets hid every stop and exit). Random timing uses 100 fixed seeds; to count as ahead of it, a design must
+  B1, 2026-10-25: the targets hid every stop and exit). For daily fractional designs, leading keep-NaN targets are
+  filled with the window-start weight and each draw rebalances only outside the design's `DEAD_BAND`, as the strategy
+  does (audit M4-01, PR-J2). Random timing uses 100 fixed seeds; to count as ahead of it, a design must
   beat at least 95% of the draws. Placing switches independently does not preserve exposure; shuffling run lengths
   in place does not move a one-exit path. Neither is the baseline.
 - **Trial log:** rows are written as each candidate-period is scored, before any summary is shown. Trial ids are
@@ -342,8 +344,9 @@ Intraday stops driven by daily decisions (exp02) use daily mode with the trailin
   that are on `main` but not deployed is rejected with that reason. A finished run deletes its bar and source pickles, checkpoints
   and fit cache; decisions, scores, reports and the manifest stay (audit S11).
 - **Report and verdict:** one shared decision rule (the verdict parts above) and one run
-  manifest (status, commit, `VIEW.json` stamp, trial ids, outputs, verdict) that the orchestrator reads. The stamp
-  makes an old run reproducible after the view's edge has moved.
+  manifest (status, commit, `VIEW.json` stamp including `manifest_sha256` since PR-J2 / audit M5-04, trial ids,
+  outputs, verdict) that the orchestrator reads. The stamp and manifest check make an old run reproducible after the
+  view's edge has moved.
 - **Judge identity (design 2026-10-27, `docs/AGENTIC_DESIGN.md`):** `so.runner.judge_identity` hashes every protected
   `.py` file under `so/` and `scripts/`, plus `records/legacy/*.csv` (the tried-designs ledger; part of the verdict's N since 2026-11-10) and the package
   lock `requirements/venv_main_lock.txt` (R3, 2026-10-29), as paths and LF-normalized contents. Since the judge PR for
