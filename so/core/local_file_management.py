@@ -1,3 +1,14 @@
+"""
+Local CSV File And Pipeline Cache Management
+
+Reads, writes, and enumerates daily CSV files in the local data zones, and generates per-date cached outputs for
+pipeline steps (`read_csv_file_from_path`, `write_csv_file_to_path`, `read_date_range_csv_files_from_path`).
+Inputs are DataFrames, file or folder paths, and optional date bounds; outputs are combined DataFrames, file path lists,
+or atomically replaced CSV files written through `<path>.tmp`.
+Reads from the work and gold zones must respect the registered holdout boundary (`enforce_holdout_bool_in=True` by
+default), and cached CSV writes must never leave partial files on disk.
+"""
+
 import pandas as pd
 import time
 import os
@@ -177,8 +188,14 @@ def write_csv_file_to_path(pdf_in, file_path_str_in, access_mode_in="I", alert_i
     access_mode_dict = {"W":"Overwrite", "A":"Append", "I":"Ignore"}
     # DISPLAY INFORMATION
     print(f"ℹ️ Saving In {access_mode_dict[access_mode_in.upper()]} Mode.\t(💾 In {STORAGE_NAME_STR})") if alert_in else None
-    # READ THE CSV FROM PATH
-    existing_pdf = read_csv_file_from_path(file_path_str_in, alert_in=alert_in)
+    # READ THE CSV FROM PATH; IN MODE "I", A FILE THAT DOES NOT PARSE IS REGENERATED (M5-08)
+    try:
+        existing_pdf = read_csv_file_from_path(file_path_str_in, alert_in=alert_in)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, ValueError):
+        if access_mode_in.upper() == "I":
+            existing_pdf = None
+        else:
+            raise
     # CHECK IF DATA FILE EXISTS
     file_exists_bool = isinstance(existing_pdf, pd.DataFrame)
     # DEFINE SAVE DATAFRAME
@@ -201,8 +218,10 @@ def write_csv_file_to_path(pdf_in, file_path_str_in, access_mode_in="I", alert_i
             save_pdf = pd.concat([existing_pdf, pdf_in], axis=0)
             # DISPLAY INFORMATION
             print(f"\t✅ File:\t'{file_path_str_in}' Has Been Appended To!") if alert_in else None
-    # SAVE CSV TO CONTAINER
-    save_pdf.to_csv(file_path_str_in, index=False)
+    # WRITE TO A TEMPORARY FILE THEN REPLACE ATOMICALLY (M5-08)
+    temp_path_str = f"{file_path_str_in}.tmp"
+    save_pdf.to_csv(temp_path_str, index=False)
+    os.replace(temp_path_str, file_path_str_in)
     # DISPLAY INFORMATION
     print(f"✅ File:\t'{file_path_str_in}' Has Been Saved!") if alert_in else None
 

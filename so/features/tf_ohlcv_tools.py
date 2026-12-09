@@ -1,3 +1,14 @@
+"""
+Time-Frame OHLCV Market Structure And Technical Indicators
+
+Detects price-action market structure (BOS/CHOCH and swing trends from local minima and maxima) and computes standard
+technical indicator columns (Stochastic Oscillator, MACD, RSI, Bollinger Bands, Donchian Channels) on OHLCV frames.
+Inputs are OHLCV DataFrames (with `minima` and `maxima` columns for `detect_market_structure`); outputs are market
+structure summary dictionaries and DataFrames with indicator columns appended.
+Indicator window defaults must come from `so.config`, and every rolling/EMA calculation must remain strictly backward-
+looking with respect to the row index.
+"""
+
 # IMPORT GENERAL PACKAGES
 import numpy as np
 # IMPORT EXPERIMENT CONFIGURATION (indicator defaults read from here so every step uses the same constants)

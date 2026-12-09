@@ -41,7 +41,7 @@ os.environ.pop("SO_QUARANTINE_PATH", None)
 from temporary_data_root import assert_temporary_data_root
 assert_temporary_data_root()
 # IMPORT THE SHARED MODULES
-from so import paths
+from so import config, paths
 from so.core.evaluation import get_success_criteria_dict, get_rolling_month_window_pdf
 from so.core.trade_execution import get_ohlcv_array_dict
 from so.runner import (run_development_dict, check_clean_tree, CLEAN_TREE_MESSAGE_STR, get_code_hash_str,
@@ -51,9 +51,8 @@ from so.runner import (run_development_dict, check_clean_tree, CLEAN_TREE_MESSAG
                        LOOK_AHEAD_PENDING_STR, LOOK_AHEAD_PASS_STR, LOOK_AHEAD_FAIL_STR, VERDICT_PASS_STR,
                        VERDICT_FAIL_STR, MANIFEST_FILE_STR, LOOKAHEAD_FILE_STR)
 from so.runner.checkpoint import get_run_folder_str
-from so.runner.baselines import (get_unique_weight_list, get_weight_run_list, get_weight_time_dict,
-                                 get_base_weight_float, get_non_base_spell_list, get_base_gap_list,
-                                 get_weight_equal_bool)
+from so.runner.baselines import (get_filled_target_weight_arr, get_unique_weight_list, get_weight_time_dict,
+                                 get_base_weight_float, get_non_base_spell_list, get_weight_equal_bool)
 from so.runner.verdict import REPORT_JSON_FILE_STR, REPORT_MD_FILE_STR
 from synthetic_data import get_synthetic_ohlcv_pdf
 import runner_candidate_design as cand_design
@@ -62,6 +61,74 @@ import runner_candidate_design as cand_design
 REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
 REGISTRY_PATH_STR = os.path.join(TEMP_ROOT_STR, "holdout_windows.csv")
 paths.HOLDOUT_WINDOWS_FILE_PATH_STR = REGISTRY_PATH_STR
+
+
+# FUNCTION: RUNS OF THE FILLED TARGET-WEIGHT PATH (MOVED FROM so/runner/baselines.py, M7-02)
+def get_weight_run_list(target_weight_arr_in):
+    """
+    Consecutive sessions at the same weight (within NUMERIC_TOLERANCE) are one run.
+
+    Args:
+        target_weight_arr_in (array-like): One target per window session
+
+    Returns:
+        list[tuple[float, int]]: (weight, length) in path order
+    """
+    # EMPTY PATHS HAVE NO RUNS
+    filled_arr = get_filled_target_weight_arr(target_weight_arr_in)
+    if len(filled_arr) == 0:
+        return []
+    run_list = []
+    current_weight = float(filled_arr[0])
+    length_int = 1
+    for weight in filled_arr[1:]:
+        if abs(float(weight) - current_weight) <= float(config.NUMERIC_TOLERANCE):
+            length_int += 1
+        else:
+            run_list.append((current_weight, length_int))
+            current_weight = float(weight)
+            length_int = 1
+    run_list.append((current_weight, length_int))
+    return run_list
+
+
+# FUNCTION: BASE-WEIGHT GAP LENGTHS OF A PLACED PATH (MOVED FROM so/runner/baselines.py, M7-02)
+def get_base_gap_list(target_weight_arr_in, base_weight_in=None):
+    """
+    First and last gaps may be 0. Middle gaps are the base-weight runs between spells.
+
+    Args:
+        target_weight_arr_in (array-like): One target per window session
+        base_weight_in (float | None): Base weight (None = get_base_weight_float)
+
+    Returns:
+        list[int]: spell_count + 1 gap lengths
+    """
+    # ONE GAP BEFORE EACH SPELL, THEN THE TRAILING GAP
+    filled_arr = get_filled_target_weight_arr(target_weight_arr_in)
+    if len(filled_arr) == 0:
+        return []
+    base_weight = float(get_base_weight_float(filled_arr) if base_weight_in is None else base_weight_in)
+    spell_list, _base_count = get_non_base_spell_list(filled_arr, base_weight)
+    if len(spell_list) == 0:
+        return [int(len(filled_arr))]
+    gap_list = []
+    idx = 0
+    session_count = int(len(filled_arr))
+    for _spell in spell_list:
+        gap_int = 0
+        while idx < session_count and get_weight_equal_bool(filled_arr[idx], base_weight):
+            gap_int += 1
+            idx += 1
+        gap_list.append(int(gap_int))
+        while idx < session_count and not get_weight_equal_bool(filled_arr[idx], base_weight):
+            idx += 1
+    gap_int = 0
+    while idx < session_count and get_weight_equal_bool(filled_arr[idx], base_weight):
+        gap_int += 1
+        idx += 1
+    gap_list.append(int(gap_int))
+    return gap_list
 
 
 # FUNCTION: PRINT A PASSED TEST

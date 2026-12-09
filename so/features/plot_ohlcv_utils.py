@@ -1,3 +1,14 @@
+"""
+OHLCV And Transaction Plotting Utilities
+
+Builds interactive Plotly figures for 1-minute OHLCV candlesticks, price-action overlays (average/composite price,
+extrema, support/resistance zones, market structure), animated time-frame playback, and trade entry/exit/SL/TP boxes.
+Inputs are OHLCV DataFrames, optional transaction DataFrames, and Plotly `go.Figure` instances; outputs are `go.Figure`
+objects (or in-place trace additions on a supplied figure).
+This module is for visualization only and must not mutate input DataFrames or alter trade-execution rules (barrier exits
+are delegated to `so.core.trade_execution.resolve_barrier_exit_dict`).
+"""
+
 import pandas as pd
 import webcolors
 import plotly.graph_objects as go

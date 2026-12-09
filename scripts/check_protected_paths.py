@@ -2,6 +2,7 @@ import argparse
 import ast
 import fnmatch
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -88,19 +89,32 @@ def get_protected_bool(path_str_in, glob_list_in):
     return False
 
 
-# FUNCTION: IS A DIFF OF AN APPEND-ONLY FILE PURELY AN APPEND
-def get_append_only_bool(diff_str_in):
+# UNIFIED DIFF HUNK HEADER PATTERN (git diff -U0)
+HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+# FUNCTION: IS A DIFF OF AN APPEND-ONLY FILE PURELY AN APPEND AT THE END
+def get_append_only_bool(diff_str_in, base_line_count_int_in=None):
     """
     Args:
         diff_str_in (str): git diff -U0 of one file
+        base_line_count_int_in (int | None): Line count of the base file; when given, every + hunk must start after it
 
     Returns:
-        bool: True when no existing line is removed or changed
+        bool: True when no existing line is removed/changed and no line is inserted before the base file's end
     """
-    # ANY "-" LINE (OTHER THAN THE FILE HEADER) REMOVES OR CHANGES AN EXISTING LINE
+    # ANY "-" LINE (OTHER THAN THE FILE HEADER) REMOVES OR CHANGES AN EXISTING LINE; ANY "+" HUNK MUST BE AFTER BASE END
     for line_str in diff_str_in.splitlines():
         if line_str.startswith("-") and not line_str.startswith("---"):
             return False
+        if base_line_count_int_in is not None and line_str.startswith("@@ "):
+            match = HUNK_HEADER_PATTERN.match(line_str)
+            if match is None:
+                return False
+            old_count_int = int(match.group(2)) if match.group(2) is not None else 1
+            new_start_int = int(match.group(3))
+            if old_count_int > 0 or new_start_int <= base_line_count_int_in:
+                return False
     return True
 
 
@@ -125,13 +139,18 @@ def get_violation_list(base_str_in="main", git_func_in=None, protected_dict_in=N
         protected_dict = read_protected_text_dict(base_list_str)
     else:
         protected_dict = protected_dict_in
-    changed_set = set(git_func(["diff", "--name-only", merge_base_str]).split())
+    changed_set = set(git_func(["diff", "--name-only", "--no-renames", merge_base_str]).split())
     changed_set |= set(git_func(["ls-files", "--others", "--exclude-standard"]).split())
     violation_list = []
     for path_str in sorted(changed_set):
         if path_str in protected_dict["append_list"]:
-            if not get_append_only_bool(git_func(["diff", "-U0", merge_base_str, "--", path_str])):
-                violation_list.append(f"{path_str}: append-only file has a removed or changed line")
+            try:
+                base_file_str = git_func(["show", f"{merge_base_str}:{path_str}"])
+                base_line_count_int = len(base_file_str.splitlines())
+            except subprocess.CalledProcessError:
+                base_line_count_int = 0
+            if not get_append_only_bool(git_func(["diff", "-U0", merge_base_str, "--", path_str]), base_line_count_int):
+                violation_list.append(f"{path_str}: append-only file has a removed, changed, or inserted line")
         elif get_protected_bool(path_str, protected_dict["glob_list"]):
             violation_list.append(f"{path_str}: protected")
     return violation_list

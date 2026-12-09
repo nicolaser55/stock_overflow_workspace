@@ -204,6 +204,51 @@ def test_snapshot_stable():
     passed(f"module snapshot is stable on a clean process ({len(snapshot_dict)} attributes compared)")
 
 
+# FUNCTION: config.py GETS THE AST PREFLIGHT BEFORE EXECUTION (M4-03 ROUTE 5)
+def test_config_preflight():
+    """
+    A config.py calling open(...) is refused by load_design_module even when design.py does not import it.
+    Every experiments/*/config.py in the repository passes check_design_file.
+
+    Returns:
+        None
+    """
+    # IMPORT load_design_module FROM scripts/run_development.py
+    import glob
+    scripts_dir_str = os.path.join(WORKSPACE_PATH_STR, "scripts")
+    if scripts_dir_str not in sys.path:
+        sys.path.insert(0, scripts_dir_str)
+    from run_development import load_design_module
+    from so.runner.preflight import check_design_file
+    # A CLEAN design.py WITH A config.py THAT CALLS open(...) IS REFUSED BEFORE EXECUTION
+    temp_dir_str = tempfile.mkdtemp(prefix="so_config_preflight_")
+    try:
+        with open(os.path.join(temp_dir_str, "design.py"), "w", encoding="utf-8") as file_obj:
+            file_obj.write("EXPERIMENT_NAME = 'exp99_preflight_test'\n")
+        with open(os.path.join(temp_dir_str, "config.py"), "w", encoding="utf-8") as file_obj:
+            file_obj.write("SECRET = open('x').read()\n")
+        refused_bool = False
+        try:
+            load_design_module(temp_dir_str)
+        except ValueError as error:
+            refused_bool = "open" in str(error)
+        assert refused_bool, "load_design_module did not refuse config.py with open(...)"
+    finally:
+        shutil.rmtree(temp_dir_str, ignore_errors=True)
+    # EVERY experiments/*/config.py IN THE REPOSITORY PASSES THE PREFLIGHT
+    config_path_list = sorted(glob.glob(os.path.join(WORKSPACE_PATH_STR, "experiments", "*", "config.py")))
+    assert len(config_path_list) >= 10, f"expected experiment config files, found {config_path_list}"
+    checked_name_list = []
+    for config_path_str in config_path_list:
+        rel_str = os.path.relpath(config_path_str, WORKSPACE_PATH_STR).replace(os.sep, "/")
+        try:
+            check_design_file(config_path_str)
+        except Exception as error:
+            raise AssertionError(f"preflight refused {rel_str}: {error}") from error
+        checked_name_list.append(rel_str)
+    passed(f"config.py preflight refuses open(...) and accepts all {len(checked_name_list)} experiment configs")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY DATA ROOT
@@ -213,6 +258,7 @@ if __name__ == "__main__":
         test_reading_design_fails()
         test_rewriting_design_fails()
         test_import_rewrite_refused()
+        test_config_preflight()
         print("\nAll runner guard tests passed ✅")
     finally:
         shutil.rmtree(TEMP_ROOT_STR, ignore_errors=True)

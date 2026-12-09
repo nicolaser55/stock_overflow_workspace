@@ -1,3 +1,14 @@
+"""
+Market Datetime And Schedule Utilities
+
+Provides NYSE trading-session schedule lookups (`get_date_market_schedule_pdf`, `get_date_range_market_schedule_pdf`),
+per-date DataFrame slicing (`get_date_pdf`), and timezone objects (`local_tz`, `ny_tz`) for the OHLCV pipeline.
+Inputs are date strings (`YYYY-MM-DD`) and DataFrames containing a `date` column; outputs are session-filtered
+DataFrames and NYSE open/close schedules converted to `America/New_York`.
+All market timestamps must be interpreted in `America/New_York`; `pandas_market_calendars` must be installed for
+schedule lookups to succeed.
+"""
+
 import pandas as pd
 import tzlocal
 import pytz

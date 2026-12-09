@@ -12,7 +12,7 @@ write_csv_file_to_path in append mode reads the whole file, concatenates the new
 processes doing that keep one copy and can crash when the read sees an empty file. This module appends only the new
 rows. It never reads the rows already stored and never rewrites them.
 
-An exclusive lock on "<file>.lock" is held for the check and the write (msvcrt on Windows, fcntl elsewhere). The lock
+An exclusive lock on "<file>.lock" is held for the check and the write (fcntl.flock). The lock
 is waited for up to 60 seconds. After that the append raises CsvAppendLockTimeoutError and writes nothing.
 When skip_existing_col_str_in is set, the existing values of that column are read under the lock so a duplicate id is
 not appended; the rows already stored are still not rewritten.
@@ -42,7 +42,7 @@ Lock
 # FUNCTION: TAKE THE EXCLUSIVE LOCK, OR RAISE IF ANOTHER PROCESS HOLDS IT
 def acquire_exclusive_lock(fd_int_in):
     """
-    Locks one byte of a lock file without waiting. A busy lock raises; any other error is raised as itself.
+    Locks the lock file without waiting using fcntl.flock. A busy lock raises BlockingIOError.
 
     Args:
         fd_int_in (int): Open file descriptor of the lock file
@@ -50,13 +50,7 @@ def acquire_exclusive_lock(fd_int_in):
     Returns:
         None
     """
-    # WINDOWS LOCKS A BYTE RANGE; THE FILE MAY BE EMPTY
-    if os.name == "nt":
-        import msvcrt
-        os.lseek(fd_int_in, 0, os.SEEK_SET)
-        msvcrt.locking(fd_int_in, msvcrt.LK_NBLCK, 1)
-        return
-    # OTHER PLATFORMS LOCK THE WHOLE FILE (NON-BLOCKING)
+    # LOCK THE WHOLE FILE (NON-BLOCKING, LINUX, R-7)
     import fcntl
     fcntl.flock(fd_int_in, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -71,12 +65,6 @@ def release_exclusive_lock(fd_int_in):
     Returns:
         None
     """
-    # UNLOCK THE SAME BYTE THAT WAS LOCKED
-    if os.name == "nt":
-        import msvcrt
-        os.lseek(fd_int_in, 0, os.SEEK_SET)
-        msvcrt.locking(fd_int_in, msvcrt.LK_UNLCK, 1)
-        return
     # UNLOCK THE WHOLE FILE
     import fcntl
     fcntl.flock(fd_int_in, fcntl.LOCK_UN)
@@ -92,9 +80,6 @@ def get_lock_contention_bool(error_in):
     Returns:
         bool: The lock is held by someone else
     """
-    # WINDOWS REPORTS A BUSY LOCK AS PERMISSION DENIED
-    if os.name == "nt":
-        return isinstance(error_in, PermissionError)
     # POSIX REPORTS A BUSY NON-BLOCKING LOCK AS BlockingIOError
     return isinstance(error_in, BlockingIOError)
 

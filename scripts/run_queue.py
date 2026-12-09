@@ -1,5 +1,6 @@
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -73,7 +74,7 @@ commit or a retry marker is accepted only when it matches the runner's own recor
 
 A job runs scripts/run_development.py from a worktree at <SO_QUEUE_WORKTREE_ROOT or <workspace>/.worktrees>/<run_id>,
 with the Python in SO_QUEUE_PYTHON (default: this interpreter), under a time limit (SO_QUEUE_JOB_TIMEOUT_HOURS,
-default 24); a timeout kills the whole process tree. The worktree is a commit made from the judge commit and the
+default 48); a timeout kills the whole process tree. The worktree is a commit made from the judge commit and the
 job's experiments/ tree (fixed author and date, so the same pair always gives the same commit); a ref
 refs/runs/<run_id> keeps it, and both parents, in the runner's clone. The judge commit is refs/deployed at the time
 the job starts (SO_QUEUE_JUDGE_REF overrides the ref) and is pinned for the run, its retries and its crash resumes.
@@ -136,8 +137,8 @@ RUN_INDEX_COLUMN_LIST = ["run_id", "attempt", "job_id", "design", "commit", "jud
 RUN_INDEX_ROW_KEY_STR = "run_index_row_bool"
 # THE CODE add REQUIRES TO BE COMMITTED (ONLY THE DESIGN FOLDER: THE JUDGE CODE OF A RUN IS THE DEPLOYED COMMIT)
 GUARDED_ADD_FOLDER_LIST = []
-# DEFAULT TIME LIMIT OF ONE JOB (exp01 TAKES 11-14 HOURS)
-DEFAULT_JOB_TIMEOUT_HOURS = 24.0
+# DEFAULT TIME LIMIT OF ONE JOB (M2-05: 48 H; runner.env CAN STILL OVERRIDE)
+DEFAULT_JOB_TIMEOUT_HOURS = 48.0
 # SECONDS BETWEEN TWO LOOKS AT THE PENDING FOLDER IN watch MODE
 DEFAULT_WATCH_INTERVAL_SECONDS = 60
 # SECONDS BETWEEN TWO HEARTBEATS WHILE A JOB RUNS
@@ -213,27 +214,6 @@ HOST_STATUS_UTC_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 HOST_STATUS_PAUSE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})")
 HOST_STATUS_MAX_ERROR_COUNT = 10
 HOST_STATUS_MAX_ERROR_CHARS = 200
-
-
-# CLASS: READS HKEY_LOCAL_MACHINE (WINDOWS ONLY)
-class WindowsRegistryReader:
-    """get_value raises FileNotFoundError for a missing key or value; has_key is False for a missing key. Any other
-    error (access denied) propagates, and the guard treats it as not safe."""
-
-    # FUNCTION: ONE VALUE
-    def get_value(self, key_str_in, name_str_in):
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_str_in) as key:
-            return winreg.QueryValueEx(key, name_str_in)[0]
-
-    # FUNCTION: WHETHER A KEY EXISTS
-    def has_key(self, key_str_in):
-        import winreg
-        try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_str_in):
-                return True
-        except FileNotFoundError:
-            return False
 
 
 # FUNCTION: THE PROBLEM WITH A HOST STATUS OBJECT, AS THE RECEIVER SENT IT (None WHEN IT IS THE EXACT OBJECT)
@@ -392,8 +372,8 @@ def get_update_guard_dict(reader_in=None, now_utc_in=None, platform_str_in=None,
     Fails closed: anything that cannot be read is not safe.
 
     Args:
-        reader_in (object | None): get_value(key, name), has_key(key) (None = WindowsRegistryReader on Windows, the
-            host status file on Linux, nothing elsewhere)
+        reader_in (object | None): get_value(key, name), has_key(key) (None = the host status file on Linux,
+            nothing elsewhere)
         now_utc_in (datetime.datetime | None): Aware UTC clock (tests)
         platform_str_in (str | None): sys.platform replacement (tests)
         min_days_in (float): Days of pause a job needs
@@ -402,13 +382,11 @@ def get_update_guard_dict(reader_in=None, now_utc_in=None, platform_str_in=None,
     Returns:
         dict: safe_bool, reason_str, pause_end_str (or None), days_left (or None)
     """
-    # THE FACTS: THE REGISTRY ON WINDOWS, THE HOST STATUS FILE ON LINUX (so-vm), NOTHING ELSEWHERE (NOT SAFE)
+    # THE FACTS: THE HOST STATUS FILE ON LINUX (so-vm), NOTHING ELSEWHERE (NOT SAFE; R-7)
     platform_str = sys.platform if platform_str_in is None else str(platform_str_in)
     now_utc = now_utc_in or datetime.datetime.now(datetime.timezone.utc)
     reader = reader_in
-    if reader is None and platform_str == "win32":
-        reader = WindowsRegistryReader()
-    elif reader is None and platform_str.startswith("linux"):
+    if reader is None and platform_str.startswith("linux"):
         status_path_str = get_host_status_path_str() if status_path_str_in is None else str(status_path_str_in)
         try:
             reader = HostStatusReader(get_host_status_file_dict(status_path_str, now_utc))
@@ -559,10 +537,12 @@ def write_json_atomic(path_str_in, payload_in):
     temp_path_str = f"{path_str_in}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(temp_path_str, "w", encoding="utf-8") as file_obj:
         json.dump(payload_in, file_obj, indent=2, default=str)
+        file_obj.flush()
+        os.fsync(file_obj.fileno())
     for attempt_int in range(REPLACE_RETRY_COUNT_INT):
         try:
             os.replace(temp_path_str, path_str_in)
-            return
+            break
         except PermissionError:
             if attempt_int == REPLACE_RETRY_COUNT_INT - 1:
                 try:
@@ -571,13 +551,21 @@ def write_json_atomic(path_str_in, payload_in):
                     pass
                 raise
             time.sleep(REPLACE_RETRY_SECONDS)
+    # FSYNC THE PARENT FOLDER SO THE RENAME SURVIVES POWER LOSS (M12-08)
+    parent_dir_str = os.path.dirname(os.path.abspath(path_str_in))
+    dir_fd_int = os.open(parent_dir_str, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dir_fd_int)
+    finally:
+        os.close(dir_fd_int)
 
 
 # PATTERNS THE SCRUBBER KEEPS (IDENTIFIERS AND CODE LOCATIONS); EVERY OTHER DIGIT IN AN ERROR TEXT BECOMES "#"
 FRAME_LINE_PATTERN = re.compile(r'^\s*File "([^"]{1,300})", line (\d{1,7}), in ([A-Za-z_<>][A-Za-z0-9_<>.]{0,120})\s*$')
 EXCEPTION_LINE_PATTERN = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]{0,120}(?:Error|Exception|Exit|Interrupt|Warning|Refused|Failure))(?::\s?(.*))?$")
-KEPT_TOKEN_PATTERN = re.compile(r"\b(?:(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}|exp[0-9]{2}_[A-Za-z0-9_]+|"
-                                r"[0-9]{20}_[0-9a-f]{6}_[A-Za-z0-9_]+)\b")
+KEPT_TOKEN_PATTERN = re.compile(
+    r"(?:(?<![0-9.])\b(?=[0-9a-f]*[a-f])(?![0-9]+e(?=[+-][0-9]))[0-9a-f]{7,40}\b(?![eE][+-]?[0-9])|"
+    r"\bexp[0-9]{2}_[A-Za-z0-9_]+\b|\b[0-9]{20}_[0-9a-f]{6}_[A-Za-z0-9_]+\b)")
 DIGIT_RUN_PATTERN = re.compile(r"[0-9]+")
 SCRUB_TEXT_MAX_LENGTH_INT = 600
 
@@ -1324,7 +1312,7 @@ class Heartbeat:
 # FUNCTION: WHETHER A PROCESS IS ALIVE
 def get_pid_alive_bool(pid_int_in):
     """
-    Windows: OpenProcess and GetExitCodeProcess (os.kill would terminate the process there). Elsewhere: signal 0.
+    Uses POSIX signal 0 to test whether a process exists.
 
     Args:
         pid_int_in (int): Process id
@@ -1336,19 +1324,6 @@ def get_pid_alive_bool(pid_int_in):
     pid_int = int(pid_int_in)
     if pid_int <= 0:
         return False
-    if os.name == "nt":
-        import ctypes
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(0x1000, False, pid_int)
-        if not handle:
-            return False
-        try:
-            exit_code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
-                return False
-            return exit_code.value == 259
-        finally:
-            kernel32.CloseHandle(handle)
     try:
         os.kill(pid_int, 0)
     except ProcessLookupError:
@@ -1358,42 +1333,61 @@ def get_pid_alive_bool(pid_int_in):
     return True
 
 
-# FUNCTION: TAKE THE RUNNER LOCK (A STALE LOCK IS REPLACED)
-def acquire_runner_lock(path_dict_in, pid_alive_func_in=None):
+# FUNCTION: TAKE THE RUNNER LOCK (NON-BLOCKING FLOCK HELD FOR THE RUNNER'S LIFE)
+def acquire_runner_lock(path_dict_in):
     """
-    The lock holds {pid, host, started_ts}. An existing lock from this host whose process is gone is stale and is
-    replaced; any other existing lock refuses the start.
+    Acquires a non-blocking exclusive flock on runner.lock and keeps the descriptor open for the runner's life (the
+    kernel releases the lock if the process dies). Writes {pid, host, started_ts} into the file for humans.
 
     Args:
         path_dict_in (dict): Queue paths
-        pid_alive_func_in (callable | None): pid -> bool (tests)
+
+    Returns:
+        TextIO: Open lock file object (pass to release_runner_lock in finally)
+    """
+    # OPEN WITHOUT TRUNCATING SO A HELD LOCK KEEPS ITS HOLDER RECORD INTACT
+    lock_file = open(path_dict_in["lock"], "a+", encoding="utf-8")
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        try:
+            lock_file.seek(0)
+            holder_dict = json.loads(lock_file.read())
+        except (ValueError, OSError):
+            holder_dict = {}
+        if not isinstance(holder_dict, dict):
+            holder_dict = {}
+        lock_file.close()
+        raise SystemExit(f"another queue runner holds {path_dict_in['lock']} ({holder_dict or 'unreadable'})")
+    except Exception:
+        lock_file.close()
+        raise
+    # WRITE HOLDER METADATA FOR HUMANS WHILE HOLDING THE EXCLUSIVE LOCK
+    payload_str = json.dumps({"pid": os.getpid(), "host": socket.gethostname(),
+                              "started_ts": datetime.datetime.now().isoformat(timespec="seconds")})
+    lock_file.seek(0)
+    lock_file.truncate(0)
+    lock_file.write(payload_str)
+    lock_file.flush()
+    return lock_file
+
+
+# FUNCTION: RELEASE THE RUNNER LOCK
+def release_runner_lock(lock_file_in):
+    """
+    Unlocks and closes the lock file descriptor without deleting runner.lock.
+
+    Args:
+        lock_file_in (object): Open file object returned by acquire_runner_lock
 
     Returns:
         None
     """
-    # CREATE EXCLUSIVELY; ON A CONFLICT, LOOK AT THE HOLDER ONCE
-    pid_alive_func = pid_alive_func_in or get_pid_alive_bool
-    payload_bytes = json.dumps({"pid": os.getpid(), "host": socket.gethostname(),
-                                "started_ts": datetime.datetime.now().isoformat(timespec="seconds")}).encode("utf-8")
-    for _attempt_int in range(2):
-        try:
-            lock_fd = os.open(path_dict_in["lock"], os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            try:
-                holder_dict = read_json(path_dict_in["lock"])
-            except (ValueError, OSError):
-                holder_dict = {}
-            if not isinstance(holder_dict, dict):
-                holder_dict = {}
-            same_host_bool = holder_dict.get("host") == socket.gethostname()
-            if same_host_bool and not pid_alive_func(int(holder_dict.get("pid") or 0)):
-                os.remove(path_dict_in["lock"])
-                continue
-            raise SystemExit(f"another queue runner holds {path_dict_in['lock']} ({holder_dict or 'unreadable'})")
-        os.write(lock_fd, payload_bytes)
-        os.close(lock_fd)
-        return
-    raise SystemExit(f"could not take {path_dict_in['lock']}")
+    # UNLOCK AND CLOSE ONLY (NEVER UNLINK AN FLOCK FILE)
+    try:
+        fcntl.flock(lock_file_in.fileno(), fcntl.LOCK_UN)
+    finally:
+        lock_file_in.close()
 
 
 # FUNCTION: THE JUDGE COMMIT OF A NEW JOB
@@ -1606,16 +1600,12 @@ def kill_process_tree(process_in):
     Returns:
         None
     """
-    # WINDOWS: taskkill /T; ELSEWHERE: THE PROCESS GROUP
-    if os.name == "nt":
-        subprocess.call(["taskkill", "/PID", str(process_in.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL)
-    else:
-        import signal
-        try:
-            os.killpg(os.getpgid(process_in.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            process_in.kill()
+    # KILL THE PROCESS GROUP (LINUX, R-7)
+    import signal
+    try:
+        os.killpg(os.getpgid(process_in.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        process_in.kill()
     process_in.wait()
 
 
@@ -1634,14 +1624,12 @@ def run_logged_command_dict(command_list_in, cwd_str_in, environment_dict_in, lo
     Returns:
         dict: return_code, timed_out_bool
     """
-    # A NEW PROCESS GROUP SO A TIMEOUT KILLS EVERY CANDIDATE PROCESS TOO
-    popen_kwarg_dict = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
-                        else {"start_new_session": True})
+    # A NEW PROCESS GROUP SO A TIMEOUT KILLS EVERY CANDIDATE PROCESS TOO (LINUX, R-7)
     with open(log_path_str_in, "w", encoding="utf-8") as log_file:
         log_file.write(header_str_in)
         log_file.flush()
         process = subprocess.Popen(command_list_in, cwd=cwd_str_in, stdout=log_file, stderr=subprocess.STDOUT,
-                                   env=environment_dict_in, **popen_kwarg_dict)
+                                   env=environment_dict_in, start_new_session=True)
         try:
             return {"return_code": int(process.wait(timeout=float(timeout_seconds_in))), "timed_out_bool": False}
         except subprocess.TimeoutExpired:
@@ -1995,14 +1983,17 @@ def claim_job_dict(path_dict_in, job_dict_in, judge_func_in=None, now_in=None):
 
 
 # FUNCTION: JOBS A CRASH OR A REBOOT LEFT IN running/
-def recover_running_job_list(path_dict_in, now_in=None):
+def recover_running_job_list(path_dict_in, now_in=None, send_func_in=None):
     """
-    Called with the runner lock held, so a file in running/ belongs to a runner that is gone. The job keeps its run id
-    and its judge commit; the attempt number and the resume count go up. The caller runs these first.
+    Called with the runner lock held, so a file in running/ belongs to a runner that is gone. If the claimed run's
+    folder already has manifest.json, the run finished before the crash and is filed from it without running again.
+    Otherwise the job keeps its run id and its judge commit, the attempt number and the resume count go up, and the
+    caller runs it first.
 
     Args:
         path_dict_in (dict): Queue paths
         now_in (datetime.datetime | None): Clock (tests)
+        send_func_in (callable | None): Email sender replacement (tests)
 
     Returns:
         list[dict]: Jobs to run again, oldest first
@@ -2027,6 +2018,14 @@ def recover_running_job_list(path_dict_in, now_in=None):
                               {"rejected_ts": now.isoformat(timespec="seconds"), "reason": f"unusable claim: {error}"})
             os.remove(file_str)
             write_status_dict(path_dict_in, {"job_id": name_str[:-5]}, "rejected", now, reason_str_in=f"unusable claim: {error}")
+            continue
+        # IF THE RUN ALREADY WROTE manifest.json, FILE IT FROM THERE INSTEAD OF RUNNING AGAIN (M12-03)
+        manifest_path_str = os.path.join(path_dict_in["runs"], job_dict["run_id"], "manifest.json")
+        if os.path.isfile(manifest_path_str):
+            os.makedirs(path_dict_in["logs"], exist_ok=True)
+            log_path_str = os.path.join(path_dict_in["logs"], f"{job_dict['run_id']}_attempt{int(job_dict.get('attempt') or 1)}.log")
+            file_job_result_dict(path_dict_in, job_dict, job_dict["run_id"], log_path_str,
+                                 {"return_code": 0, "log_line_list": [], "timed_out_bool": False}, send_func_in)
             continue
         job_dict["resume_count"] = int(raw_dict.get("resume_count") or 0) + 1
         job_dict["attempt"] = job_dict["attempt"] + 1
@@ -2114,6 +2113,92 @@ def get_judge_problem_str(process_dict_in, report_judge_hash_str_in):
     return ""
 
 
+# FUNCTION: FILE THE OUTCOME OF A FINISHED OR FAILED RUN (POST-RUN ERRORS FILE AS FAILED, M12-03)
+def file_job_result_dict(path_dict_in, job_dict_in, run_id_str_in, log_path_str_in, process_dict_in, send_func_in=None):
+    """
+    Files a completed run into done/ or failed/, removes its claim from running/ and pending/, appends the run-index
+    row, and updates the agent view and state.json. Any exception in the post-run block files the job as failed with a
+    scrubbed reason and removes the claim so the job is not re-run.
+
+    Args:
+        path_dict_in (dict): Queue paths
+        job_dict_in (dict): Claimed job
+        run_id_str_in (str): Run id
+        log_path_str_in (str): Log file path
+        process_dict_in (dict): Run process result dict
+        send_func_in (callable | None): Email sender replacement (tests)
+
+    Returns:
+        dict: Filed job result
+    """
+    # POST-RUN BLOCK: ANY EXCEPTION FILES AS FAILED AND REMOVES THE CLAIM
+    process_dict = process_dict_in
+    filed_path_str = None
+    try:
+        manifest_path_str = os.path.join(path_dict_in["runs"], run_id_str_in, "manifest.json")
+        manifest_dict = read_json(manifest_path_str) if os.path.isfile(manifest_path_str) else None
+        row_list = [line_str[len("results_row "):] for line_str in process_dict["log_line_list"] if line_str.startswith("results_row ")]
+        ok_bool = process_dict["return_code"] == 0 and manifest_dict is not None
+        # THE JUDGE MUST BE THE SAME BEFORE THE RUN, IN THE REPORT AND AFTER THE RUN (ONLY WHEN THE PROCESS MEASURED IT)
+        judge_problem_str = get_judge_problem_str(process_dict, get_report_number_dict(path_dict_in, run_id_str_in)["judge_hash"]
+                                                  if ok_bool else "")
+        if judge_problem_str:
+            ok_bool = False
+            process_dict = {**process_dict, "log_line_list": list(process_dict["log_line_list"]) + [judge_problem_str]}
+            with open(log_path_str_in, "a", encoding="utf-8") as log_file:
+                log_file.write(f"\n{judge_problem_str}\n")
+        status_str = "done" if ok_bool else ("timeout" if process_dict.get("timed_out_bool") else "failed")
+        result_dict = {**job_dict_in, "run_id": run_id_str_in, "finished_ts": datetime.datetime.now().isoformat(timespec="seconds"),
+                       "status": status_str, "return_code": process_dict["return_code"], "log": log_path_str_in,
+                       "results_row": row_list[-1] if row_list else None, "verdict": (manifest_dict or {}).get("verdict"),
+                       "run_commit": process_dict.get("run_commit") or job_dict_in.get("run_commit"), "email": None,
+                       "judge_hash_before": process_dict.get("judge_hash_before"),
+                       "judge_hash_after": process_dict.get("judge_hash_after"), "judge_problem": judge_problem_str or None}
+        send_func = send_func_in or send_email_dict
+        if not ok_bool:
+            result_dict["log_tail"] = process_dict["log_line_list"][-FAILED_TAIL_LINE_COUNT_INT:]
+            subject_str = f"Stock Overflow: {Path(job_dict_in['design']).name} run {status_str}"
+            body_str = (f"Run {run_id_str_in}\nJob {job_dict_in['job_id']}\nCommit {job_dict_in.get('commit')}\n"
+                        f"Log {log_path_str_in}\n\nLast lines:\n" + "\n".join(result_dict["log_tail"]) +
+                        f"\n\nRetry: python scripts/run_queue.py retry {job_dict_in['job_id']}\n")
+            result_dict["email"] = send_func(path_dict_in, run_id_str_in, subject_str, body_str)
+        else:
+            subject_str, body_str = get_finished_run_email_tuple(path_dict_in, result_dict, manifest_dict)
+            result_dict["email"] = send_func(path_dict_in, run_id_str_in, subject_str, body_str)
+        # FILED, THEN THE CLAIM GOES, THEN THE INDEX ROW (B9 PART 2a, 2026-12-01; REVIEW 2026-11-17 A9)
+        target_folder_str = path_dict_in["done"] if ok_bool else path_dict_in["failed"]
+        os.makedirs(target_folder_str, exist_ok=True)
+        filed_path_str = os.path.join(target_folder_str, f"{job_dict_in['job_id']}.json")
+        write_json_atomic(filed_path_str, {**result_dict, RUN_INDEX_ROW_KEY_STR: False})
+    except Exception as error:
+        reason_str = get_scrubbed_text_str(f"post-run error: {type(error).__name__}")
+        result_dict = {**job_dict_in, "run_id": run_id_str_in, "finished_ts": datetime.datetime.now().isoformat(timespec="seconds"),
+                       "status": "failed", "return_code": process_dict.get("return_code", -1), "log": log_path_str_in,
+                       "results_row": None, "verdict": None,
+                       "run_commit": process_dict.get("run_commit") or job_dict_in.get("run_commit"), "email": None,
+                       "judge_hash_before": process_dict.get("judge_hash_before"),
+                       "judge_hash_after": process_dict.get("judge_hash_after"), "judge_problem": None,
+                       "reason": reason_str, "log_tail": [reason_str]}
+        os.makedirs(path_dict_in["failed"], exist_ok=True)
+        filed_path_str = os.path.join(path_dict_in["failed"], f"{job_dict_in['job_id']}.json")
+        try:
+            write_json_atomic(filed_path_str, {**result_dict, RUN_INDEX_ROW_KEY_STR: False})
+        except OSError:
+            pass
+    finally:
+        # THE JOB IS FILED (OR FAILED IN POST-RUN): THE CLAIM AND ANY LEFTOVER PENDING FILE GO
+        for folder_key_str in ["running", "pending"]:
+            leftover_str = os.path.join(path_dict_in[folder_key_str], f"{job_dict_in['job_id']}.json")
+            if os.path.isfile(leftover_str):
+                os.remove(leftover_str)
+    if filed_path_str is not None and os.path.isfile(filed_path_str):
+        append_filed_run_index_row(path_dict_in, filed_path_str, result_dict)
+    # WHAT AGENTS SEE (ROADMAP R4): THE GRADE (PLANNER) AND THE TECHNICAL STATUS (CODER), BOTH WITHOUT NUMBERS
+    write_agent_view_dict(path_dict_in, result_dict, process_dict)
+    write_state_dict(path_dict_in, None, result_dict)
+    return result_dict
+
+
 # FUNCTION: RUN ONE JOB AND FILE ITS RESULT
 def run_job_dict(path_dict_in, job_dict_in, run_func_in=None, send_func_in=None, now_in=None):
     """
@@ -2140,52 +2225,7 @@ def run_job_dict(path_dict_in, job_dict_in, run_func_in=None, send_func_in=None,
     except Exception as error:
         Path(log_path_str).write_text(f"{type(error).__name__}: {error}\n", encoding="utf-8")
         process_dict = {"return_code": -1, "log_line_list": [f"{type(error).__name__}: {error}"], "timed_out_bool": False}
-    manifest_path_str = os.path.join(path_dict_in["runs"], run_id_str, "manifest.json")
-    manifest_dict = read_json(manifest_path_str) if os.path.isfile(manifest_path_str) else None
-    row_list = [line_str[len("results_row "):] for line_str in process_dict["log_line_list"] if line_str.startswith("results_row ")]
-    ok_bool = process_dict["return_code"] == 0 and manifest_dict is not None
-    # THE JUDGE MUST BE THE SAME BEFORE THE RUN, IN THE REPORT AND AFTER THE RUN (ONLY WHEN THE PROCESS MEASURED IT)
-    judge_problem_str = get_judge_problem_str(process_dict, get_report_number_dict(path_dict_in, run_id_str)["judge_hash"]
-                                              if ok_bool else "")
-    if judge_problem_str:
-        ok_bool = False
-        process_dict = {**process_dict, "log_line_list": list(process_dict["log_line_list"]) + [judge_problem_str]}
-        with open(log_path_str, "a", encoding="utf-8") as log_file:
-            log_file.write(f"\n{judge_problem_str}\n")
-    status_str = "done" if ok_bool else ("timeout" if process_dict.get("timed_out_bool") else "failed")
-    result_dict = {**job_dict_in, "run_id": run_id_str, "finished_ts": datetime.datetime.now().isoformat(timespec="seconds"),
-                   "status": status_str, "return_code": process_dict["return_code"], "log": log_path_str,
-                   "results_row": row_list[-1] if row_list else None, "verdict": (manifest_dict or {}).get("verdict"),
-                   "run_commit": process_dict.get("run_commit") or job_dict_in.get("run_commit"), "email": None,
-                   "judge_hash_before": process_dict.get("judge_hash_before"),
-                   "judge_hash_after": process_dict.get("judge_hash_after"), "judge_problem": judge_problem_str or None}
-    send_func = send_func_in or send_email_dict
-    if not ok_bool:
-        result_dict["log_tail"] = process_dict["log_line_list"][-FAILED_TAIL_LINE_COUNT_INT:]
-        subject_str = f"Stock Overflow: {Path(job_dict_in['design']).name} run {status_str}"
-        body_str = (f"Run {run_id_str}\nJob {job_dict_in['job_id']}\nCommit {job_dict_in.get('commit')}\n"
-                    f"Log {log_path_str}\n\nLast lines:\n" + "\n".join(result_dict["log_tail"]) +
-                    f"\n\nRetry: python scripts/run_queue.py retry {job_dict_in['job_id']}\n")
-        result_dict["email"] = send_func(path_dict_in, run_id_str, subject_str, body_str)
-    else:
-        subject_str, body_str = get_finished_run_email_tuple(path_dict_in, result_dict, manifest_dict)
-        result_dict["email"] = send_func(path_dict_in, run_id_str, subject_str, body_str)
-    # FILED, THEN THE CLAIM GOES, THEN THE INDEX ROW (B9 PART 2a, 2026-12-01; REVIEW 2026-11-17 A9): UNTIL THEN AN INDEX
-    # FAILURE LEFT THE JOB IN done/ AND running/, SO IT WAS RESUMED, EMAILED AGAIN AND IN THE END FILED AS "GAVE UP"
-    target_folder_str = path_dict_in["done"] if ok_bool else path_dict_in["failed"]
-    os.makedirs(target_folder_str, exist_ok=True)
-    filed_path_str = os.path.join(target_folder_str, f"{job_dict_in['job_id']}.json")
-    write_json_atomic(filed_path_str, {**result_dict, RUN_INDEX_ROW_KEY_STR: False})
-    # THE JOB IS FILED: THE CLAIM AND ANY LEFTOVER PENDING FILE GO
-    for folder_key_str in ["running", "pending"]:
-        leftover_str = os.path.join(path_dict_in[folder_key_str], f"{job_dict_in['job_id']}.json")
-        if os.path.isfile(leftover_str):
-            os.remove(leftover_str)
-    append_filed_run_index_row(path_dict_in, filed_path_str, result_dict)
-    # WHAT AGENTS SEE (ROADMAP R4): THE GRADE (PLANNER) AND THE TECHNICAL STATUS (CODER), BOTH WITHOUT NUMBERS
-    write_agent_view_dict(path_dict_in, result_dict, process_dict)
-    write_state_dict(path_dict_in, None, result_dict)
-    return result_dict
+    return file_job_result_dict(path_dict_in, job_dict_in, run_id_str, log_path_str, process_dict, send_func_in)
 
 
 # FUNCTION: THE GRADE AND THE TECHNICAL STATUS OF A FILED JOB
@@ -2216,6 +2256,9 @@ def write_agent_view_dict(path_dict_in, result_dict_in, process_dict_in):
     elif process_dict_in.get("gave_up_bool"):
         status_path_str = write_status_dict(path_dict_in, result_dict_in, status_str,
                                             reason_str_in="the runner was interrupted too often while this job ran")
+    elif result_dict_in.get("reason"):
+        status_path_str = write_status_dict(path_dict_in, result_dict_in, status_str,
+                                            reason_str_in=result_dict_in["reason"])
     else:
         status_path_str = write_status_dict(path_dict_in, result_dict_in, status_str,
                                             error_dict_in=get_error_summary_dict(process_dict_in.get("log_line_list"), keep_list),
@@ -2260,7 +2303,7 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
     """
     # THE RUNNER'S FOLDERS, THE LOCK, THE INDEX COLUMNS, THEN THE JOBS
     make_runner_folder_list(path_dict_in)
-    acquire_runner_lock(path_dict_in, pid_alive_func_in)
+    lock_file = acquire_runner_lock(path_dict_in)
     result_list = []
     prepare_func = prepare_func_in or (lambda job_in: prepare_run_commit_str(job_in, git_func_in))
 
@@ -2289,7 +2332,7 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
         # UNTIL BOTH ALLOW IT
         guard_dict = get_checked_update_guard_dict()
         if not get_stop_flag_bool(path_dict_in) and guard_dict["safe_bool"]:
-            for job_dict in recover_running_job_list(path_dict_in):
+            for job_dict in recover_running_job_list(path_dict_in, send_func_in=send_func_in):
                 run_one_func(job_dict)
         # NEW COMMITS FIRST, SO A PENDING JOB THAT NAMES A JUST-PUSHED COMMIT IS NOT REJECTED AS MISSING
         fetch_origin(git_func_in)
@@ -2313,7 +2356,7 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
             run_one_func(claim_job_dict(path_dict_in, job_dict, lambda: judge_commit_str))
     finally:
         write_state_dict(path_dict_in, None)
-        os.remove(path_dict_in["lock"])
+        release_runner_lock(lock_file)
     return result_list
 
 

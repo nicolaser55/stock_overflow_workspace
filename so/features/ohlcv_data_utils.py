@@ -1,3 +1,15 @@
+"""
+OHLCV Formatting, Sanity Checks, And Price-Action Features
+
+Formats raw 1-minute OHLCV DataFrames, runs candlestick and schedule sanity checks, and builds causal price-action
+columns (candlestick attributes, ATR, smoothed/composite prices, local extrema, slopes, trends, and segments) across
+time-frame snapshots.
+Inputs are 1-minute OHLCV DataFrames (`timestamp`, `open`, `high`, `low`, `close`, `volume`) and optional session dates;
+outputs are enriched DataFrames or per-minute lists of truncated time-frame DataFrames.
+All price-action indicators must use shared defaults from `so.config` and remain strictly causal within each session
+snapshot so no future bar leaks into earlier timestamps.
+"""
+
 import pandas as pd
 import numpy as np
 # IMPORT LOCAL FILE MANAGEMENT

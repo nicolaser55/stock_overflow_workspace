@@ -215,7 +215,9 @@ def test_queue_runs_files_and_emails():
     assert result_list[0]["results_row"].startswith("| row of exp13_e1m1_robustness_")
     assert result_list[1]["email"]["sent_bool"]
     assert not os.listdir(path_dict["pending"]) and len(os.listdir(path_dict["done"])) == 2
-    assert not os.path.exists(path_dict["lock"])
+    # THE LOCK IS RELEASED AFTER THE PASS (A NEW acquire_runner_lock SUCCEEDS IMMEDIATELY)
+    probe_lock_file = run_queue.acquire_runner_lock(path_dict)
+    run_queue.release_runner_lock(probe_lock_file)
     state_dict = run_queue.read_json(path_dict["state"])
     assert state_dict["running"] is None and state_dict["pending_count"] == 0
     assert [row["job_id"] for row in state_dict["recent"]] == [second_dict["job_id"], first_dict["job_id"]]
@@ -237,17 +239,35 @@ def test_queue_runs_files_and_emails():
     assert list(index_pdf["attempt"]) == ["1", "1", "1", "2"] and set(index_pdf["commit"]) == {FAKE_COMMIT_STR} and set(index_pdf["judge_commit"]) == {FAKE_JUDGE_STR}
     assert os.path.isdir(path_dict["running"]) and not os.listdir(path_dict["running"]) and not os.listdir(path_dict["rejected"])
     passed("queue (commit pinned, dirty clone refused, oldest first, filing, failure email, retry under the same run id and judge, run index)")
-    # A SECOND RUNNER IS REFUSED WHILE A LIVE LOCK EXISTS; A STALE LOCK (DEAD PROCESS, SAME HOST) IS REPLACED
-    import socket
-    Path(path_dict["lock"]).write_text(json.dumps({"pid": 4242, "host": socket.gethostname()}), encoding="utf-8")
+    # A SECOND RUNNER IS REFUSED WHILE ANOTHER PROCESS HOLDS THE FLOCK; A STALE FILE DOES NOT BLOCK (M12-02)
+    import subprocess
+    holder_code_str = (
+        "import fcntl, json, os, sys; "
+        "f = open(sys.argv[1], 'a+', encoding='utf-8'); "
+        "fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB); "
+        "f.seek(0); f.truncate(0); f.write(json.dumps({'pid': os.getpid(), 'host': 'holder'})); f.flush(); "
+        "print('LOCKED', flush=True); "
+        "sys.stdin.read()"
+    )
+    holder_proc = subprocess.Popen([sys.executable, "-c", holder_code_str, path_dict["lock"]],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
-        run_fake_queue_list(path_dict, run_func, send_func, pid_alive_func_in=lambda pid_in: True)
-        raise AssertionError("a second runner started")
-    except SystemExit as error:
-        assert "another queue runner" in str(error)
-    assert run_fake_queue_list(path_dict, run_func, send_func, pid_alive_func_in=lambda pid_in: False) == []
-    assert not os.path.exists(path_dict["lock"])
-    passed("queue lock (a live runner refuses a second one; a stale lock is replaced)")
+        assert holder_proc.stdout.readline().strip() == "LOCKED"
+        try:
+            run_fake_queue_list(path_dict, run_func, send_func)
+            raise AssertionError("a second runner started while flock was held")
+        except SystemExit as error:
+            assert "another queue runner" in str(error), str(error)
+    finally:
+        holder_proc.stdin.close()
+        holder_proc.wait(timeout=10)
+    # STALE LOCK FILE LEFT ON DISK (NO PROCESS HOLDING FLOCK) DOES NOT BLOCK
+    assert os.path.exists(path_dict["lock"])
+    assert run_fake_queue_list(path_dict, run_func, send_func) == []
+    # THE LOCK IS RELEASED AFTER THE PASS (A NEW acquire_runner_lock SUCCEEDS IMMEDIATELY)
+    probe_lock_file = run_queue.acquire_runner_lock(path_dict)
+    run_queue.release_runner_lock(probe_lock_file)
+    passed("queue lock (a held flock in another process refuses a second runner; a stale lock file does not block)")
 
 
 # FUNCTION: A JOB OVER ITS TIME LIMIT IS KILLED WITH ITS CHILDREN
@@ -325,23 +345,59 @@ def test_protected_paths():
                      "pipeline/step05_TSBAR_data_collection.ipynb", "docs/RESULTS_LOG.md", "so/runner/judge_identity.py",
                      "tests/test_runner_judge.py"]:
         assert get_protected_bool(path_str, protected_dict["glob_list"]), path_str
-    assert get_append_only_bool("--- a/x\n+++ b/x\n@@ -10,0 +11 @@\n+| new row |")
-    assert not get_append_only_bool("--- a/x\n+++ b/x\n@@ -3 +3 @@\n-| old |\n+| edited |")
+    assert get_append_only_bool("--- a/x\n+++ b/x\n@@ -10,0 +11 @@\n+| new row |", 10)
+    assert get_append_only_bool("--- a/x\n+++ b/x\n@@ -5,0 +6,2 @@\n+| row 1 |\n+| row 2 |", 5)
+    assert not get_append_only_bool("--- a/x\n+++ b/x\n@@ -3 +3 @@\n-| old |\n+| edited |", 10)
+    assert not get_append_only_bool("--- a/x\n+++ b/x\n@@ -2,0 +3 @@\n+| inserted between rows |", 5)
+    assert not get_append_only_bool("--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+| prepended |", 5)
     # A BRANCH THAT CHANGES A GUARD, AN EXPERIMENT AND APPENDS A RESULT ROW
     base_list_str = Path(WORKSPACE_PATH_STR, "protected_paths.txt").read_text(encoding="utf-8")
     output_dict = {"merge-base": "abc\n", "--name-only": "so/core/holdout.py\nexperiments/exp99_new/design.py\ndocs/RESULTS_LOG.md\n",
-                   "ls-files": "records/new.csv\n", "-U0": "@@ -5,0 +6 @@\n+| row |\n", "show": base_list_str}
+                   "ls-files": "records/new.csv\n", "-U0": "@@ -5,0 +6 @@\n+| row |\n"}
     def git_func(arg_list_in):
+        if "show" in arg_list_in:
+            if arg_list_in[-1].endswith(":protected_paths.txt"):
+                return base_list_str
+            return "\n".join(f"line {i_int}" for i_int in range(5)) + "\n"
         for key_str, output_str in output_dict.items():
             if key_str in arg_list_in:
                 return output_str
         raise AssertionError(arg_list_in)
     assert get_violation_list("main", git_func) == ["records/new.csv: protected", "so/core/holdout.py: protected"]
+    # INSERTING BETWEEN TWO ROWS IN AN APPEND-ONLY FILE IS REFUSED (M6-05)
+    output_dict["--name-only"] = "docs/RESULTS_LOG.md\n"
+    output_dict["ls-files"] = ""
+    output_dict["-U0"] = "@@ -2,0 +3 @@\n+| inserted |\n"
+    mid_violation_list = get_violation_list("main", git_func)
+    assert len(mid_violation_list) == 1 and mid_violation_list[0].startswith("docs/RESULTS_LOG.md:"), mid_violation_list
     # THE LIST COMES FROM THE BASE: A BRANCH THAT DROPS so/core/evaluation.py FROM ITS OWN COPY IS STILL CAUGHT
     output_dict["--name-only"] = "protected_paths.txt\nso/core/evaluation.py\n"
     output_dict["ls-files"] = ""
     violation_list = get_violation_list("main", git_func)
     assert "so/core/evaluation.py: protected" in violation_list and "protected_paths.txt: protected" in violation_list, violation_list
+    # A RENAMED AND EDITED PROTECTED FILE IS REPORTED UNDER ITS OLD PATH (M6-01)
+    import subprocess
+    rename_repo_str = tempfile.mkdtemp(prefix="so_rename_prot_")
+    def rename_git_func(arg_list_in):
+        return subprocess.check_output(["git"] + arg_list_in, cwd=rename_repo_str, text=True, encoding="utf-8")
+    rename_git_func(["init"])
+    rename_git_func(["config", "user.name", "Test"])
+    rename_git_func(["config", "user.email", "test@example.invalid"])
+    Path(rename_repo_str, "protected_paths.txt").write_text("so/core/holdout.py\n", encoding="utf-8")
+    Path(rename_repo_str, "so", "core").mkdir(parents=True)
+    Path(rename_repo_str, "so", "core", "holdout.py").write_text(
+        "\n".join(f"line_{i_int} = {i_int}" for i_int in range(20)) + "\n", encoding="utf-8")
+    rename_git_func(["add", "-A"])
+    rename_git_func(["commit", "-m", "base"])
+    base_sha_str = rename_git_func(["rev-parse", "HEAD"]).strip()
+    Path(rename_repo_str, "experiments").mkdir(parents=True)
+    rename_git_func(["mv", "so/core/holdout.py", "experiments/moved_holdout.py"])
+    with open(os.path.join(rename_repo_str, "experiments", "moved_holdout.py"), "a", encoding="utf-8") as moved_file:
+        moved_file.write("extra_line = 99\n")
+    rename_git_func(["add", "-A"])
+    rename_git_func(["commit", "-m", "rename and edit"])
+    rename_violation_list = get_violation_list(base_sha_str, rename_git_func)
+    assert "so/core/holdout.py: protected" in rename_violation_list, rename_violation_list
     # EVERY so/ MODULE THAT PROTECTED CODE IMPORTS IS PROTECTED (AUDIT B4)
     from check_protected_paths import get_unprotected_closure_list
     assert get_unprotected_closure_list() == [], get_unprotected_closure_list()
@@ -371,13 +427,13 @@ def test_environment_lock():
     assert difference_list == ["light-gbm: locked 4.6.0, not installed", "numpy: locked 2.1.3, installed 2.2.0"], difference_list
     assert check_environment_list(lock_path, {"pandas": "2.3.3", "numpy": "2.1.3", "light-gbm": "4.6.0"}) == []
     assert check_environment_list(lock_path.parent / "missing.txt", {}) is None
-    # ONE LOCK PER OPERATING SYSTEM (2026-11-23): WINDOWS ITS OWN, EVERY OTHER PLATFORM THE LINUX ONE; BOTH EXIST
+    # ALWAYS THE LINUX LOCK (R-7)
     import check_environment
-    assert check_environment.get_lock_path("win32").name == "venv_main_lock.txt"
     assert check_environment.get_lock_path("linux").name == "venv_main_lock_linux.txt"
-    assert check_environment.LOCK_PATH == check_environment.get_lock_path(sys.platform)
-    assert check_environment.WINDOWS_LOCK_PATH.is_file() and check_environment.LINUX_LOCK_PATH.is_file()
-    passed("package lock (missing and different versions reported, extras ignored; the Windows lock on Windows, the Linux lock elsewhere)")
+    assert check_environment.get_lock_path("win32").name == "venv_main_lock_linux.txt"
+    assert check_environment.LOCK_PATH == check_environment.LINUX_LOCK_PATH
+    assert check_environment.LINUX_LOCK_PATH.is_file()
+    passed("package lock (missing and different versions reported, extras ignored; always the Linux lock)")
 
 
 # FUNCTION: TEST THAT HOLDOUT RESULTS STAY OUT OF THE REPOSITORY
@@ -1458,6 +1514,8 @@ def test_queue_windows_update_guard():
     assert linux_dict["safe_bool"] is False and "missing" in linux_dict["reason_str"], linux_dict
     other_dict = run_queue.get_update_guard_dict(platform_str_in="darwin")
     assert other_dict["safe_bool"] is False and "darwin" in other_dict["reason_str"], other_dict
+    win_dict = run_queue.get_update_guard_dict(platform_str_in="win32")
+    assert win_dict["safe_bool"] is False and "win32" in win_dict["reason_str"], win_dict
     # A GUARD THAT CRASHES IS NOT SAFE
     def crashing_guard_func():
         raise RuntimeError("boom")
@@ -2193,9 +2251,26 @@ def test_vm_tools():
     Path(queue_str, "running", "20261129_x.json").write_text("{}")
     assert "a job is running (20261129_x)" in so_deploy.get_queue_problem_str(data_str)
     os.remove(os.path.join(queue_str, "running", "20261129_x.json"))
-    Path(queue_str, "runner.lock").write_text("1")
-    assert "runner.lock" in so_deploy.get_queue_problem_str(data_str)
-    os.remove(os.path.join(queue_str, "runner.lock"))
+    # A HELD FLOCK ON runner.lock BLOCKS DEPLOY; A STALE OR MISSING FILE DOES NOT (M12-02)
+    import subprocess
+    lock_path_str = os.path.join(queue_str, "runner.lock")
+    holder_code_str = (
+        "import fcntl, sys; "
+        "f = open(sys.argv[1], 'a+', encoding='utf-8'); "
+        "fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB); "
+        "print('LOCKED', flush=True); "
+        "sys.stdin.read()"
+    )
+    holder_proc = subprocess.Popen([sys.executable, "-c", holder_code_str, lock_path_str],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder_proc.stdout.readline().strip() == "LOCKED"
+        assert "runner.lock" in so_deploy.get_queue_problem_str(data_str)
+    finally:
+        holder_proc.stdin.close()
+        holder_proc.wait(timeout=10)
+    assert os.path.exists(lock_path_str) and so_deploy.get_queue_problem_str(data_str) == ""
+    os.remove(lock_path_str)
     assert so_deploy.get_queue_problem_str(data_str) == ""
     judge_dict = so_deploy.get_judge_output_dict(["NEW_JUDGE_HASH=abc", "OLD_JUDGE_HASH=abd", "JUDGE_FILE_CHANGED=scripts/x.py",
                                                   "PROTECTED_CHANGED=vm/y.sh", "PROTECTED_CHANGED=docs/z.md", "noise"])
@@ -2459,6 +2534,179 @@ def test_frozen_helpers():
            f"{len(frozen_set)} frozen files, each listed in the component catalog")
 
 
+# FUNCTION: APPEND_RESULTS_LOG REFUSES IN THE AGENTS PHASE (M6-04)
+def test_append_results_log_phase_guard():
+    """
+    Phase 'agents', missing phase file, or unknown phase value exits 1 with the refusal message and leaves the log
+    unchanged; phase 'development' appends rows as before.
+
+    Returns:
+        None
+    """
+    # TEMPORARY QUEUE, REPORT, LOG, AND PHASE FILES
+    import contextlib
+    import io
+    import subprocess
+    import pandas as pd
+    import append_results_log
+    temp_root_path = Path(tempfile.mkdtemp(prefix="so_append_log_"))
+    path_dict = run_queue.get_queue_path_dict(str(temp_root_path / "queue"))
+    run_id_str = "exp13_e1m1_robustness_20261209120000000000"
+    run_folder_path = Path(path_dict["runs"]) / run_id_str
+    run_folder_path.mkdir(parents=True)
+    (run_folder_path / "report.json").write_text(json.dumps({
+        "experiment_name_str": "exp13_e1m1_robustness", "protocol_version_str": "1.0",
+        "label_str": "not email-worthy",
+        "return_dict": {"strategy_total_return": 2.7385, "buy_hold_total_return": 1.9904},
+        "failed_list": ["consistency"], "look_ahead_dict": {"status_str": "pass"},
+    }), encoding="utf-8")
+    Path(path_dict["run_index"]).parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"run_id": run_id_str, "status": "done", "note": "test",
+                   "finished_ts": "2026-12-09T12:00:00"}]).to_csv(path_dict["run_index"], index=False)
+    initial_log_str = "# Results log\n\n| a |\n|---|\n"
+    log_path = temp_root_path / "RESULTS_LOG.md"
+    log_path.write_text(initial_log_str, encoding="utf-8")
+    # AGENTS, MISSING, AND UNKNOWN PHASES ARE REFUSED WITHOUT WRITING
+    agents_phase_path = temp_root_path / "agents.txt"
+    agents_phase_path.write_text("agents\n", encoding="utf-8")
+    unknown_phase_path = temp_root_path / "unknown.txt"
+    unknown_phase_path.write_text("mystery\n", encoding="utf-8")
+    missing_phase_path = temp_root_path / "missing.txt"
+    for phase_path in [agents_phase_path, unknown_phase_path, missing_phase_path]:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code_int = append_results_log.run_append_results_log_int(
+                path_dict_in=path_dict, results_log_path_in=log_path, phase_path_in=phase_path)
+        assert code_int == 1, f"expected exit 1 for {phase_path.name}, got {code_int}"
+        assert append_results_log.AGENTS_PHASE_REFUSAL_STR in buf.getvalue(), buf.getvalue()
+        assert log_path.read_text(encoding="utf-8") == initial_log_str, "log must not change on refusal"
+    # CLI SUBPROCESS AGAINST REPOSITORY'S records/agent_phase.txt (agents) ALSO EXITS 1
+    proc = subprocess.run([sys.executable, os.path.join(WORKSPACE_PATH_STR, "scripts", "append_results_log.py")],
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 1, proc.returncode
+    assert append_results_log.AGENTS_PHASE_REFUSAL_STR in proc.stdout, proc.stdout
+    # DEVELOPMENT PHASE KEEPS UNCHANGED BEHAVIOUR
+    dev_phase_path = temp_root_path / "development.txt"
+    dev_phase_path.write_text("development\n", encoding="utf-8")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code_int = append_results_log.run_append_results_log_int(
+            path_dict_in=path_dict, results_log_path_in=log_path, phase_path_in=dev_phase_path)
+    assert code_int == 0, f"expected exit 0 for development phase, got {code_int}"
+    updated_log_str = log_path.read_text(encoding="utf-8")
+    assert run_id_str in updated_log_str and "+273.85% vs +199.04%" in updated_log_str, updated_log_str
+    passed("append_results_log refuses in agents/missing/unknown phase (exit 1, log unchanged) and appends in development")
+
+
+# FUNCTION: POST-RUN ERROR FILES AS FAILED; RESUME WITH MANIFEST FILES WITHOUT RERUN (M12-03)
+def test_queue_post_run_error_and_manifest_resume():
+    """
+    A raising post-run step leaves no claim in running/ and writes a failed record with a scrubbed post-run reason.
+    A claim in running/ whose run folder already has manifest.json is filed without calling the run function.
+
+    Returns:
+        None
+    """
+    # TEMPORARY QUEUE FOR BOTH CASES
+    zone_str = tempfile.mkdtemp(prefix="so_postrun_", dir=os.environ["SO_DATA_PATH"])
+    path_dict = run_queue.get_queue_path_dict(zone_str)
+    run_queue.make_runner_folder_list(path_dict)
+    sent_list = []
+
+    def send_func(path_dict_in, run_id_str_in, subject_str_in, body_str_in):
+        sent_list.append(subject_str_in)
+        return {"sent_bool": True, "detail": "fake"}
+
+    # CASE 1: POST-RUN STEP RAISES -> FILED AS FAILED, NO CLAIM LEFT IN running/
+    first_dict = run_queue.add_job_dict(path_dict, DESIGN_STR, "postrun", git_func_in=CLEAN_GIT_FUNC)
+    original_email_func = run_queue.get_finished_run_email_tuple
+    def broken_email_func(*args_in, **kwarg_dict_in):
+        raise RuntimeError("email format crash 98765")
+    run_queue.get_finished_run_email_tuple = broken_email_func
+    try:
+        result_list = run_fake_queue_list(path_dict, get_fake_run_func(path_dict, False), send_func)
+    finally:
+        run_queue.get_finished_run_email_tuple = original_email_func
+    assert len(result_list) == 1 and result_list[0]["status"] == "failed", result_list
+    assert result_list[0]["reason"] == "post-run error: RuntimeError", result_list[0]
+    assert not os.listdir(path_dict["running"]), os.listdir(path_dict["running"])
+    failed_file_str = os.path.join(path_dict["failed"], f"{first_dict['job_id']}.json")
+    assert os.path.isfile(failed_file_str)
+    filed_failed_dict = run_queue.read_json(failed_file_str)
+    assert filed_failed_dict["status"] == "failed" and filed_failed_dict["reason"] == "post-run error: RuntimeError"
+    # CASE 2: CLAIM IN running/ WHOSE RUN FOLDER ALREADY HAS manifest.json -> FILED WITHOUT CALLING run_func
+    second_dict = run_queue.add_job_dict(path_dict, DESIGN_STR, "manifest_resume", git_func_in=CLEAN_GIT_FUNC)
+    claimed_dict = run_queue.claim_job_dict(path_dict, second_dict, lambda: FAKE_JUDGE_STR)
+    run_folder_str = os.path.join(path_dict["runs"], claimed_dict["run_id"])
+    os.makedirs(run_folder_str, exist_ok=True)
+    run_queue.write_json_atomic(os.path.join(run_folder_str, "manifest.json"), {
+        "run_id": claimed_dict["run_id"], "verdict": {"label": "fail", "look_ahead": "pass"}})
+    called_list = []
+    def should_not_run_func(job_dict_in, run_id_str_in, log_path_str_in):
+        called_list.append(run_id_str_in)
+        return {"return_code": 0, "log_line_list": [], "timed_out_bool": False}
+    run_fake_queue_list(path_dict, should_not_run_func, send_func)
+    assert called_list == [], f"run_func should not be called when manifest.json exists: {called_list}"
+    assert not os.listdir(path_dict["running"]), os.listdir(path_dict["running"])
+    assert os.path.isfile(os.path.join(path_dict["done"], f"{second_dict['job_id']}.json"))
+    passed("queue post-run error files as failed with claim removed; resume with manifest.json files without rerunning")
+
+
+# FUNCTION: write_json_atomic ROUND-TRIPS AND LEAVES NO .tmp FILE (M12-08)
+def test_write_json_atomic():
+    """
+    Content written with write_json_atomic round-trips cleanly and leaves no .tmp file in the folder.
+
+    Returns:
+        None
+    """
+    # WRITE AND OVERWRITE IN A TEMPORARY FOLDER
+    temp_dir_str = tempfile.mkdtemp(prefix="so_atomic_json_")
+    target_path_str = os.path.join(temp_dir_str, "payload.json")
+    first_dict = {"a": 1, "nested": ["x", "y"]}
+    second_dict = {"a": 2, "status": "ok"}
+    run_queue.write_json_atomic(target_path_str, first_dict)
+    assert run_queue.read_json(target_path_str) == first_dict
+    run_queue.write_json_atomic(target_path_str, second_dict)
+    assert run_queue.read_json(target_path_str) == second_dict
+    leftover_list = [name_str for name_str in os.listdir(temp_dir_str) if name_str.endswith(".tmp")]
+    assert leftover_list == [], f"leftover .tmp files: {leftover_list}"
+    passed("write_json_atomic flushes/fsyncs, round-trips content, and leaves no .tmp file")
+
+
+# FUNCTION: ATOMIC CSV CACHE WRITES AND CORRUPT-FILE REGENERATION IN MODE I (M5-08)
+def test_atomic_csv_cache_write():
+    """
+    write_csv_file_to_path writes through <path>.tmp and os.replace, leaves no .tmp file, keeps valid files in mode I,
+    and regenerates an unparseable file in mode I.
+
+    Returns:
+        None
+    """
+    # TEMPORARY FOLDER WITH VALID AND CORRUPT CSV FILES
+    import pandas as pd
+    from so.core.local_file_management import write_csv_file_to_path
+    temp_dir_str = tempfile.mkdtemp(prefix="so_csv_atomic_")
+    csv_path_str = os.path.join(temp_dir_str, "cache.csv")
+    first_pdf = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+    second_pdf = pd.DataFrame({"a": [9], "b": [8]})
+    write_csv_file_to_path(first_pdf, csv_path_str, access_mode_in="I", alert_in=False)
+    assert not os.path.exists(f"{csv_path_str}.tmp")
+    assert list(pd.read_csv(csv_path_str)["a"]) == [1, 2]
+    # MODE I KEEPS A VALID EXISTING FILE
+    write_csv_file_to_path(second_pdf, csv_path_str, access_mode_in="I", alert_in=False)
+    assert list(pd.read_csv(csv_path_str)["a"]) == [1, 2]
+    # MODE I REGENERATES AN UNPARSEABLE FILE (EMPTY OR INVALID UTF-8)
+    Path(csv_path_str).write_bytes(b"")
+    write_csv_file_to_path(second_pdf, csv_path_str, access_mode_in="I", alert_in=False)
+    assert not os.path.exists(f"{csv_path_str}.tmp")
+    assert list(pd.read_csv(csv_path_str)["a"]) == [9]
+    Path(csv_path_str).write_bytes(b"\xff\xfe\x00\x00")
+    write_csv_file_to_path(first_pdf, csv_path_str, access_mode_in="I", alert_in=False)
+    assert list(pd.read_csv(csv_path_str)["a"]) == [1, 2]
+    passed("write_csv_file_to_path writes atomically via .tmp and regenerates unparseable files in mode I")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2494,4 +2742,8 @@ if __name__ == "__main__":
     test_vm_tools()
     test_planner_brief()
     test_frozen_helpers()
+    test_append_results_log_phase_guard()
+    test_queue_post_run_error_and_manifest_resume()
+    test_write_json_atomic()
+    test_atomic_csv_cache_write()
     print("\nAll tool tests passed ✅")

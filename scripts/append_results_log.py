@@ -127,18 +127,48 @@ def get_new_row_list(path_dict_in, results_log_path_in=RESULTS_LOG_PATH, phase_s
     return row_list
 
 
+# THE REFUSAL MESSAGE IN THE AGENTS PHASE (M6-04, DECIDED 2026-12-06)
+AGENTS_PHASE_REFUSAL_STR = "refused: agent-era runs get no row in docs/RESULTS_LOG.md (decided 2026-12-06)"
+
+
+# FUNCTION: RUN THE RESULTS-LOG APPEND COMMAND
+def run_append_results_log_int(path_dict_in=None, results_log_path_in=RESULTS_LOG_PATH, phase_path_in=AGENT_PHASE_PATH,
+                               dry_run_bool_in=False):
+    """
+    Refuses in the agents phase (or when the phase file is missing or unknown) without writing. Otherwise appends
+    finished runs not yet in results_log_path_in (or prints them when dry_run_bool_in is True).
+
+    Args:
+        path_dict_in (dict | None): Queue paths (None = get_queue_path_dict())
+        results_log_path_in (Path): Target results log path
+        phase_path_in (Path): Phase switch file (records/agent_phase.txt)
+        dry_run_bool_in (bool): Print rows without writing
+
+    Returns:
+        int: Process exit code (0 on success, 1 when refused)
+    """
+    # REFUSE IN THE AGENTS PHASE BEFORE TOUCHING THE LOG OR QUEUE
+    phase_str = get_agent_phase_str(phase_path_in)
+    if phase_str == PHASE_AGENTS_STR:
+        print(AGENTS_PHASE_REFUSAL_STR)
+        return 1
+    path_dict = path_dict_in if path_dict_in is not None else get_queue_path_dict()
+    new_row_list = get_new_row_list(path_dict, results_log_path_in=results_log_path_in, phase_str_in=phase_str)
+    print("\n".join(new_row_list) if new_row_list else "no new finished runs")
+    if new_row_list and not dry_run_bool_in:
+        log_text_str = Path(results_log_path_in).read_text(encoding="utf-8")
+        with open(results_log_path_in, "a", encoding="utf-8", newline="\n") as file_obj:
+            if not log_text_str.endswith("\n"):
+                file_obj.write("\n")
+            file_obj.write("\n".join(new_row_list) + "\n")
+        print(f"appended {len(new_row_list)} row(s) to {results_log_path_in}")
+    return 0
+
+
 # PARSE THE COMMAND
 if __name__ == "__main__":
     # APPEND, OR PRINT ONLY
     parser = argparse.ArgumentParser(description="Append finished queue runs to docs/RESULTS_LOG.md.")
     parser.add_argument("--dry-run", action="store_true", help="Print the rows; change nothing")
     arg_dict = parser.parse_args()
-    new_row_list = get_new_row_list(get_queue_path_dict())
-    print("\n".join(new_row_list) if new_row_list else "no new finished runs")
-    if new_row_list and not arg_dict.dry_run:
-        log_text_str = RESULTS_LOG_PATH.read_text(encoding="utf-8")
-        with open(RESULTS_LOG_PATH, "a", encoding="utf-8", newline="\n") as file_obj:
-            if not log_text_str.endswith("\n"):
-                file_obj.write("\n")
-            file_obj.write("\n".join(new_row_list) + "\n")
-        print(f"appended {len(new_row_list)} row(s) to {RESULTS_LOG_PATH}")
+    sys.exit(run_append_results_log_int(dry_run_bool_in=arg_dict.dry_run))

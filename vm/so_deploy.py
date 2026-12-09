@@ -27,6 +27,7 @@ running/ folder and reads the watch log's last lines).
 
 import argparse
 import datetime
+import fcntl
 import os
 import re
 import subprocess
@@ -72,7 +73,7 @@ if old_str:
     old_dict = get_commit_judge_dict(old_str)
     print(f"OLD_JUDGE_HASH={old_dict['judge_hash']}")
     print(f"OLD_JUDGE_FILE_COUNT={old_dict['judge_file_count']}")
-    changed_list = [name for name in get_git_bytes(["diff", "--name-only", "-z", old_str, new_str]).decode("utf-8").split("\0") if name]
+    changed_list = [name for name in get_git_bytes(["diff", "--name-only", "--no-renames", "-z", old_str, new_str]).decode("utf-8").split("\0") if name]
     for path_str in changed_list:
         if path_str in old_dict["rel_set"] or path_str in new_dict["rel_set"]:
             print(f"JUDGE_FILE_CHANGED={path_str}")
@@ -107,8 +108,21 @@ def get_queue_problem_str(data_str_in):
     job_list = sorted(name for name in os.listdir(running_str) if name.endswith(".json"))
     if job_list:
         return f"a job is running ({job_list[0][:-5]}): wait until it is done (STOP is set, so nothing new starts)"
-    if os.path.exists(os.path.join(queue_str, "runner.lock")):
-        return f"{os.path.join(queue_str, 'runner.lock')} exists: a pass is running; wait 90 seconds and run this again"
+    # CHECK WHETHER A RUNNER HOLDS AN EXCLUSIVE FLOCK ON runner.lock (A MISSING OR UNLOCKED FILE MEANS NO RUNNER)
+    lock_path_str = os.path.join(queue_str, "runner.lock")
+    try:
+        lock_file = open(lock_path_str, "r", encoding="utf-8")
+    except FileNotFoundError:
+        lock_file = None
+    if lock_file is not None:
+        try:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return f"{lock_path_str} is locked: a pass is running; wait 90 seconds and run this again"
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        finally:
+            lock_file.close()
     return ""
 
 
