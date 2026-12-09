@@ -371,7 +371,10 @@ def test_pipeline_holdout_flag():
                             break
                     end_int += 1
                 call_text = notebook_text[found_int:end_int + 1]
-                assert "enforce_holdout_bool_in=False" in call_text, f"{notebook_path} {call_name_str}"
+                if notebook_path == "step07_VIX_data_check.ipynb":
+                    assert "enforce_holdout_bool_in=False" not in call_text, f"{notebook_path} {call_name_str}"
+                else:
+                    assert "enforce_holdout_bool_in=False" in call_text, f"{notebook_path} {call_name_str}"
                 search_from_int = end_int + 1
     # WITH THE WINDOW OPEN, THE UNGUARDED LOADER STILL SEES THE LAST RAW SESSION
     raw_path_str = write_raw_csv(os.path.join(TEMP_ROOT_STR, "raw_pipeline"), ["2025-10-09", "2025-10-10", "2026-08-13"])
