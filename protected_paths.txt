@@ -98,6 +98,28 @@ tests/test_grades.py
 tests/runner_*_design.py
 tests/synthetic_data.py
 
+# Reached by protected code (audit R-2, 2026-12-09)
+so/features/snapshot_features.py
+so/features/tf_ohlcv_tools.py
+so/features/context_features.py
+so/features/buy_eval_utils.py
+so/features/plot_ohlcv_utils.py
+scripts/execute_notebook.py
+scripts/check_experiment_ready.py
+scripts/check_random_timing_tail.py
+scripts/check_deflated_sharpe_tail.py
+tests/fractional_exposure_reference.py
+tests/trailing_timing_reference.py
+experiments/_template/**
+
+# Tests that pin judge invariants (audit M8-01, 2026-12-09)
+tests/test_total_return.py
+tests/test_daily_shared.py
+tests/test_vix_features.py
+tests/test_rolling_retrain.py
+tests/test_pipeline_shared.py
+tests/test_execute_notebook.py
+
 # CI and review rules
 .github/**
 
