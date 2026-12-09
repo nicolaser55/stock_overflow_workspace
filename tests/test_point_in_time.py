@@ -492,12 +492,22 @@ def test_external_source_clocks():
         raise AssertionError("T-bill row at 16:29 on next weekday was accepted")
     except ValueError as error:
         assert "1" in str(error)
-    # T-BILL ROW DATED BEFORE vintage_realtime_start RAISES
+    # T-BILL ROW DATED BEFORE vintage_realtime_start RAISES FOR first_seen, LOADS FOR rule_based_backfill
     bad_rt_rows = [["2010-01-11", "2010-01-11 16:30:00-05:00", "2010-01-08", "0.08", "2010-01-12", "first_seen", "r1"]]
     pd.DataFrame(bad_rt_rows, columns=TBILL_3M_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "dtb3.csv"), index=False)
     try:
         read_tbill_3m_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)
         raise AssertionError("T-bill row before vintage_realtime_start was accepted")
+    except ValueError as error:
+        assert "1" in str(error)
+    backfill_rt_rows = [["2005-06-27", "2005-06-27 16:30:00-04:00", "2005-06-24", "3.01", "2005-06-28", "rule_based_backfill", "r1"]]
+    pd.DataFrame(backfill_rt_rows, columns=TBILL_3M_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "dtb3.csv"), index=False)
+    assert len(read_tbill_3m_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)) == 1
+    first_seen_rt_rows = [["2005-06-27", "2005-06-27 16:30:00-04:00", "2005-06-24", "3.01", "2005-06-28", "first_seen", "r1"]]
+    pd.DataFrame(first_seen_rt_rows, columns=TBILL_3M_COLUMN_STR_LIST).to_csv(os.path.join(clock_dir_str, "dtb3.csv"), index=False)
+    try:
+        read_tbill_3m_pdf("2010-12-31", raw_path_str_in=clock_dir_str, enforce_holdout_bool_in=False)
+        raise AssertionError("first_seen T-bill row before vintage_realtime_start was accepted")
     except ValueError as error:
         assert "1" in str(error)
     passed("external source clocks (M5-09): dividend 09:30 & revision order, T-bill 16:30 next weekday & realtime_start")

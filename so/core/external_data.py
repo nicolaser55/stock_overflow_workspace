@@ -25,7 +25,9 @@ Rules every reader applies (the same pattern as so.features.vix_features):
     - vintage clock checks (audit M5-09; refusals only): non-revision SPY dividend rows must have available_ts at or after
       09:30 New York on ex_date, and revision rows must have available_ts strictly after the earliest non-revision row of
       the same (ex_date, distribution_type) when loaded; 3-month T-bill rows must have available_ts at or after 16:30 New
-      York on the first weekday after observation_date and date at or after vintage_realtime_start.
+      York on the first weekday after observation_date, and first_seen and revision rows must have date at or after
+      vintage_realtime_start (rule_based_backfill rows are stamped by rule because no vintage exists before ALFRED's
+      history).
 
 Both sources are vintage sources: each row carries its own available_ts, and a revision is a later row with the same key.
 The registry (so.core.point_in_time) collapses them to the release known at the decision.
@@ -219,7 +221,8 @@ def read_tbill_3m_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_holdout_
                 early_clock_count += 1
         if early_clock_count:
             raise ValueError(f"❌ 3-month T-bill: {early_clock_count} rows with available_ts before 16:30 New York on the next weekday")
-        before_realtime_count = int((rate_pdf["date"] < rate_pdf["vintage_realtime_start"]).sum())
+        before_realtime_mask = (rate_pdf["vintage_kind"] != "rule_based_backfill") & (rate_pdf["date"] < rate_pdf["vintage_realtime_start"])
+        before_realtime_count = int(before_realtime_mask.sum())
         if before_realtime_count:
             raise ValueError(f"❌ 3-month T-bill: {before_realtime_count} rows dated before vintage_realtime_start")
     return rate_pdf.sort_values(["observation_date", "available_ts"]).reset_index(drop=True)
