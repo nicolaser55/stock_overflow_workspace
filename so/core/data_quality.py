@@ -16,7 +16,6 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 from so import config
-from so.core.bad_ticks import get_bad_tick_pdf
 from so.core.datetime_utils import get_date_range_market_schedule_pdf, ny_tz
 
 # FUNCTION: CHECK VARIABLE TYPE
@@ -102,6 +101,8 @@ def get_bar_quality_count_dict(ohlcv_pdf_in, first_date_in, last_date_in):
         dict: repeated_timestamp_count, short_session_count, no_entry_bar_session_count,
               outside_schedule_bar_count, missing_session_count, broken_candle_count, bad_tick_count
     """
+    # IMPORTED HERE: bad_ticks IMPORTS local_file_management, WHICH IMPORTS THIS MODULE (CYCLE)
+    from so.core.bad_ticks import get_bad_tick_pdf
     # PARSE SPAN BOUNDS AND BUILD THE NYSE SCHEDULE MAP (market_close_ts IS ALREADY NYSE CLOSE - 1 MIN)
     first_date = pd.Timestamp(first_date_in).date()
     last_date = pd.Timestamp(last_date_in).date()
