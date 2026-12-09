@@ -22,8 +22,10 @@ running:
   5. refs/deployed = the commit (a reflog entry with the time and the account), checked with HEAD;
   6. the service is restarted when it is enabled (so the new queue script runs), and the watch must log
      "watch started: pid <its pid>". STOP stays set: remove it when jobs may start.
-A failure after step 4's checkout moves HEAD back. Standard library only; it opens no data file (it lists the queue's
-running/ folder and reads the watch log's last lines).
+An interruption before step 4 changes nothing; a failure or interruption between step 4's checkout and step 5's
+update-ref moves HEAD back so HEAD and refs/deployed stay together; a failure or interruption after update-ref leaves
+STOP set and asks to run the same deploy command again (M12-06, 2026-12-09). Standard library only; it opens no data
+file (it lists the queue's running/ folder and reads the watch log's last lines).
 """
 
 import argparse
@@ -254,7 +256,8 @@ def wait_watch_started_str(data_str_in, wait_seconds_in=WATCH_START_WAIT_SECONDS
             if any(line_str.strip().endswith(f"watch started: pid {pid_str}") for line_str in tail_list):
                 return pid_str
     raise DeployStop(f"the watch did not log 'watch started: pid {pid_str}' within {wait_seconds_in} s; check "
-                     f"systemctl status {SERVICE_STR} and the end of {log_str}")
+                     f"systemctl status {SERVICE_STR} and the end of {log_str}. "
+                     f"STOP is still set; run the same deploy command again")
 
 
 # FUNCTION: THE DEPLOY
@@ -308,77 +311,88 @@ def deploy(expect_str_in, data_str_in, input_func_in=input):
     status_str = runner_git_list(["status", "--porcelain", "--untracked-files=no"]).stdout.strip()
     if status_str:
         raise DeployStop(f"the runner clone has changes to tracked files:\n{status_str[:800]}")
-    # 4. HEAD TO THE TARGET; THE JUDGE BEFORE AND AFTER
-    if current_str != target_str:
-        runner_git_list(["checkout", "--quiet", "--force", "--detach", target_str], check_bool_in=False)
-        if runner_git_line_str(["rev-parse", "HEAD"]) != target_str:
+    # 4. HEAD TO THE TARGET; THE JUDGE BEFORE AND AFTER (M12-06: EVERY INTERRUPT ENDS IN A KNOWN STATE)
+    deployed_bool = False
+    try:
+        if current_str != target_str:
+            runner_git_list(["checkout", "--quiet", "--force", "--detach", target_str], check_bool_in=False)
+            if runner_git_line_str(["rev-parse", "HEAD"]) != target_str:
+                restore_head(current_str)
+                raise DeployStop("the checkout failed")
+            print(f"runner clone now at {runner_git_line_str(['log', '-1', '--format=%h %s'])}")
+        else:
+            print(f"clone already at origin/main ({target_str[:8]})")
+        judge_result = run_list(["sudo", "-n", "-u", RUNNER_ACCOUNT_STR, "-H", RUNNER_PYTHON_STR, "-I", "-",
+                                 RUNNER_WORKSPACE_STR, previous_str or "-", target_str],
+                                input_str_in=JUDGE_CODE_STR, check_bool_in=False)
+        judge_dict = get_judge_output_dict(judge_result.stdout.splitlines())
+        if judge_result.returncode != 0 or "NEW_JUDGE_HASH" not in judge_dict or (previous_str and "OLD_JUDGE_HASH" not in judge_dict):
             restore_head(current_str)
-            raise DeployStop("the checkout failed")
-        print(f"runner clone now at {runner_git_line_str(['log', '-1', '--format=%h %s'])}")
-    else:
-        print(f"clone already at origin/main ({target_str[:8]})")
-    judge_result = run_list(["sudo", "-n", "-u", RUNNER_ACCOUNT_STR, "-H", RUNNER_PYTHON_STR, "-I", "-",
-                             RUNNER_WORKSPACE_STR, previous_str or "-", target_str],
-                            input_str_in=JUDGE_CODE_STR, check_bool_in=False)
-    judge_dict = get_judge_output_dict(judge_result.stdout.splitlines())
-    if judge_result.returncode != 0 or "NEW_JUDGE_HASH" not in judge_dict or (previous_str and "OLD_JUDGE_HASH" not in judge_dict):
-        restore_head(current_str)
-        raise DeployStop(f"the judge hash could not be computed (exit {judge_result.returncode}): "
-                         f"{(judge_result.stderr or judge_result.stdout).strip()[:800]}")
-    new_hash_str, old_hash_str = judge_dict["NEW_JUDGE_HASH"], judge_dict.get("OLD_JUDGE_HASH", "")
-    print("")
-    if previous_str:
-        print(f"judge hash before {old_hash_str} ({judge_dict.get('OLD_JUDGE_FILE_COUNT')} files, {previous_str[:8]})")
-    print(f"judge hash after  {new_hash_str} ({judge_dict.get('NEW_JUDGE_FILE_COUNT')} files, {target_str[:8]})")
-    if previous_str:
-        print(f"files changed since the last deploy: {judge_dict.get('CHANGED_FILE_COUNT')}")
-        print(f"  judge files changed:     {'' if judge_dict['judge_file_list'] else 'none'}")
-        for path_str in judge_dict["judge_file_list"]:
-            print(f"    {path_str}")
-        print(f"  judge files added (in the judge set now, content may be unchanged): "
-              f"{'' if judge_dict['judge_added_list'] else 'none'}")
-        for path_str in judge_dict["judge_added_list"]:
-            print(f"    {path_str}")
-        print(f"  judge files removed from the judge set: {'' if judge_dict['judge_removed_list'] else 'none'}")
-        for path_str in judge_dict["judge_removed_list"]:
-            print(f"    {path_str}")
-        print(f"  other protected changed: {'' if judge_dict['protected_list'] else 'none'}")
-        for path_str in judge_dict["protected_list"]:
-            print(f"    {path_str}")
-    if not previous_str or old_hash_str != new_hash_str:
+            raise DeployStop(f"the judge hash could not be computed (exit {judge_result.returncode}): "
+                             f"{(judge_result.stderr or judge_result.stdout).strip()[:800]}")
+        new_hash_str, old_hash_str = judge_dict["NEW_JUDGE_HASH"], judge_dict.get("OLD_JUDGE_HASH", "")
         print("")
-        print("THE JUDGE CHANGES. Results under the new judge are not directly comparable with earlier ones."
-              if previous_str else "FIRST DEPLOY of a judge in this clone.")
-        typed_str = input_func_in("Type the first 8 characters of the new judge hash to deploy it (anything else cancels): ")
-        if typed_str.strip() != new_hash_str[:8]:
+        if previous_str:
+            print(f"judge hash before {old_hash_str} ({judge_dict.get('OLD_JUDGE_FILE_COUNT')} files, {previous_str[:8]})")
+        print(f"judge hash after  {new_hash_str} ({judge_dict.get('NEW_JUDGE_FILE_COUNT')} files, {target_str[:8]})")
+        if previous_str:
+            print(f"files changed since the last deploy: {judge_dict.get('CHANGED_FILE_COUNT')}")
+            print(f"  judge files changed:     {'' if judge_dict['judge_file_list'] else 'none'}")
+            for path_str in judge_dict["judge_file_list"]:
+                print(f"    {path_str}")
+            print(f"  judge files added (in the judge set now, content may be unchanged): "
+                  f"{'' if judge_dict['judge_added_list'] else 'none'}")
+            for path_str in judge_dict["judge_added_list"]:
+                print(f"    {path_str}")
+            print(f"  judge files removed from the judge set: {'' if judge_dict['judge_removed_list'] else 'none'}")
+            for path_str in judge_dict["judge_removed_list"]:
+                print(f"    {path_str}")
+            print(f"  other protected changed: {'' if judge_dict['protected_list'] else 'none'}")
+            for path_str in judge_dict["protected_list"]:
+                print(f"    {path_str}")
+        if not previous_str or old_hash_str != new_hash_str:
+            print("")
+            print("THE JUDGE CHANGES. Results under the new judge are not directly comparable with earlier ones."
+                  if previous_str else "FIRST DEPLOY of a judge in this clone.")
+            typed_str = input_func_in("Type the first 8 characters of the new judge hash to deploy it (anything else cancels): ")
+            if typed_str.strip() != new_hash_str[:8]:
+                restore_head(current_str)
+                raise DeployStop("CANCELLED: nothing deployed")
+        else:
+            print("judge hash unchanged")
+        # 5. refs/deployed WITH A REFLOG ENTRY
+        runner_git_list(["config", "core.logAllRefUpdates", "always"])
+        stamp_str = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        update_result = runner_git_list(["update-ref", "-m", f"deploy {stamp_str} by {user_str} (vm/so_deploy.py) judge "
+                                         f"{new_hash_str[:12]}", DEPLOYED_REF_STR, target_str], check_bool_in=False)
+        if update_result.returncode != 0:
             restore_head(current_str)
-            raise DeployStop("CANCELLED: nothing deployed")
-    else:
-        print("judge hash unchanged")
-    # 5. refs/deployed WITH A REFLOG ENTRY
-    runner_git_list(["config", "core.logAllRefUpdates", "always"])
-    stamp_str = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    update_result = runner_git_list(["update-ref", "-m", f"deploy {stamp_str} by {user_str} (vm/so_deploy.py) judge "
-                                     f"{new_hash_str[:12]}", DEPLOYED_REF_STR, target_str], check_bool_in=False)
-    if update_result.returncode != 0:
-        restore_head(current_str)
-        raise DeployStop(f"could not set refs/deployed: {update_result.stderr.strip()}")
-    deployed_now_str = runner_git_line_str(["rev-parse", "--verify", f"{DEPLOYED_REF_STR}^{{commit}}"])
-    head_now_str = runner_git_line_str(["rev-parse", "HEAD"])
-    if deployed_now_str != target_str or head_now_str != target_str:
-        raise DeployStop(f"after the deploy HEAD is {head_now_str} and refs/deployed is {deployed_now_str}; both should "
-                         f"be {target_str}. Run the deploy again")
-    print(f"HEAD and refs/deployed both at {target_str}")
-    # 6. RESTART THE WATCH SO THE NEW QUEUE SCRIPT RUNS (STOP STAYS SET)
-    enabled_str = run_list(["systemctl", "is-enabled", SERVICE_STR], check_bool_in=False).stdout.strip()
-    if enabled_str == "enabled":
-        run_list(["sudo", "-n", "systemctl", "restart", SERVICE_STR])
-        pid_str = wait_watch_started_str(data_str_in)
-        print(f"{SERVICE_STR} restarted: watch started, pid {pid_str}")
-    else:
-        print(f"{SERVICE_STR} is '{enabled_str}', not enabled: nothing restarted")
-    print(f"STOP is still set. When jobs may start: rm {os.path.join(data_str_in, 'control', 'STOP')}")
-    return target_str
+            raise DeployStop(f"could not set refs/deployed: {update_result.stderr.strip()}")
+        deployed_bool = True
+        deployed_now_str = runner_git_line_str(["rev-parse", "--verify", f"{DEPLOYED_REF_STR}^{{commit}}"])
+        head_now_str = runner_git_line_str(["rev-parse", "HEAD"])
+        if deployed_now_str != target_str or head_now_str != target_str:
+            raise DeployStop(f"after the deploy HEAD is {head_now_str} and refs/deployed is {deployed_now_str}; both should "
+                             f"be {target_str}. STOP is still set; run the same deploy command again")
+        print(f"HEAD and refs/deployed both at {target_str}")
+        # 6. RESTART THE WATCH SO THE NEW QUEUE SCRIPT RUNS (STOP STAYS SET)
+        enabled_str = run_list(["systemctl", "is-enabled", SERVICE_STR], check_bool_in=False).stdout.strip()
+        if enabled_str == "enabled":
+            run_list(["sudo", "-n", "systemctl", "restart", SERVICE_STR])
+            pid_str = wait_watch_started_str(data_str_in)
+            print(f"{SERVICE_STR} restarted: watch started, pid {pid_str}")
+        else:
+            print(f"{SERVICE_STR} is '{enabled_str}', not enabled: nothing restarted")
+        print(f"STOP is still set. When jobs may start: rm {os.path.join(data_str_in, 'control', 'STOP')}")
+        return target_str
+    except KeyboardInterrupt:
+        print("")
+        if not deployed_bool:
+            restore_head(current_str)
+            raise DeployStop("CANCELLED (interrupted): HEAD moved back, refs/deployed unchanged, nothing deployed. "
+                             "STOP is still set")
+        raise DeployStop("INTERRUPTED after refs/deployed was set: STOP is still set; run the same deploy command "
+                         "again to finish (it restarts the runner)")
 
 
 # PARSE THE COMMAND
@@ -395,5 +409,6 @@ if __name__ == "__main__":
         print(f"STOP: {stop}")
         sys.exit(1)
     except KeyboardInterrupt:
-        print("\nCANCELLED (interrupted). Check: sudo -u so_runner -H git -C /srv/so/runner_workspace rev-parse HEAD refs/deployed")
+        print("\nCANCELLED (interrupted): nothing changed; STOP is still set. "
+              "Check: sudo -u so_runner -H git -C /srv/so/runner_workspace rev-parse HEAD refs/deployed")
         sys.exit(1)

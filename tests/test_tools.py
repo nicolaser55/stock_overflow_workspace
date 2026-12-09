@@ -2291,6 +2291,9 @@ def test_vm_tools():
     assert judge_dict["NEW_JUDGE_HASH"] == "abc" and judge_dict["OLD_JUDGE_HASH"] == "abd"
     assert judge_dict["judge_file_list"] == ["scripts/x.py"] and judge_dict["protected_list"] == ["vm/y.sh", "docs/z.md"]
     assert judge_dict["judge_added_list"] == ["so/a.py", "so/b.py"] and judge_dict["judge_removed_list"] == ["so/old.py"]
+    deploy_src_str = Path(WORKSPACE_PATH_STR, "vm", "so_deploy.py").read_text(encoding="utf-8")
+    deploy_body_str = deploy_src_str.split("def deploy(", 1)[1].split('if __name__ == "__main__":', 1)[0]
+    assert "except KeyboardInterrupt:" in deploy_body_str
     # THE IMPORT SCAN: THIRD-PARTY ONLY, sklearn AND scipy SUBMODULES AS WRITTEN, THE SCIPY MODULES ALWAYS
     tree_str = tempfile.mkdtemp(prefix="so_vm_imports_")
     for rel_str, text_str in [("so/core/a.py", "import os\nimport numpy as np\nfrom so.core import b\nfrom . import c\n"),
