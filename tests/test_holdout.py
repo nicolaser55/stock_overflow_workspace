@@ -986,6 +986,62 @@ def test_quarantine_copy_check():
     passed("quarantine copy check (M5-04): equal copies pass; changed and missing are counted")
 
 
+# FUNCTION: TEST COUNTS-ONLY BAR QUALITY CHECK AND SIGNATURE (AUDIT M5-03)
+def test_bar_quality_counts():
+    """
+    Clean synthetic minute bars give all zeros; injecting one repeated timestamp, one one-bar session, one session
+    ending before 10:00, one bar at 16:05, one missing weekday session, one candle with high < close, and one 5%
+    wick makes every count equal 1 and matches the signature string.
+
+    Returns:
+        None
+    """
+    # SEVEN CONSECUTIVE NYSE WEEKDAYS (2024-06-03..2024-06-11, NO HOLIDAYS)
+    from so.core.data_quality import get_bar_quality_count_dict, get_bar_quality_signature_str
+    session_list = get_session_date_list("2024-06-03", "2024-06-11")
+    assert len(session_list) == 7
+
+    def make_bar_dict(day_in, hhmm_str_in, open_in=100.0, high_in=100.5, low_in=99.5, close_in=100.0):
+        hour_int, min_int = [int(part) for part in hhmm_str_in.split(":")]
+        ts = pd.Timestamp(year=day_in.year, month=day_in.month, day=day_in.day, hour=hour_int, minute=min_int, tz=ny_tz)
+        return {"timestamp": ts, "open": open_in, "high": high_in, "low": low_in, "close": close_in, "volume": 1000}
+    clean_rows = []
+    for day in session_list:
+        for hhmm_str in ("09:30", "10:00", "15:59"):
+            clean_rows.append(make_bar_dict(day, hhmm_str))
+    clean_pdf = pd.DataFrame(clean_rows)
+    clean_counts = get_bar_quality_count_dict(clean_pdf, session_list[0], session_list[-1])
+    assert all(val == 0 for val in clean_counts.values()), clean_counts
+    assert get_bar_quality_signature_str(clean_counts) == "repeated=0,short=0,no_entry=0,outside=0,missing=0,candle=0,tick=0"
+    # INJECT ONE OF EACH OF THE SEVEN DEFECTS ACROSS THE SEVEN SESSIONS
+    dirty_rows = []
+    # DAY 0: ONE REPEATED TIMESTAMP
+    dirty_rows += [make_bar_dict(session_list[0], "09:30"), make_bar_dict(session_list[0], "10:00"),
+                   make_bar_dict(session_list[0], "10:00"), make_bar_dict(session_list[0], "15:59")]
+    # DAY 1: ONE ONE-BAR SESSION (AT 10:00 SO IT HAS AN ENTRY BAR)
+    dirty_rows += [make_bar_dict(session_list[1], "10:00")]
+    # DAY 2: ONE SESSION ENDING BEFORE 10:00 (2 BARS SO IT IS NOT SHORT)
+    dirty_rows += [make_bar_dict(session_list[2], "09:30"), make_bar_dict(session_list[2], "09:45")]
+    # DAY 3: ONE BAR AT 16:05 (OUTSIDE SCHEDULE)
+    dirty_rows += [make_bar_dict(session_list[3], "09:30"), make_bar_dict(session_list[3], "10:00"),
+                   make_bar_dict(session_list[3], "15:59"), make_bar_dict(session_list[3], "16:05")]
+    # DAY 4: MISSING SESSION (NO BARS ADDED)
+    # DAY 5: ONE BROKEN CANDLE (HIGH BELOW CLOSE)
+    dirty_rows += [make_bar_dict(session_list[5], "09:30"),
+                   make_bar_dict(session_list[5], "10:00", open_in=100.0, high_in=99.8, low_in=99.5, close_in=100.0),
+                   make_bar_dict(session_list[5], "15:59")]
+    # DAY 6: ONE 5% WICK (BAD TICK)
+    dirty_rows += [make_bar_dict(session_list[6], "09:30"),
+                   make_bar_dict(session_list[6], "10:00", open_in=100.0, high_in=105.0, low_in=99.5, close_in=100.0),
+                   make_bar_dict(session_list[6], "15:59")]
+    dirty_counts = get_bar_quality_count_dict(pd.DataFrame(dirty_rows), session_list[0], session_list[-1])
+    assert dirty_counts == {"repeated_timestamp_count": 1, "short_session_count": 1, "no_entry_bar_session_count": 1,
+                            "outside_schedule_bar_count": 1, "missing_session_count": 1, "broken_candle_count": 1,
+                            "bad_tick_count": 1}, dirty_counts
+    assert get_bar_quality_signature_str(dirty_counts) == "repeated=1,short=1,no_entry=1,outside=1,missing=1,candle=1,tick=1"
+    passed("bar quality counts and signature (M5-03): clean zeros, each of 7 defects counts 1")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -1009,6 +1065,7 @@ if __name__ == "__main__":
         test_holdout_repeat_rules()
         test_view_manifest_check()
         test_quarantine_copy_check()
+        test_bar_quality_counts()
         # THE REAL REGISTRY IS UNCHANGED (IT MAY ALREADY EXIST; THIS SUITE MUST NOT WRITE IT)
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL
         if REAL_WINDOWS_EXISTS_BOOL:
