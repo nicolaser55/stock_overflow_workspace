@@ -2610,6 +2610,28 @@ def test_queue_post_run_error_and_manifest_resume():
     passed("queue post-run error files as failed with claim removed; resume with manifest.json files without rerunning")
 
 
+# FUNCTION: write_json_atomic ROUND-TRIPS AND LEAVES NO .tmp FILE (M12-08)
+def test_write_json_atomic():
+    """
+    Content written with write_json_atomic round-trips cleanly and leaves no .tmp file in the folder.
+
+    Returns:
+        None
+    """
+    # WRITE AND OVERWRITE IN A TEMPORARY FOLDER
+    temp_dir_str = tempfile.mkdtemp(prefix="so_atomic_json_")
+    target_path_str = os.path.join(temp_dir_str, "payload.json")
+    first_dict = {"a": 1, "nested": ["x", "y"]}
+    second_dict = {"a": 2, "status": "ok"}
+    run_queue.write_json_atomic(target_path_str, first_dict)
+    assert run_queue.read_json(target_path_str) == first_dict
+    run_queue.write_json_atomic(target_path_str, second_dict)
+    assert run_queue.read_json(target_path_str) == second_dict
+    leftover_list = [name_str for name_str in os.listdir(temp_dir_str) if name_str.endswith(".tmp")]
+    assert leftover_list == [], f"leftover .tmp files: {leftover_list}"
+    passed("write_json_atomic flushes/fsyncs, round-trips content, and leaves no .tmp file")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2647,4 +2669,5 @@ if __name__ == "__main__":
     test_frozen_helpers()
     test_append_results_log_phase_guard()
     test_queue_post_run_error_and_manifest_resume()
+    test_write_json_atomic()
     print("\nAll tool tests passed ✅")

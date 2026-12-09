@@ -560,10 +560,12 @@ def write_json_atomic(path_str_in, payload_in):
     temp_path_str = f"{path_str_in}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(temp_path_str, "w", encoding="utf-8") as file_obj:
         json.dump(payload_in, file_obj, indent=2, default=str)
+        file_obj.flush()
+        os.fsync(file_obj.fileno())
     for attempt_int in range(REPLACE_RETRY_COUNT_INT):
         try:
             os.replace(temp_path_str, path_str_in)
-            return
+            break
         except PermissionError:
             if attempt_int == REPLACE_RETRY_COUNT_INT - 1:
                 try:
@@ -572,6 +574,13 @@ def write_json_atomic(path_str_in, payload_in):
                     pass
                 raise
             time.sleep(REPLACE_RETRY_SECONDS)
+    # FSYNC THE PARENT FOLDER SO THE RENAME SURVIVES POWER LOSS (M12-08)
+    parent_dir_str = os.path.dirname(os.path.abspath(path_str_in))
+    dir_fd_int = os.open(parent_dir_str, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dir_fd_int)
+    finally:
+        os.close(dir_fd_int)
 
 
 # PATTERNS THE SCRUBBER KEEPS (IDENTIFIERS AND CODE LOCATIONS); EVERY OTHER DIGIT IN AN ERROR TEXT BECOMES "#"
