@@ -74,7 +74,7 @@ commit or a retry marker is accepted only when it matches the runner's own recor
 
 A job runs scripts/run_development.py from a worktree at <SO_QUEUE_WORKTREE_ROOT or <workspace>/.worktrees>/<run_id>,
 with the Python in SO_QUEUE_PYTHON (default: this interpreter), under a time limit (SO_QUEUE_JOB_TIMEOUT_HOURS,
-default 24); a timeout kills the whole process tree. The worktree is a commit made from the judge commit and the
+default 48); a timeout kills the whole process tree. The worktree is a commit made from the judge commit and the
 job's experiments/ tree (fixed author and date, so the same pair always gives the same commit); a ref
 refs/runs/<run_id> keeps it, and both parents, in the runner's clone. The judge commit is refs/deployed at the time
 the job starts (SO_QUEUE_JUDGE_REF overrides the ref) and is pinned for the run, its retries and its crash resumes.
@@ -137,8 +137,8 @@ RUN_INDEX_COLUMN_LIST = ["run_id", "attempt", "job_id", "design", "commit", "jud
 RUN_INDEX_ROW_KEY_STR = "run_index_row_bool"
 # THE CODE add REQUIRES TO BE COMMITTED (ONLY THE DESIGN FOLDER: THE JUDGE CODE OF A RUN IS THE DEPLOYED COMMIT)
 GUARDED_ADD_FOLDER_LIST = []
-# DEFAULT TIME LIMIT OF ONE JOB (exp01 TAKES 11-14 HOURS)
-DEFAULT_JOB_TIMEOUT_HOURS = 24.0
+# DEFAULT TIME LIMIT OF ONE JOB (M2-05: 48 H; runner.env CAN STILL OVERRIDE)
+DEFAULT_JOB_TIMEOUT_HOURS = 48.0
 # SECONDS BETWEEN TWO LOOKS AT THE PENDING FOLDER IN watch MODE
 DEFAULT_WATCH_INTERVAL_SECONDS = 60
 # SECONDS BETWEEN TWO HEARTBEATS WHILE A JOB RUNS
