@@ -31,14 +31,13 @@ LINUX_LOCK_PATH = REQUIREMENTS_PATH / "venv_main_lock_linux.txt"
 def get_lock_path(platform_str_in=None):
     """
     Args:
-        platform_str_in (str | None): sys.platform replacement (tests)
+        platform_str_in (str | None): Unused (retained for caller compatibility; R-7 always uses the Linux lock)
 
     Returns:
-        Path: The Windows lock on Windows, the Linux lock everywhere else
+        Path: The Linux lock file
     """
-    # ONE LOCK PER OPERATING SYSTEM; THE VERSIONS ARE THE SAME
-    platform_str = sys.platform if platform_str_in is None else str(platform_str_in)
-    return WINDOWS_LOCK_PATH if platform_str == "win32" else LINUX_LOCK_PATH
+    # ALWAYS THE LINUX LOCK (R-7)
+    return LINUX_LOCK_PATH
 
 
 # THE LOCK OF THIS MACHINE

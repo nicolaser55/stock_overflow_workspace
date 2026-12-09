@@ -216,27 +216,6 @@ HOST_STATUS_MAX_ERROR_COUNT = 10
 HOST_STATUS_MAX_ERROR_CHARS = 200
 
 
-# CLASS: READS HKEY_LOCAL_MACHINE (WINDOWS ONLY)
-class WindowsRegistryReader:
-    """get_value raises FileNotFoundError for a missing key or value; has_key is False for a missing key. Any other
-    error (access denied) propagates, and the guard treats it as not safe."""
-
-    # FUNCTION: ONE VALUE
-    def get_value(self, key_str_in, name_str_in):
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_str_in) as key:
-            return winreg.QueryValueEx(key, name_str_in)[0]
-
-    # FUNCTION: WHETHER A KEY EXISTS
-    def has_key(self, key_str_in):
-        import winreg
-        try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_str_in):
-                return True
-        except FileNotFoundError:
-            return False
-
-
 # FUNCTION: THE PROBLEM WITH A HOST STATUS OBJECT, AS THE RECEIVER SENT IT (None WHEN IT IS THE EXACT OBJECT)
 def get_host_status_problem_str(object_in):
     """
@@ -393,8 +372,8 @@ def get_update_guard_dict(reader_in=None, now_utc_in=None, platform_str_in=None,
     Fails closed: anything that cannot be read is not safe.
 
     Args:
-        reader_in (object | None): get_value(key, name), has_key(key) (None = WindowsRegistryReader on Windows, the
-            host status file on Linux, nothing elsewhere)
+        reader_in (object | None): get_value(key, name), has_key(key) (None = the host status file on Linux,
+            nothing elsewhere)
         now_utc_in (datetime.datetime | None): Aware UTC clock (tests)
         platform_str_in (str | None): sys.platform replacement (tests)
         min_days_in (float): Days of pause a job needs
@@ -403,13 +382,11 @@ def get_update_guard_dict(reader_in=None, now_utc_in=None, platform_str_in=None,
     Returns:
         dict: safe_bool, reason_str, pause_end_str (or None), days_left (or None)
     """
-    # THE FACTS: THE REGISTRY ON WINDOWS, THE HOST STATUS FILE ON LINUX (so-vm), NOTHING ELSEWHERE (NOT SAFE)
+    # THE FACTS: THE HOST STATUS FILE ON LINUX (so-vm), NOTHING ELSEWHERE (NOT SAFE; R-7)
     platform_str = sys.platform if platform_str_in is None else str(platform_str_in)
     now_utc = now_utc_in or datetime.datetime.now(datetime.timezone.utc)
     reader = reader_in
-    if reader is None and platform_str == "win32":
-        reader = WindowsRegistryReader()
-    elif reader is None and platform_str.startswith("linux"):
+    if reader is None and platform_str.startswith("linux"):
         status_path_str = get_host_status_path_str() if status_path_str_in is None else str(status_path_str_in)
         try:
             reader = HostStatusReader(get_host_status_file_dict(status_path_str, now_utc))
@@ -1335,7 +1312,7 @@ class Heartbeat:
 # FUNCTION: WHETHER A PROCESS IS ALIVE
 def get_pid_alive_bool(pid_int_in):
     """
-    Windows: OpenProcess and GetExitCodeProcess (os.kill would terminate the process there). Elsewhere: signal 0.
+    Uses POSIX signal 0 to test whether a process exists.
 
     Args:
         pid_int_in (int): Process id
@@ -1347,19 +1324,6 @@ def get_pid_alive_bool(pid_int_in):
     pid_int = int(pid_int_in)
     if pid_int <= 0:
         return False
-    if os.name == "nt":
-        import ctypes
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(0x1000, False, pid_int)
-        if not handle:
-            return False
-        try:
-            exit_code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
-                return False
-            return exit_code.value == 259
-        finally:
-            kernel32.CloseHandle(handle)
     try:
         os.kill(pid_int, 0)
     except ProcessLookupError:
@@ -1641,16 +1605,12 @@ def kill_process_tree(process_in):
     Returns:
         None
     """
-    # WINDOWS: taskkill /T; ELSEWHERE: THE PROCESS GROUP
-    if os.name == "nt":
-        subprocess.call(["taskkill", "/PID", str(process_in.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL)
-    else:
-        import signal
-        try:
-            os.killpg(os.getpgid(process_in.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            process_in.kill()
+    # KILL THE PROCESS GROUP (LINUX, R-7)
+    import signal
+    try:
+        os.killpg(os.getpgid(process_in.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        process_in.kill()
     process_in.wait()
 
 
@@ -1669,14 +1629,12 @@ def run_logged_command_dict(command_list_in, cwd_str_in, environment_dict_in, lo
     Returns:
         dict: return_code, timed_out_bool
     """
-    # A NEW PROCESS GROUP SO A TIMEOUT KILLS EVERY CANDIDATE PROCESS TOO
-    popen_kwarg_dict = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
-                        else {"start_new_session": True})
+    # A NEW PROCESS GROUP SO A TIMEOUT KILLS EVERY CANDIDATE PROCESS TOO (LINUX, R-7)
     with open(log_path_str_in, "w", encoding="utf-8") as log_file:
         log_file.write(header_str_in)
         log_file.flush()
         process = subprocess.Popen(command_list_in, cwd=cwd_str_in, stdout=log_file, stderr=subprocess.STDOUT,
-                                   env=environment_dict_in, **popen_kwarg_dict)
+                                   env=environment_dict_in, start_new_session=True)
         try:
             return {"return_code": int(process.wait(timeout=float(timeout_seconds_in))), "timed_out_bool": False}
         except subprocess.TimeoutExpired:

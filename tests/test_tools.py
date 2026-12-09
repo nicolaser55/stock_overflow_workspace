@@ -423,13 +423,13 @@ def test_environment_lock():
     assert difference_list == ["light-gbm: locked 4.6.0, not installed", "numpy: locked 2.1.3, installed 2.2.0"], difference_list
     assert check_environment_list(lock_path, {"pandas": "2.3.3", "numpy": "2.1.3", "light-gbm": "4.6.0"}) == []
     assert check_environment_list(lock_path.parent / "missing.txt", {}) is None
-    # ONE LOCK PER OPERATING SYSTEM (2026-11-23): WINDOWS ITS OWN, EVERY OTHER PLATFORM THE LINUX ONE; BOTH EXIST
+    # ALWAYS THE LINUX LOCK (R-7)
     import check_environment
-    assert check_environment.get_lock_path("win32").name == "venv_main_lock.txt"
     assert check_environment.get_lock_path("linux").name == "venv_main_lock_linux.txt"
-    assert check_environment.LOCK_PATH == check_environment.get_lock_path(sys.platform)
-    assert check_environment.WINDOWS_LOCK_PATH.is_file() and check_environment.LINUX_LOCK_PATH.is_file()
-    passed("package lock (missing and different versions reported, extras ignored; the Windows lock on Windows, the Linux lock elsewhere)")
+    assert check_environment.get_lock_path("win32").name == "venv_main_lock_linux.txt"
+    assert check_environment.LOCK_PATH == check_environment.LINUX_LOCK_PATH
+    assert check_environment.LINUX_LOCK_PATH.is_file()
+    passed("package lock (missing and different versions reported, extras ignored; always the Linux lock)")
 
 
 # FUNCTION: TEST THAT HOLDOUT RESULTS STAY OUT OF THE REPOSITORY
@@ -1510,6 +1510,8 @@ def test_queue_windows_update_guard():
     assert linux_dict["safe_bool"] is False and "missing" in linux_dict["reason_str"], linux_dict
     other_dict = run_queue.get_update_guard_dict(platform_str_in="darwin")
     assert other_dict["safe_bool"] is False and "darwin" in other_dict["reason_str"], other_dict
+    win_dict = run_queue.get_update_guard_dict(platform_str_in="win32")
+    assert win_dict["safe_bool"] is False and "win32" in win_dict["reason_str"], win_dict
     # A GUARD THAT CRASHES IS NOT SAFE
     def crashing_guard_func():
         raise RuntimeError("boom")
