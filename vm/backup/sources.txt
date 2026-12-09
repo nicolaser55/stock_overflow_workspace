@@ -5,8 +5,10 @@
 # while store02/store03 (about 51 GB, rebuilt from raw by the pipeline) and the raw zone are excluded (excludes.txt).
 # 2026-12-01: /srv/so/_evidence (the 11-28 rerun copy of store04) is gone after B9 part 1; a missing source stops the
 # backup, so the line was removed on so-vm first (/etc/so/backup/sources.txt) and here in B9 part 2a.
-/srv/so/data/store04_experiments
-/srv/so/data/control
+# 2026-12-09 (audit M9-01): save /srv/so/data whole (store01-03, the development view files at its top, store04 and
+# control); about 53 GB the first night, small after (restic deduplication; the view changes only at a refresh); the
+# frozen Windows copy is no longer the only other copy.
+/srv/so/data
 /srv/so/runner_workspace/.git
 /srv/so/runner_workspace/records
 /home/nico/workspace/records

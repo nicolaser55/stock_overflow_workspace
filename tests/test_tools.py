@@ -2346,7 +2346,11 @@ def test_vm_tools():
     assert "/etc/so/git" in exclude_list and "/etc/so/backup" in exclude_list
     source_list = [line for line in Path(WORKSPACE_PATH_STR, "vm", "backup", "sources.txt").read_text(encoding="utf-8").splitlines()
                    if line.strip() and not line.startswith("#")]
-    assert source_list and all(line.startswith("/") for line in source_list) and "/srv/so/data/store04_experiments" in source_list
+    assert source_list and all(line.startswith("/") for line in source_list) and "/srv/so/data" in source_list
+    for idx_a, src_a in enumerate(source_list):
+        for idx_b, src_b in enumerate(source_list):
+            if idx_a != idx_b:
+                assert src_a != src_b and not src_a.startswith(src_b.rstrip("/") + "/"), (src_a, src_b)
     install_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "install_backup.sh").read_text(encoding="utf-8")
     assert "enable --now so-backup.timer" not in install_str and "sha256sum -c" in install_str
     assert "records.txt" in install_str
@@ -2374,11 +2378,13 @@ def test_vm_tools():
     assert acl_check.accepted_owner_set(visible_row, False) == {"nico", "so_runner"}
     assert acl_check.accepted_owner_set(visible_row, True) == {"nico"}
     assert acl_check.accepted_owner_set(managed_dict["/srv/so/data/store01_rawzone"], False) == {"nico"}
-    passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge lines), check_hashes "
-           "requires an 8-64 lowercase hex --expect-judge, import scan "
-           "(third-party only, submodules of scipy/sklearn as written), setup keeps libgomp1, the 48-hour timeout and the "
-           "runner's enabled state; the VM backup pins restic, excludes the token and its own secrets, leaves the timer off; "
-           "the permissions check accepts the runner's own writes (owner, ACL by what it grants) and nothing wider")
+    passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge added/removed lines, "
+           "interrupt handling, install state records), check_hashes requires an 8-64 lowercase hex --expect-judge, import scan "
+           "(third-party only, submodules of scipy/sklearn as written), setup keeps libgomp1, the 48-hour timeout, the "
+           "runner's enabled state, and records its commit; access check covers listeners, planner plans, instruction files "
+           "and token scopes; managed settings excludes agent CLAUDE.md paths; the VM backup pins restic, saves /srv/so/data "
+           "with no overlapping sources, excludes the token and its own secrets, verifies records.txt and logs restore tests, "
+           "leaves the timer off; the permissions check accepts the runner's own writes (owner, ACL by what it grants) and nothing wider")
 
 
 def test_planner_brief():
