@@ -215,7 +215,9 @@ def test_queue_runs_files_and_emails():
     assert result_list[0]["results_row"].startswith("| row of exp13_e1m1_robustness_")
     assert result_list[1]["email"]["sent_bool"]
     assert not os.listdir(path_dict["pending"]) and len(os.listdir(path_dict["done"])) == 2
-    assert not os.path.exists(path_dict["lock"])
+    # THE LOCK IS RELEASED AFTER THE PASS (A NEW acquire_runner_lock SUCCEEDS IMMEDIATELY)
+    probe_lock_file = run_queue.acquire_runner_lock(path_dict)
+    run_queue.release_runner_lock(probe_lock_file)
     state_dict = run_queue.read_json(path_dict["state"])
     assert state_dict["running"] is None and state_dict["pending_count"] == 0
     assert [row["job_id"] for row in state_dict["recent"]] == [second_dict["job_id"], first_dict["job_id"]]
@@ -262,7 +264,9 @@ def test_queue_runs_files_and_emails():
     # STALE LOCK FILE LEFT ON DISK (NO PROCESS HOLDING FLOCK) DOES NOT BLOCK
     assert os.path.exists(path_dict["lock"])
     assert run_fake_queue_list(path_dict, run_func, send_func) == []
-    assert not os.path.exists(path_dict["lock"])
+    # THE LOCK IS RELEASED AFTER THE PASS (A NEW acquire_runner_lock SUCCEEDS IMMEDIATELY)
+    probe_lock_file = run_queue.acquire_runner_lock(path_dict)
+    run_queue.release_runner_lock(probe_lock_file)
     passed("queue lock (a held flock in another process refuses a second runner; a stale lock file does not block)")
 
 

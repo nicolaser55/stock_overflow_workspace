@@ -1373,26 +1373,21 @@ def acquire_runner_lock(path_dict_in):
 
 
 # FUNCTION: RELEASE THE RUNNER LOCK
-def release_runner_lock(lock_file_in, path_dict_in=None):
+def release_runner_lock(lock_file_in):
     """
-    Removes the lock file on clean exit while holding the lock, then unlocks and closes the descriptor.
+    Unlocks and closes the lock file descriptor without deleting runner.lock.
 
     Args:
         lock_file_in (object): Open file object returned by acquire_runner_lock
-        path_dict_in (dict | None): Queue paths (when given, removes the lock file)
 
     Returns:
         None
     """
-    # REMOVE ON CLEAN EXIT, THEN UNLOCK AND CLOSE
+    # UNLOCK AND CLOSE ONLY (NEVER UNLINK AN FLOCK FILE)
     try:
-        if path_dict_in is not None and os.path.exists(path_dict_in["lock"]):
-            os.remove(path_dict_in["lock"])
+        fcntl.flock(lock_file_in.fileno(), fcntl.LOCK_UN)
     finally:
-        try:
-            fcntl.flock(lock_file_in.fileno(), fcntl.LOCK_UN)
-        finally:
-            lock_file_in.close()
+        lock_file_in.close()
 
 
 # FUNCTION: THE JUDGE COMMIT OF A NEW JOB
@@ -2361,7 +2356,7 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
             run_one_func(claim_job_dict(path_dict_in, job_dict, lambda: judge_commit_str))
     finally:
         write_state_dict(path_dict_in, None)
-        release_runner_lock(lock_file, path_dict_in)
+        release_runner_lock(lock_file)
     return result_list
 
 
