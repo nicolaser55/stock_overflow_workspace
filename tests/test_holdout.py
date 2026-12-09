@@ -758,6 +758,92 @@ def test_slide_window():
     passed("slide (normal, no-op, refused backwards)")
 
 
+# FUNCTION: TEST D8 HOLDOUT REPEAT RULES AND STAGE-1 TWO-DESIGN CAP
+def test_holdout_repeat_rules():
+    """
+    After a slide with 21+ new sessions: not confirmed, invalid and blank labels refuse a repeat; confirmed allows
+    the forward-only evaluation. Two distinct designs in the ledger refuse a third new design, while a forward
+    repeat of one of the confirmed two is allowed.
+
+    Returns:
+        None
+    """
+    # ACTIVE WINDOW WITH 21+ NEW SESSIONS AFTER THE PREVIOUS REPORTED END
+    from types import SimpleNamespace
+    from so.core.holdout import check_evaluation_precondition_dict, EVALUATION_COLUMN_LIST
+    holdout_dir_str = tempfile.mkdtemp(prefix="so_holdout_d8_")
+    token_path_str = write_token_file("d8-token")
+    saved_holdout_str = os.environ.get("SO_HOLDOUT_PATH")
+    saved_token_str = os.environ.get("SO_HOLDOUT_EVALUATION_TOKEN")
+    os.environ["SO_HOLDOUT_PATH"] = holdout_dir_str
+    os.environ["SO_HOLDOUT_EVALUATION_TOKEN"] = "d8-token"
+    try:
+        window_dict = get_active_holdout_window_dict()
+        window_start = pd.Timestamp(window_dict["start"]).date()
+        window_end = pd.Timestamp(window_dict["end"]).date()
+        session_list = get_session_date_list(str(window_start), str(window_end))
+        prev_end = session_list[-(int(config.HOLDOUT_MIN_FORWARD_SESSIONS) + 2)]
+        git_dict = {"clean_bool": True, "on_main_bool": True, "preregister_bool": True, "commit_str": "abc123",
+                    "design_tree_str": "treeA", "so_tree_str": "treeSO"}
+        design_a = SimpleNamespace(EXPERIMENT_NAME="exp_d8_a", PROTOCOL_VERSION="1.0")
+        design_b = SimpleNamespace(EXPERIMENT_NAME="exp_d8_b", PROTOCOL_VERSION="1.0")
+        design_c = SimpleNamespace(EXPERIMENT_NAME="exp_d8_c", PROTOCOL_VERSION="1.0")
+        hash_a = get_design_hash_str(design_a, ".", "treeA", "treeSO")
+
+        def write_ledger_str(name_str_in, row_list_in):
+            ledger_path_str = os.path.join(holdout_dir_str, f"{name_str_in}.csv")
+            full_list = [{col_str: row_dict.get(col_str, "") for col_str in EVALUATION_COLUMN_LIST} for row_dict in row_list_in]
+            pd.DataFrame(full_list, columns=EVALUATION_COLUMN_LIST).to_csv(ledger_path_str, index=False)
+            return ledger_path_str
+        base_row_dict = {"window_id": window_dict["window_id"], "design_id": "d_a", "experiment_name": "exp_d8_a",
+                         "design_hash": hash_a, "status": "valid", "reported_start": str(window_start),
+                         "reported_end": str(prev_end)}
+        # NOT CONFIRMED, INVALID AND BLANK LABELS EACH REFUSE A REPEAT
+        for bad_label_str in ("not confirmed", "invalid", ""):
+            ledger_str = write_ledger_str(f"bad_{bad_label_str or 'blank'}", [{**base_row_dict, "label": bad_label_str}])
+            refused_bool = False
+            try:
+                check_evaluation_precondition_dict(design_a, "d_a_2", token_path_str, git_dict, ".", ledger_str, session_list)
+            except ValueError as error:
+                refused_bool = "never evaluated again (D8)" in str(error)
+            assert refused_bool, f"repeat with label {bad_label_str!r} was not refused"
+        # CONFIRMED ALLOWS THE FORWARD-ONLY EVALUATION
+        confirmed_ledger_str = write_ledger_str("confirmed", [{**base_row_dict, "label": "confirmed"}])
+        ok_dict = check_evaluation_precondition_dict(design_a, "d_a_2", token_path_str, git_dict, ".", confirmed_ledger_str, session_list)
+        assert ok_dict["reported_start"] > prev_end
+        # TWO DESIGNS IN THE LEDGER REFUSE A THIRD NEW DESIGN, BUT ALLOW A FORWARD REPEAT OF THE CONFIRMED ONE
+        two_rows_list = [{**base_row_dict, "label": "confirmed"},
+                         {**base_row_dict, "design_id": "d_b", "experiment_name": "exp_d8_b", "design_hash": "hash_b", "label": "not confirmed"}]
+        cap_ledger_str = write_ledger_str("cap", two_rows_list)
+        cap_refused_bool = False
+        try:
+            check_evaluation_precondition_dict(design_c, "d_c_1", token_path_str, git_dict, ".", cap_ledger_str, session_list)
+        except ValueError as error:
+            cap_refused_bool = f"cap {config.HOLDOUT_STAGE1_DESIGN_CAP}, D8" in str(error)
+        assert cap_refused_bool, "third new design was not refused by the stage-1 cap"
+        repeat_ok_dict = check_evaluation_precondition_dict(design_a, "d_a_3", token_path_str, git_dict, ".", cap_ledger_str, session_list)
+        assert repeat_ok_dict["reported_start"] > prev_end
+        # DESIGN B (NOT CONFIRMED) STILL REFUSES EVEN WITHIN CAP
+        b_refused_bool = False
+        try:
+            check_evaluation_precondition_dict(design_b, "d_b_2", token_path_str, git_dict, ".", cap_ledger_str, session_list)
+        except ValueError as error:
+            b_refused_bool = "never evaluated again (D8)" in str(error)
+        assert b_refused_bool
+    finally:
+        if saved_holdout_str is None:
+            os.environ.pop("SO_HOLDOUT_PATH", None)
+        else:
+            os.environ["SO_HOLDOUT_PATH"] = saved_holdout_str
+        if saved_token_str is None:
+            os.environ.pop("SO_HOLDOUT_EVALUATION_TOKEN", None)
+        else:
+            os.environ["SO_HOLDOUT_EVALUATION_TOKEN"] = saved_token_str
+        shutil.rmtree(holdout_dir_str, ignore_errors=True)
+        shutil.rmtree(os.path.dirname(token_path_str), ignore_errors=True)
+    passed("holdout repeat rules (D8): non-confirmed refused, confirmed forward allowed, stage-1 cap of 2 enforced")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -778,6 +864,7 @@ if __name__ == "__main__":
         test_design_hash()
         test_holdout_flag_scan()
         test_slide_window()
+        test_holdout_repeat_rules()
         # THE REAL REGISTRY IS UNCHANGED (IT MAY ALREADY EXIST; THIS SUITE MUST NOT WRITE IT)
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL
         if REAL_WINDOWS_EXISTS_BOOL:

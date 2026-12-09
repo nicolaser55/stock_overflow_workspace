@@ -30,12 +30,13 @@ the window is opened. It replaces the per-fold 3-month test windows and the fixe
 
 Once opened, the window is frozen: new downloads do not move it. Sessions after its end are forward data. slide
 moves the window to the latest 12 months with no 6-month minimum and no typed confirmation; roll stays the
-non-overlapping successor. A design hash is evaluated once, then only the sessions after its latest reported_end
-when the active window ends later and at least HOLDOUT_MIN_FORWARD_SESSIONS new sessions exist. At most
-HOLDOUT_EVALUATION_BUDGET ledger rows, any status, may have a window that overlaps the active window. Only
-scripts/holdout_evaluate.py, run by Nicolas, may read the window, and it reads that window from the quarantine root
-(SO_QUARANTINE_PATH), not from the development view. Development code stops at get_development_end_date (the session
-an embargo before the window start) and reads only SO_DATA_PATH.
+non-overlapping successor. A design not confirmed on the holdout is never evaluated again; a confirmed design may get
+forward-only sessions after its latest reported_end when the active window ends later and at least
+HOLDOUT_MIN_FORWARD_SESSIONS new sessions exist. At most HOLDOUT_STAGE1_DESIGN_CAP distinct designs go to the holdout
+in stage 1 (D8). At most HOLDOUT_EVALUATION_BUDGET ledger rows, any status, may have a window that overlaps the active
+window. Only scripts/holdout_evaluate.py, run by Nicolas, may read the window, and it reads that window from the
+quarantine root (SO_QUARANTINE_PATH), not from the development view. Development code stops at get_development_end_date
+(the session an embargo before the window start) and reads only SO_DATA_PATH.
 
 records/holdout_windows.csv (window dates) is versioned. Every holdout result (the evaluation ledger
 holdout_evaluations.csv, daily paths, run folders) is written only under SO_HOLDOUT_PATH, which has no default and which
@@ -53,7 +54,8 @@ EVALUATION_COLUMN_LIST = ["window_id", "design_id", "experiment_name", "design_h
                           "comparable_pass", "baselines_beaten", "baseline_returns", "carried_weight", "holdout_candidates", "sources_read",
                           "retrain_frequency", "train_window_candidates", "holdout_refit_count", "average_share_purged",
                           "turnover", "candidate_switches",
-                          "unread_start", "unread_session_count", "unread_total_return", "unread_buy_hold_total_return"]
+                          "unread_start", "unread_session_count", "unread_total_return", "unread_buy_hold_total_return",
+                          "label"]
 # DEFINE THE MESSAGE WHEN NO WINDOW IS REGISTERED
 NO_WINDOW_MESSAGE_STR = "no holdout window registered: Nicolas must run scripts/holdout_window.py open"
 # DEFINE THE RUNNER FLAG (SET INSIDE run_holdout_dict, AND WHILE THE QUARANTINE WINDOW-END LOAD IS IN PROGRESS)
@@ -728,6 +730,29 @@ def check_evaluation_precondition_dict(design_module_in, design_id_str_in, token
             raise ValueError(f"❌ fewer than {config.HOLDOUT_MIN_FORWARD_SESSIONS} new sessions after {reported_end_date}.")
     if not report_session_list:
         raise ValueError("❌ This design hash has no new sessions to report on the active window.")
+    # D8 (2026-12-08): A DESIGN NOT CONFIRMED IS NEVER EVALUATED AGAIN; AT MOST HOLDOUT_STAGE1_DESIGN_CAP DISTINCT DESIGNS
+    false_series = pd.Series(False, index=ledger_pdf.index)
+    hash_match_series = ledger_pdf["design_hash"] == design_hash_str if "design_hash" in ledger_pdf.columns else false_series
+    name_str = str(experiment_name_str or "").strip()
+    name_match_series = (ledger_pdf["experiment_name"].astype(str) == name_str
+                         if name_str and "experiment_name" in ledger_pdf.columns else false_series)
+    design_row_pdf = ledger_pdf[hash_match_series | name_match_series] if len(ledger_pdf) else ledger_pdf
+    if len(design_row_pdf) > 0:
+        label_series = design_row_pdf["label"] if "label" in design_row_pdf.columns else pd.Series([""] * len(design_row_pdf))
+        for raw_label in label_series.tolist():
+            label_str = "" if pd.isna(raw_label) else str(raw_label).strip()
+            if label_str != "confirmed":
+                shown_str = label_str if label_str else "blank"
+                raise ValueError(f"❌ this design was evaluated and not confirmed (label {shown_str}): it is never "
+                                 f"evaluated again (D8).")
+    else:
+        distinct_name_set = set()
+        if len(ledger_pdf) and "experiment_name" in ledger_pdf.columns:
+            distinct_name_set = {str(val).strip() for val in ledger_pdf["experiment_name"].dropna().tolist()
+                                 if str(val).strip()}
+        if len(distinct_name_set) >= int(config.HOLDOUT_STAGE1_DESIGN_CAP):
+            raise ValueError(f"❌ {len(distinct_name_set)} designs already went to the holdout in stage 1 "
+                             f"(cap {config.HOLDOUT_STAGE1_DESIGN_CAP}, D8).")
     # RETURN THE CHECKED CONTEXT AND THE REPORTED SPAN
     return {"window_dict": window_dict, "design_hash_str": design_hash_str, "commit_str": git_dict["commit_str"],
             "reported_start": report_session_list[0], "reported_end": report_session_list[-1]}

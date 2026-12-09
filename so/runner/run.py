@@ -1311,6 +1311,7 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
                 "sources_read": ",".join(access_name_list)}
     if undeclared_error is not None or undeclared_name_list:
         row_dict["status"] = "invalid_undeclared"
+        row_dict["label"] = "invalid"
         append_holdout_evaluation_dict(row_dict, ledger_path_str_in)
         log_trial_dict(design_module_in, "test", {"design_id": design_id_str_in, "design_hash": precondition_dict["design_hash_str"]},
                        {}, True, fold_row_in={"test_start": reported_start, "test_end": reported_end},
@@ -1348,6 +1349,7 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
     finish_dict["report_dict"]["holdout_label_dict"] = holdout_label_dict
     if look_ahead_status_str == LOOK_AHEAD_FAIL_STR:
         row_dict["status"] = "invalid_lookahead"
+        row_dict["label"] = "invalid"
         append_holdout_evaluation_dict(row_dict, ledger_path_str_in)
         log_trial_dict(design_module_in, "test", {"design_id": design_id_str_in, "design_hash": precondition_dict["design_hash_str"]},
                        {}, True, fold_row_in={"test_start": reported_start, "test_end": reported_end},
@@ -1363,6 +1365,7 @@ def run_holdout_dict(design_module_in, design_id_str_in, ohlcv_array_dict_in, to
         finish_dict["verdict_dict"], finish_dict["baseline_dict"], reported_path_dict, unread_dict,
         ohlcv_array_dict_in, reported_start, reported_end, stream_dict["governing_dict"], stream_dict["period_pdf"])
     row_dict["status"] = "valid"
+    row_dict["label"] = holdout_label_dict["label_str"]
     row_dict.update(ledger_fields_dict)
     append_holdout_evaluation_dict(row_dict, ledger_path_str_in)
     # THE SHARED TRIAL LOG COUNTS THE EVALUATION BUT CARRIES NO HOLDOUT NUMBER (AGENTS READ IT; THE LEDGER HAS THEM)
