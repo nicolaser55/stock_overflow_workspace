@@ -2327,6 +2327,11 @@ def test_vm_tools():
     assert "disable --quiet so-queue-runner" not in setup_str and "disable so-queue-runner" not in setup_str
     assert "/etc/so/setup_commit.txt" in setup_str
     assert setup_str.index('step "13. Access check"') < setup_str.index("> /etc/so/setup_commit.txt.new")
+    # ACCESS CHECK ADDITIONS (M10 CHECK 2, M10-05, M10-07, 2026-12-09)
+    access_str = Path(WORKSPACE_PATH_STR, "vm", "check_vm_access.sh").read_text(encoding="utf-8")
+    for token_str in ["ss -Hltnp", "list:$PLANNER_DIR/plans", "ls-files --others", "-H @-"]:
+        assert token_str in access_str, token_str
+    assert not any("agent_token" in line_str and '-H "Authorization' in line_str for line_str in access_str.splitlines())
     # THE VM BACKUP (2026-11-29): restic PINNED WITH A HASH, THE TOKEN AND THE BACKUP'S OWN SECRETS EXCLUDED, THE TIMER NOT
     # ENABLED BY THE INSTALLER, EVERY SOURCE AN ABSOLUTE PATH
     import re

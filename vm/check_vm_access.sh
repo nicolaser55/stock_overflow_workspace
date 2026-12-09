@@ -9,6 +9,7 @@
 # A refusal counts only when the system says "Permission denied" (or the network refuses): a missing path is a FAIL,
 # as in the Windows check it replaced (scripts/check_agent_access.py, removed 2026-12-01). It writes small probe files (.so_access_probe) and removes them again; it opens
 # no data file. --send-test-mail also sends one real email through the relay to --mail-to (on so-vm, not in CI).
+# Additions (2026-12-09, audit M10): loopback listeners, planner's plans, instruction files outside review (M10-05), and agent token scopes (M10-07).
 set -uo pipefail
 
 CI_MODE=0
@@ -229,6 +230,10 @@ expect allowed nico read:$PLANNER_DIR/plans/$PROBE "plans file"
 for user_str in so_runner so_agent so_git; do
     expect denied $user_str read:$PLANNER_DIR/brief/$PROBE "brief file"
 done
+# The planner's plans (2026-12-09, audit M10 check 2): only so_planner and nico
+for user_str in so_agent so_runner so_git; do
+    expect denied $user_str list:$PLANNER_DIR/plans "planner's plans"
+done
 # The plan inbox (2026-12-02, roadmap R5 decision 6): nico writes, so_agent reads, nobody else
 [ "$(stat -c '%U:%G %a' /srv/so/plans 2>/dev/null)" = "root:root 755" ] && ok "/srv/so/plans root:root 0755" || fail "/srv/so/plans is not root:root 0755"
 expect allowed nico write:$PLANS_APPROVED "plan inbox"
@@ -257,6 +262,23 @@ if [ -f /etc/so/git/agent_token ]; then
     for user_str in so_runner so_agent so_planner nico; do expect denied $user_str read:/etc/so/git/agent_token "agent token"; done
 else
     ok "agent token not installed yet (the push and pr tests below stop before it)"
+fi
+# Agent token scopes (2026-12-09, audit M10-07): token passed via stdin (-H @-), never argv; never print token or body
+if [ "$CI_MODE" -eq 0 ] && [ -f /etc/so/git/agent_token ]; then
+    scope_headers_str="$(as_user so_git sh -c 'printf "Authorization: token %s\n" "$(cat /etc/so/git/agent_token)" | curl -s -m 20 -o /dev/null -D - -x http://127.0.0.1:3130 -H @- https://api.github.com/user' 2>/dev/null || true)"
+    scope_line_str="$(printf '%s\n' "$scope_headers_str" | tr -d '\r' | grep -i '^x-oauth-scopes:' | tail -1 || true)"
+    if [ -z "$scope_line_str" ]; then
+        fail "agent token scopes: no scope header (token expired or GitHub unreachable)"
+    else
+        scope_val_str="$(printf '%s' "${scope_line_str#*:}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        if [ "$scope_val_str" = "public_repo" ]; then
+            ok "agent token scopes are exactly public_repo"
+        else
+            fail "agent token scopes are '$scope_val_str', expected public_repo (GitHub: the agent account > Settings > Developer settings > Tokens (classic): untick the others)"
+        fi
+    fi
+else
+    ok "agent token scopes not checked (CI or no token)"
 fi
 for user_str in so_runner so_agent so_planner nico; do expect denied $user_str read:/etc/postfix/sasl_passwd "relay login"; done
 autocrlf_str="$(as_user so_runner git -C $RUNNER_WS config core.autocrlf || true)"
@@ -389,6 +411,49 @@ if [ "$CI_MODE" -eq 0 ]; then
     tables_re='table ip6? filter'
     [[ "$tables_str" =~ $tables_re ]] && ok "Tailscale's tables still loaded" || fail "Tailscale's tables are missing (was nftables restarted?)"
     grep -q '^include "/etc/nftables.d/so_egress.nft"' /etc/nftables.conf && ok "so_egress included from /etc/nftables.conf" || fail "/etc/nftables.conf lacks the so_egress include"
+fi
+# Loopback listeners (2026-12-09, audit M10 check 2): a service nico starts later (Jupyter, a test server) would
+# otherwise be open to the coder, because the agent chain accepts any loopback port but 25, 53, 3129, 3130
+# (vm/nftables/so_egress.nft).
+if [ "$CI_MODE" -eq 1 ]; then
+    ok "loopback listener scan skipped in CI"
+else
+    listener_count_int=0
+    while IFS= read -r ss_line_str; do
+        [ -n "$ss_line_str" ] || continue
+        local_addr_str="$(printf '%s\n' "$ss_line_str" | awk '{print $4}')"
+        port_str="${local_addr_str##*:}"
+        host_str="${local_addr_str%:*}"
+        host_str="${host_str%\%*}"
+        host_str="${host_str#[}"
+        host_str="${host_str%]}"
+        [ -n "$port_str" ] || continue
+        if [ "$port_str" = "22" ] || [ "$port_str" = "3131" ]; then
+            continue
+        fi
+        owner_is_agent_int=0
+        pid_list_str="$(printf '%s\n' "$ss_line_str" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true)"
+        if [ -n "$pid_list_str" ]; then
+            owner_is_agent_int=1
+            for pid_str in $pid_list_str; do
+                proc_user_str="$(ps -o user= -p "$pid_str" 2>/dev/null | tr -d '[:space:]' || true)"
+                if [ "$proc_user_str" != "so_agent" ]; then
+                    owner_is_agent_int=0
+                    break
+                fi
+            done
+        fi
+        [ "$owner_is_agent_int" -eq 1 ] && continue
+        case "$host_str" in
+            "0.0.0.0"|"*") target_host_str="127.0.0.1" ;;
+            "::"|"::1") target_host_str="::1" ;;
+            127.*) target_host_str="$host_str" ;;
+            *) target_host_str="$host_str" ;;
+        esac
+        tcp refused so_agent "$target_host_str" "$port_str" "listener $local_addr_str"
+        listener_count_int=$((listener_count_int + 1))
+    done < <(ss -Hltnp 2>/dev/null || true)
+    ok "loopback listener scan checked $listener_count_int non-agent listener(s)"
 fi
 
 section "Mail relay"
@@ -589,16 +654,20 @@ if python3 -I - "$settings_str" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
 p = s.get("permissions", {})
+excludes = s.get("claudeMdExcludes", [])
 ok = ("WebSearch" in p.get("deny", []) and "WebFetch" in p.get("deny", [])
       and p.get("disableBypassPermissionsMode") == "disable" and s.get("allowManagedHooksOnly") is True
       and s.get("allowManagedMcpServersOnly") is True and s.get("allowedMcpServers") == []
       and s.get("disableClaudeAiConnectors") is True and "HTTPS_PROXY" not in s.get("env", {})
       and "Agent(web-fetch)" in p.get("deny", []) and "Agent(claude-code-guide)" in p.get("deny", [])
-      and s.get("env", {}).get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1")
+      and s.get("env", {}).get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1"
+      and "**/CLAUDE.local.md" in excludes
+      and "/home/so_agent/CLAUDE.md" in excludes
+      and "/home/so_agent/agent_workspace/.claude/CLAUDE.md" in excludes)
 sys.exit(0 if ok else 1)
 PY
-then ok "managed settings: WebSearch, WebFetch and the web-capable helpers denied, bypass mode off, no hooks, MCP servers or connectors of the agents' own, auto memory off"
-else fail "managed settings lack a shared restriction (web tools or helpers, bypass mode, hooks, MCP servers, connectors, auto memory) or set a proxy"
+then ok "managed settings: WebSearch, WebFetch and the web-capable helpers denied, bypass mode off, no hooks, MCP servers or connectors of the agents' own, auto memory off, claudeMdExcludes set"
+else fail "managed settings lack a shared restriction (web tools or helpers, bypass mode, hooks, MCP servers, connectors, auto memory, claudeMdExcludes) or set a proxy"
 fi
 # The managed instructions both agents read first (2026-12-02)
 claude_md_str=/etc/claude-code/CLAUDE.md
@@ -643,6 +712,39 @@ PY
 then ok "user settings: the planner has no shell and uses 3129; the coder uses 3131"
 else fail "user settings: the planner's shell is not denied, or a proxy is not the account's own"
 fi
+# Instruction files outside review (2026-12-09, audit M10-05): home and .claude root-owned only; clone has no untracked instruction files
+instr_bad_int=0
+for dir_str in /home/so_agent /home/so_agent/.claude; do
+    for name_str in CLAUDE.md CLAUDE.local.md AGENTS.md; do
+        path_str="$dir_str/$name_str"
+        if [ -e "$path_str" ] || [ -L "$path_str" ]; then
+            owner_str="$(stat -c %U "$path_str" 2>/dev/null || echo unknown)"
+            if [ "$owner_str" != "root" ]; then
+                fail "instruction file outside review not owned by root: $path_str (owner $owner_str)"
+                instr_bad_int=$((instr_bad_int + 1))
+            fi
+        fi
+    done
+done
+[ "$instr_bad_int" -eq 0 ] && ok "no non-root instruction files in /home/so_agent or /home/so_agent/.claude"
+clone_instr_bad_int=0
+while IFS= read -r -d '' rel_path_str; do
+    base_str="${rel_path_str##*/}"
+    case "$base_str" in
+        CLAUDE.md|CLAUDE.local.md|AGENTS.md)
+            fail "untracked instruction file in agent clone: $rel_path_str"
+            clone_instr_bad_int=$((clone_instr_bad_int + 1))
+            continue
+            ;;
+    esac
+    case "$rel_path_str" in
+        .claude/rules/*|.claude/agents/*|.claude/commands/*|.claude/skills/*|.claude/output-styles/*)
+            fail "untracked instruction file in agent clone: $rel_path_str"
+            clone_instr_bad_int=$((clone_instr_bad_int + 1))
+            ;;
+    esac
+done < <(as_user so_agent git -C "$AGENT_WS" ls-files --others -z 2>/dev/null || true)
+[ "$clone_instr_bad_int" -eq 0 ] && ok "no untracked instruction files in $AGENT_WS"
 
 section "Raw share (vm/so_raw.sh, 2026-11-30)"
 # nicodesktop's raw zone, mounted read-only on demand at the quarantine's store01_rawzone; never at boot
