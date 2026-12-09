@@ -2357,6 +2357,8 @@ def test_vm_tools():
     backup_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "so-backup.sh").read_text(encoding="utf-8")
     assert "RESTIC_PASSWORD_FILE" in backup_str and "--password" not in backup_str
     assert "--records" in backup_str and "restore_tests.log" in backup_str
+    assert "files live but none in the latest snapshot" in backup_str and "0 files (empty)" in backup_str
+    assert "record path has no files in latest snapshot" not in backup_str
     record_list = [line for line in Path(WORKSPACE_PATH_STR, "vm", "backup", "records.txt").read_text(encoding="utf-8").splitlines()
                    if line.strip() and not line.startswith("#")]
     assert record_list and all(line.startswith("/") for line in record_list)
