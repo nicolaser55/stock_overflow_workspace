@@ -53,6 +53,7 @@ Suite (fast set marked F):
     test_runner_lookahead.py      F  automatic look-ahead check (truncation, perturbation, leaks)
     test_runner_intraday.py       F  intraday decision times (R4c): mapping, fills, replay, refusals, baselines, cuts
     test_runner_holdout.py        F  holdout evaluation through the runner
+    test_build_pipeline_data.py   F  pipeline data builder (steps 01-06, rebuild check)
     test_refresh_development_view.py F  development-view refresh (cut, redact, slide, scan)
     test_runner_minute.py            minute mode (rows, shuffle check, models, fill, look-ahead, shared fits)
     test_experiments.py              every experiment design on the runner, view histories, look-ahead
@@ -63,7 +64,7 @@ SUITE_LIST = ["test_pipeline_shared.py", "test_daily_shared.py", "test_vix_featu
               "test_point_in_time.py", "test_rolling_retrain.py", "test_trial_log_append.py", "test_tools.py", "test_grades.py",
               "test_execute_notebook.py", "test_runner.py", "test_runner_engines.py", "test_total_return.py", "test_runner_candidates.py",
               "test_runner_verdict.py", "test_runner_guard.py", "test_runner_judge.py", "test_runner_protocol.py", "test_runner_lookahead.py", "test_runner_intraday.py", "test_runner_holdout.py",
-              "test_refresh_development_view.py", "test_runner_minute.py", "test_experiments.py"]
+              "test_build_pipeline_data.py", "test_refresh_development_view.py", "test_runner_minute.py", "test_experiments.py"]
 SLOW_SUITE_SET = {"test_runner_minute.py", "test_experiments.py"}
 FAST_SUITE_LIST = [suite_str for suite_str in SUITE_LIST if suite_str not in SLOW_SUITE_SET]
 # DEFINE THE TESTS FOLDER

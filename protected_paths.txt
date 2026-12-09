@@ -75,6 +75,7 @@ so/runner/**
 # Scripts that touch the holdout, the view, runs, the queue or the agent account
 scripts/holdout_evaluate.py
 scripts/holdout_window.py
+scripts/build_pipeline_data.py
 scripts/refresh_development_view.py
 scripts/run_development.py
 scripts/append_results_log.py
@@ -90,6 +91,7 @@ tests/run_all_tests.py
 tests/temporary_data_root.py
 tests/test_holdout.py
 tests/test_point_in_time.py
+tests/test_build_pipeline_data.py
 tests/test_refresh_development_view.py
 tests/test_trial_log_append.py
 tests/test_runner*.py

@@ -54,15 +54,17 @@ holdout). The scanned tail is twice that window.
 WORKSPACE_PATH_STR = str(Path(__file__).resolve().parents[1])
 # THE ONLY REGISTRY FILE THIS SCRIPT MAY COMMIT
 REGISTRY_COMMIT_PATH_STR = os.path.normcase(os.path.abspath(os.path.join(WORKSPACE_PATH_STR, "records", "holdout_windows.csv")))
-# THE PIPELINE NOTEBOOKS, IN ORDER (STEP 07 IS NOT PART OF THE REFRESH)
-PIPELINE_NOTEBOOK_LIST = [
-    "pipeline/step00_data_quality_check.ipynb",
-    "pipeline/step01_PA_ohlcv_data_collection.ipynb",
-    "pipeline/step02_TSIND_data_collection.ipynb",
-    "pipeline/step03_TSSEG_data_collection.ipynb",
-    "pipeline/step04_TSCTX_data_collection.ipynb",
-    "pipeline/step05_TSBAR_data_collection.ipynb",
-    "pipeline/step06_TSDAY_data_collection.ipynb",
+# THE BUILDER SOURCE FILES RECORDED IN view_manifest.json (AUDIT M5-02)
+BUILDER_PROVENANCE_FILE_LIST = [
+    "scripts/build_pipeline_data.py",
+    "so/core/raw_data.py",
+    "so/core/trade_execution.py",
+    "so/features/daily_features.py",
+    "so/features/snapshot_features.py",
+    "so/features/tf_ohlcv_tools.py",
+    "so/features/context_features.py",
+    "so/features/barrier_labels.py",
+    "so/features/ohlcv_data_utils.py",
 ]
 # THE FOLDERS THE RESEARCH CODE READS (NEVER STAGING, BACKUPS, STEP 00, OR STORE04)
 VIEW_PATH_NAME_LIST = [
@@ -848,39 +850,45 @@ def delete_view_stamp(view_root_str_in):
     if os.path.isfile(view_path_str):
         os.remove(view_path_str)
 
-# FUNCTION: COPY AND RUN THE PIPELINE NOTEBOOKS ON THE QUARANTINE
-def run_pipeline_notebooks(quarantine_root_str_in, run_ts_str_in, execute_func_in=None, log_file_in=None):
+# FUNCTION: COMMAND AND CHILD ENVIRONMENT FOR THE PIPELINE DATA BUILDER
+def get_pipeline_command_tuple(quarantine_root_str_in):
     """
-    Copies pipeline/step00..step06 to <quarantine>/pipeline_runs/<timestamp>/ and executes those copies with
-    SO_DATA_PATH set to the quarantine. The notebooks in the repo are not opened for writing.
+    Returns the subprocess command and environment for scripts/build_pipeline_data.py --run against the quarantine.
 
     Args:
         quarantine_root_str_in (str): Quarantine root
-        run_ts_str_in (str): Run timestamp used as the folder name
-        execute_func_in (callable | None): Injected executor (None = scripts/execute_notebook.py)
+
+    Returns:
+        tuple[list[str], dict]: (command list, child environment dict with both roots set to the quarantine)
+    """
+    # BOTH SO_DATA_PATH AND SO_QUARANTINE_PATH MUST NAME THE QUARANTINE ROOT
+    quarantine_abs_str = os.path.abspath(quarantine_root_str_in)
+    builder_script_str = os.path.join(WORKSPACE_PATH_STR, "scripts", "build_pipeline_data.py")
+    command_list = [sys.executable, builder_script_str, "--run"]
+    child_env_dict = {**os.environ, "SO_DATA_PATH": quarantine_abs_str, "SO_QUARANTINE_PATH": quarantine_abs_str}
+    return command_list, child_env_dict
+
+# FUNCTION: RUN THE PIPELINE DATA BUILDER ON THE QUARANTINE
+def run_pipeline_build_step(quarantine_root_str_in, execute_func_in=None, log_file_in=None):
+    """
+    Runs scripts/build_pipeline_data.py --run against the quarantine root, or calls an injected test executor.
+
+    Args:
+        quarantine_root_str_in (str): Quarantine root
+        execute_func_in (callable | None): Injected executor(command_list, env_dict) for tests
         log_file_in: Refresh log
 
     Returns:
-        str: Folder of the copies
+        list[str]: Command that was executed
     """
-    # THE COPIES LIVE UNDER THE QUARANTINE, NEVER IN THE REPO
-    run_folder_str = os.path.join(os.path.abspath(quarantine_root_str_in), "pipeline_runs", run_ts_str_in)
-    os.makedirs(run_folder_str, exist_ok=True)
-    python_str = sys.executable
-    execute_script_str = os.path.join(WORKSPACE_PATH_STR, "scripts", "execute_notebook.py")
-    for notebook_str in PIPELINE_NOTEBOOK_LIST:
-        source_str = os.path.join(WORKSPACE_PATH_STR, notebook_str.replace("/", os.sep))
-        dest_str = os.path.join(run_folder_str, os.path.basename(source_str))
-        shutil.copy2(source_str, dest_str)
-        write_log_line(log_file_in, f"pipeline copy {notebook_str} -> {dest_str}")
-        if execute_func_in is not None:
-            execute_func_in(dest_str)
-            continue
-        # THE CHILD SEES THE QUARANTINE AS SO_DATA_PATH; THE PARENT KEEPS THE VIEW
-        child_env_dict = {**os.environ, "SO_DATA_PATH": os.path.abspath(quarantine_root_str_in)}
-        write_log_line(log_file_in, f"pipeline execute {dest_str}")
-        subprocess.run([python_str, execute_script_str, dest_str], env=child_env_dict, check=True)
-    return run_folder_str
+    # BUILD THE COMMAND AND ENVIRONMENT, THEN EXECUTE
+    command_list, child_env_dict = get_pipeline_command_tuple(quarantine_root_str_in)
+    write_log_line(log_file_in, f"pipeline execute {' '.join(command_list)}")
+    if execute_func_in is not None:
+        execute_func_in(command_list, child_env_dict)
+    else:
+        subprocess.run(command_list, env=child_env_dict, check=True)
+    return command_list
 
 # FUNCTION: COMMIT A SLID HOLDOUT REGISTRY
 def commit_slid_holdout_window_bool(registry_path_str_in, start_date_in, end_date_in, log_file_in=None):
@@ -1267,10 +1275,47 @@ def build_development_view_list(view_root_str_in, quarantine_root_str_in, start_
     write_log_line(log_file_in, f"view files written {len(wanted_set)} (copied {copy_count}, skipped {skip_count})")
     return record_list
 
+# FUNCTION: CURRENT WORKSPACE GIT COMMIT HASH
+def get_workspace_commit_str():
+    """
+    Returns git rev-parse HEAD of the workspace, or "unknown" when git cannot be read.
+
+    Args:
+        None
+
+    Returns:
+        str: Commit hash or "unknown"
+    """
+    # READ HEAD FROM THE WORKSPACE REPO
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=WORKSPACE_PATH_STR, text=True).strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+# FUNCTION: LF-NORMALIZED SHA256 DIGESTS OF THE PIPELINE BUILDER SOURCE FILES
+def get_builder_sha256_dict():
+    """
+    Computes the LF-normalized SHA-256 hex digest of each file in BUILDER_PROVENANCE_FILE_LIST.
+
+    Args:
+        None
+
+    Returns:
+        dict: repo-relative path -> hex digest
+    """
+    # NORMALIZE LINE ENDINGS TO LF SO WINDOWS AND LINUX HASH IDENTICALLY
+    sha_dict = {}
+    for rel_str in BUILDER_PROVENANCE_FILE_LIST:
+        file_path_str = os.path.join(WORKSPACE_PATH_STR, *rel_str.split("/"))
+        raw_bytes = Path(file_path_str).read_bytes()
+        norm_bytes = raw_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        sha_dict[rel_str] = hashlib.sha256(norm_bytes).hexdigest()
+    return sha_dict
+
 # FUNCTION: WRITE THE MANIFEST
 def write_manifest_file(view_root_str_in, start_date_in, record_list_in):
     """
-    Writes view_manifest.json (window_start plus the file records).
+    Writes view_manifest.json (window_start, workspace_commit, builder_sha256_dict and the file records).
 
     Args:
         view_root_str_in (str): View root
@@ -1280,9 +1325,14 @@ def write_manifest_file(view_root_str_in, start_date_in, record_list_in):
     Returns:
         str: Manifest path
     """
-    # WINDOW START IS STORED SO THE NEXT RUN CAN SKIP CUTS AND REDACTIONS
+    # WINDOW START IS STORED SO THE NEXT RUN CAN SKIP CUTS AND REDACTIONS; PROVENANCE RECORDS THE BUILDER CODE
     manifest_path_str = os.path.join(os.path.abspath(view_root_str_in), "view_manifest.json")
-    payload_dict = {"window_start": str(pd.Timestamp(start_date_in).date()), "file_list": list(record_list_in)}
+    payload_dict = {
+        "window_start": str(pd.Timestamp(start_date_in).date()),
+        "workspace_commit": get_workspace_commit_str(),
+        "builder_sha256_dict": get_builder_sha256_dict(),
+        "file_list": list(record_list_in),
+    }
     with open(manifest_path_str, "w", encoding="utf-8", newline="\n") as manifest_file:
         json.dump(payload_dict, manifest_file, indent=2)
         manifest_file.write("\n")
@@ -1440,8 +1490,8 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
     Rebuilds the development view. Nicolas only. Both SO_DATA_PATH and SO_QUARANTINE_PATH must be set.
 
     Args:
-        run_pipeline_bool_in (bool): Execute pipeline steps 00-06 on copies under the quarantine
-        execute_func_in (callable | None): Injected notebook executor for tests
+        run_pipeline_bool_in (bool): Execute scripts/build_pipeline_data.py --run on the quarantine
+        execute_func_in (callable | None): Injected pipeline executor(command_list, env_dict) for tests
         plan_bool_in (bool): Print per-folder counts and bytes; no writes, no VIEW.json, no registry change
 
     Returns:
@@ -1488,9 +1538,9 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         # DELETE THE STAMP FIRST SO A HALF-BUILT VIEW CAN NEVER BE USED
         delete_view_stamp(view_root_str)
         write_log_line(log_file, "deleted VIEW.json")
-        # OPTIONAL PIPELINE ON COPIES, WITH SO_DATA_PATH POINTED AT THE QUARANTINE IN THE CHILD
+        # OPTIONAL PIPELINE BUILD ON THE QUARANTINE
         if run_pipeline_bool_in:
-            run_pipeline_notebooks(quarantine_root_str, run_ts_str, execute_func_in=execute_func_in, log_file_in=log_file)
+            run_pipeline_build_step(quarantine_root_str, execute_func_in=execute_func_in, log_file_in=log_file)
         # LATEST QUARANTINE SESSION: RAW SPY MUST EQUAL STEP06
         raw_path_str = paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR")
         tsday_path_str = paths.get_quarantine_named_path_str("LOCAL_TSDAY_DATA_FILE_PATH_STR") + "TSDAY_data.csv"
@@ -1534,7 +1584,7 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
 if __name__ == "__main__":
     # PARSE THE OPTIONAL PIPELINE AND PLAN FLAGS
     parser = argparse.ArgumentParser(description="Rebuild the development view from the quarantine (Nicolas only).")
-    parser.add_argument("--run-pipeline", action="store_true", help="Execute pipeline steps 00-06 on copies under the quarantine")
+    parser.add_argument("--run-pipeline", action="store_true", help="Execute scripts/build_pipeline_data.py --run on the quarantine")
     parser.add_argument("--plan", action="store_true", help="Print per-folder counts and bytes; no writes")
     arg_dict = parser.parse_args()
     try:

@@ -677,7 +677,7 @@ def test_holdout_flag_scan():
         None
     """
     # SCAN SOURCE FILES OUTSIDE THE ALLOWED PLACES
-    allowed_file_set = {"scripts/holdout_evaluate.py", "so/core/holdout.py"}
+    allowed_file_set = {"scripts/holdout_evaluate.py", "scripts/build_pipeline_data.py", "so/core/holdout.py"}
     needle_str = "enforce_holdout_bool_in=False"
     offender_list = []
     for root_str, dir_list, file_list in os.walk(WORKSPACE_PATH_STR):
@@ -698,7 +698,7 @@ def test_holdout_flag_scan():
     # THE DESIGN-CODE GUARD (WHICH CLOSES IT) AND THE DOCUMENTS THAT FORBID IT (THE WINDOWS AGENT ACCESS CHECK, WHICH
     # REQUIRED IT UNSET, WAS REMOVED 2026-12-01)
     quarantine_allowed_set = {"so/paths.py", "so/core/holdout.py", "so/runner/run.py", "scripts/holdout_evaluate.py",
-                              "scripts/refresh_development_view.py", "so/runner/guard.py", "README.md",
+                              "scripts/build_pipeline_data.py", "scripts/refresh_development_view.py", "so/runner/guard.py", "README.md",
                               ".cursor/rules/research-integrity.mdc"}
     quarantine_offender_list = []
     for root_str, dir_list, file_list in os.walk(WORKSPACE_PATH_STR):

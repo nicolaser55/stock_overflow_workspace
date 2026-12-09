@@ -661,34 +661,37 @@ def test_planted_file_fails_scan(tree_dict_in):
     assert os.path.isfile(planted_str)
     passed("planted window file fails the scan and leaves VIEW.json absent")
 
-# FUNCTION: TEST THAT --run-pipeline COPIES NOTEBOOKS AND DOES NOT TOUCH THE REPO
-def test_run_pipeline_copies_notebooks():
+# FUNCTION: TEST THAT --run-pipeline USES THE BUILDER SCRIPT AND DOES NOT WRITE pipeline_runs
+def test_run_pipeline_command_and_env():
     """
-    --run-pipeline writes copies under the quarantine pipeline_runs folder and executes those copies, not the repo
-    notebooks.
+    --run-pipeline invokes scripts/build_pipeline_data.py --run with SO_DATA_PATH and SO_QUARANTINE_PATH both set
+    to the quarantine root, and writes nothing to pipeline_runs/.
 
     Returns:
         None
     """
-    # INJECT AN EXECUTOR THAT RECORDS THE PATHS IT WAS GIVEN
-    executed_list = []
-    repo_mtime_dict = {}
-    for notebook_str in ["pipeline/step00_data_quality_check.ipynb", "pipeline/step06_TSDAY_data_collection.ipynb"]:
-        repo_path_str = os.path.join(WORKSPACE_PATH_STR, notebook_str.replace("/", os.sep))
-        repo_mtime_dict[notebook_str] = os.stat(repo_path_str).st_mtime_ns
+    # INJECT AN EXECUTOR THAT RECORDS THE COMMAND AND CHILD ENVIRONMENT
+    recorded_list = []
 
-    def execute_copy(path_str_in):
-        executed_list.append(path_str_in)
-        assert "pipeline_runs" in path_str_in.replace("\\", "/")
-        assert os.path.abspath(path_str_in).startswith(os.path.abspath(TEMP_QUARANTINE_STR))
+    def execute_builder(command_list_in, env_dict_in):
+        recorded_list.append((list(command_list_in), dict(env_dict_in)))
 
-    run_refresh_development_view_dict(run_pipeline_bool_in=True, execute_func_in=execute_copy)
-    assert len(executed_list) == 7
-    assert all("pipeline_runs" in path_str.replace("\\", "/") for path_str in executed_list)
-    for notebook_str, mtime_ns in repo_mtime_dict.items():
-        repo_path_str = os.path.join(WORKSPACE_PATH_STR, notebook_str.replace("/", os.sep))
-        assert os.stat(repo_path_str).st_mtime_ns == mtime_ns
-    passed("run-pipeline executes copies under the quarantine and does not modify repo notebooks")
+    run_refresh_development_view_dict(run_pipeline_bool_in=True, execute_func_in=execute_builder)
+    assert len(recorded_list) == 1
+    command_list, child_env_dict = recorded_list[0]
+    expected_script_str = os.path.join(WORKSPACE_PATH_STR, "scripts", "build_pipeline_data.py")
+    assert command_list == [sys.executable, expected_script_str, "--run"], command_list
+    quarantine_abs_str = os.path.abspath(TEMP_QUARANTINE_STR)
+    assert os.path.abspath(child_env_dict["SO_DATA_PATH"]) == quarantine_abs_str
+    assert os.path.abspath(child_env_dict["SO_QUARANTINE_PATH"]) == quarantine_abs_str
+    assert not os.path.exists(os.path.join(TEMP_QUARANTINE_STR, "pipeline_runs"))
+    # CHECK PROVENANCE FIELDS IN view_manifest.json
+    with open(os.path.join(TEMP_VIEW_STR, "view_manifest.json"), encoding="utf-8") as manifest_file:
+        manifest_dict = json.load(manifest_file)
+    assert manifest_dict.get("workspace_commit")
+    assert "scripts/build_pipeline_data.py" in manifest_dict.get("builder_sha256_dict", {})
+    assert len(manifest_dict["builder_sha256_dict"]) == 9
+    passed("run-pipeline invokes build_pipeline_data.py --run with quarantine roots and writes manifest provenance")
 
 # FUNCTION: LINEAR TSBAR EXIT PLACEMENT (THE PRE-SCALE RULE)
 def get_linear_tsbar_exit_on_or_after_bool(cell_str_in, entry_value_in, bar_timestamp_list_in, first_holdout_ts_in):
@@ -964,7 +967,7 @@ if __name__ == "__main__":
         tree_dict = test_first_view_cut_and_redact()
         test_plan_does_not_write(tree_dict)
         test_second_run_copies_nothing(tree_dict)
-        test_run_pipeline_copies_notebooks()
+        test_run_pipeline_command_and_env()
         slid_tree_dict = test_slide_moves_sessions_and_fills_labels(tree_dict)
         test_planted_file_fails_scan(slid_tree_dict)
         test_refresh_timing_and_projection()
