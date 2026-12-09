@@ -390,14 +390,38 @@ def get_closure_start_list(glob_list_in, workspace_path_in=WORKSPACE_PATH):
 # FUNCTION: FROZEN HELPER FILES CONTENT-LOCKED BY REGISTERED VERSIONS
 def get_frozen_helper_file_set(workspace_path_in=WORKSPACE_PATH):
     """
+    Collect unprotected so/ helper files whose hash matches a registered version in
+    records/legacy/registered_versions.csv (content-locked by test_frozen_helpers).
+
     Args:
         workspace_path_in (Path): Workspace root
 
     Returns:
         set[str]: Repo-relative paths of frozen helper files
     """
-    # POPULATED BY ITEM 2
-    return set()
+    # IMPORT INSIDE THE FUNCTION: CI'S protected-paths JOB RUNS THIS SCRIPT WITHOUT THE WORKSPACE INSTALLED
+    workspace_path = Path(workspace_path_in)
+    if str(WORKSPACE_PATH) not in sys.path:
+        sys.path.insert(0, str(WORKSPACE_PATH))
+    from so.runner import preregistration
+    registered_path_str = str(workspace_path / "records" / "legacy" / "registered_versions.csv")
+    frozen_set = set()
+    for config_path in sorted((workspace_path / "experiments").glob("exp*/config.py")):
+        config_text_str = config_path.read_text(encoding="utf-8")
+        name_match = re.search(r'^EXPERIMENT_NAME = "([^"]+)"', config_text_str, re.M)
+        version_match = re.search(r'^PROTOCOL_VERSION = "([^"]+)"', config_text_str, re.M)
+        design_path = config_path.parent / "design.py"
+        if not (name_match and version_match) or not design_path.is_file():
+            continue
+        _version_dict, helper_dict = preregistration.get_registered_version_tuple(
+            registered_path_str, name_match.group(1))
+        registered_set = helper_dict.get(version_match.group(1), set())
+        if not registered_set:
+            continue
+        current_dict = preregistration.get_design_helper_dict(str(design_path), str(workspace_path))
+        if current_dict["helper_hash"] in registered_set:
+            frozen_set.update(current_dict["helper_file_list"])
+    return frozen_set
 
 
 # FUNCTION: CLOSURE WALK FROM EVERY PROTECTED ENTRY POINT
