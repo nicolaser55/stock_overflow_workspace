@@ -556,13 +556,16 @@ def test_evaluate_script_runner_only():
     # A DESIGN WITHOUT get_candidate_design STOPS BEFORE ANY DATA IS LOADED
     import subprocess
     script_path_str = os.path.join(WORKSPACE_PATH_STR, "scripts", "holdout_evaluate.py")
-    design_folder_str = tempfile.mkdtemp(prefix="replay_design_", dir=TEMP_ROOT_STR)
-    with open(os.path.join(design_folder_str, "design.py"), "w", encoding="utf-8") as file_obj:
-        file_obj.write("EXPERIMENT_NAME = 'replay_design'\n")
-    result = subprocess.run([sys.executable, script_path_str, "--design", design_folder_str, "--token-file",
-                             os.path.join(design_folder_str, "missing_token.txt")], capture_output=True, text=True,
-                            encoding="utf-8", errors="replace")
-    assert result.returncode != 0 and "has no get_candidate_design" in result.stderr, result.stderr
+    design_folder_str = tempfile.mkdtemp(prefix="so_holdout_script_")
+    try:
+        with open(os.path.join(design_folder_str, "design.py"), "w", encoding="utf-8") as file_obj:
+            file_obj.write("EXPERIMENT_NAME = 'replay_design'\n")
+        result = subprocess.run([sys.executable, script_path_str, "--design", design_folder_str, "--token-file",
+                                 os.path.join(design_folder_str, "missing_token.txt")], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
+        assert result.returncode != 0 and "has no get_candidate_design" in result.stderr, result.stderr
+    finally:
+        shutil.rmtree(design_folder_str, ignore_errors=True)
     script_text = open(script_path_str, encoding="utf-8").read()
     assert "run_holdout_dict(" in script_text and "run_holdout_evaluation" not in script_text
     assert "get_holdout_label_line_str(result_dict[\"holdout_label_dict\"])" in script_text
