@@ -2668,6 +2668,39 @@ def test_write_json_atomic():
     passed("write_json_atomic flushes/fsyncs, round-trips content, and leaves no .tmp file")
 
 
+# FUNCTION: ATOMIC CSV CACHE WRITES AND CORRUPT-FILE REGENERATION IN MODE I (M5-08)
+def test_atomic_csv_cache_write():
+    """
+    write_csv_file_to_path writes through <path>.tmp and os.replace, leaves no .tmp file, keeps valid files in mode I,
+    and regenerates an unparseable file in mode I.
+
+    Returns:
+        None
+    """
+    # TEMPORARY FOLDER WITH VALID AND CORRUPT CSV FILES
+    import pandas as pd
+    from so.core.local_file_management import write_csv_file_to_path
+    temp_dir_str = tempfile.mkdtemp(prefix="so_csv_atomic_")
+    csv_path_str = os.path.join(temp_dir_str, "cache.csv")
+    first_pdf = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+    second_pdf = pd.DataFrame({"a": [9], "b": [8]})
+    write_csv_file_to_path(first_pdf, csv_path_str, access_mode_in="I", alert_in=False)
+    assert not os.path.exists(f"{csv_path_str}.tmp")
+    assert list(pd.read_csv(csv_path_str)["a"]) == [1, 2]
+    # MODE I KEEPS A VALID EXISTING FILE
+    write_csv_file_to_path(second_pdf, csv_path_str, access_mode_in="I", alert_in=False)
+    assert list(pd.read_csv(csv_path_str)["a"]) == [1, 2]
+    # MODE I REGENERATES AN UNPARSEABLE FILE (EMPTY OR INVALID UTF-8)
+    Path(csv_path_str).write_bytes(b"")
+    write_csv_file_to_path(second_pdf, csv_path_str, access_mode_in="I", alert_in=False)
+    assert not os.path.exists(f"{csv_path_str}.tmp")
+    assert list(pd.read_csv(csv_path_str)["a"]) == [9]
+    Path(csv_path_str).write_bytes(b"\xff\xfe\x00\x00")
+    write_csv_file_to_path(first_pdf, csv_path_str, access_mode_in="I", alert_in=False)
+    assert list(pd.read_csv(csv_path_str)["a"]) == [1, 2]
+    passed("write_csv_file_to_path writes atomically via .tmp and regenerates unparseable files in mode I")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2706,4 +2739,5 @@ if __name__ == "__main__":
     test_append_results_log_phase_guard()
     test_queue_post_run_error_and_manifest_resume()
     test_write_json_atomic()
+    test_atomic_csv_cache_write()
     print("\nAll tool tests passed ✅")
