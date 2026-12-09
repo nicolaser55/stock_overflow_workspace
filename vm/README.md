@@ -2,7 +2,8 @@
 
 Step 3 of `claude/DESIGN_2026-11-18_linux_vm.md` (project docs), with the decisions of 2026-11-19. Every file here is
 protected (`protected_paths.txt`: `vm/**`) and kept with LF line endings (`vm/.gitattributes`). Nothing here is part of
-the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under `so/` and `scripts/` only).
+the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under `so/` and `scripts/`,
+`records/legacy/*.csv`, and the three lock files only).
 
 | File | Installed as | Purpose |
 |---|---|---|
@@ -12,7 +13,7 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `set_data_permissions.sh` | (run from a clone) | After a data copy (step 4, and the store04 copy at the switch): applies `data_acl.conf` to every item, checks it, tries the accounts' access |
 | `check_data_permissions.py` | (run from a clone) | Owner, group, mode bits and ACL of every item under the data folders against `data_acl.conf` (metadata only) |
 | `data_manifest.py` | (run from a clone, Windows and VM) | SHA-256 manifests of the data trees (`scan`, `make`, `compare`), standard library only |
-| `check_hashes.py` | (run from a clone, Windows and VM) | Step 5: judge hash, design folder and helper hashes against the trial log and `registered_versions.csv`, reset marker; same output on both systems |
+| `check_hashes.py` | (run from a clone, Windows and VM) | Step 5: judge hash (`--expect-judge` is required: the first 8 characters the deploy printed; M3-02, 2026-12-09), design folder and helper hashes against the trial log and `registered_versions.csv`, reset marker; same output on both systems |
 | `versions.env` | | Pinned versions and hashes: uv, CPython 3.12.0, Claude Code (2.1.331 since 2026-12-02), the agent's git identity |
 | `nftables/so_egress.nft` | `/etc/nftables.d/so_egress.nft` | Outbound rules per account (table `inet so_egress`); reload, never restart |
 | `ssh/00-so-hardening.conf`, `ssh/99-so-agent.conf` | `/etc/ssh/sshd_config.d/` | Key-only sshd for nico, so_agent and so_host; so_agent may only forward to the VM's loopback (Cursor Remote-SSH) |
@@ -21,17 +22,17 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `apparmor/tinyproxy.local` | `/etc/apparmor.d/local/tinyproxy` | Lets Ubuntu's AppArmor profile for tinyproxy read the two proxies' config and allow-list files |
 | `postfix/main.cf` | `/etc/postfix/main.cf` | Local mail relay: loopback only, one recipient, relays to Gmail with the mailbot login |
 | `so_git_helper.py`, `sudoers/so-git-helper` | `/usr/local/lib/so/so-git-helper`, `/etc/sudoers.d/` | The agent's only way to GitHub: `so-git fetch-main`, `so-git push agent/<name>`, `so-git pr agent/<name> "<title>"` |
-| `claude/managed-settings.json` | `/etc/claude-code/managed-settings.json` | What both agents' Claude Code share (one file per machine): no web tools and no web-capable helpers (`web-fetch`, `claude-code-guide`), no connectors or MCP servers, no bypass mode, the allowed models, no updates, no auto memory, no `CLAUDE.local.md` |
+| `claude/managed-settings.json` | `/etc/claude-code/managed-settings.json` | What both agents' Claude Code share (one file per machine): no web tools and no web-capable helpers (`web-fetch`, `claude-code-guide`), no connectors or MCP servers, no bypass mode, the allowed models, no updates, no auto memory, `claudeMdExcludes` for `**/CLAUDE.local.md`, `/home/so_agent/CLAUDE.md`, and `/home/so_agent/agent_workspace/.claude/CLAUDE.md` (M10-05, 2026-12-09) |
 | `claude/managed-CLAUDE.md` | `/etc/claude-code/CLAUDE.md` | The rules both agents read first (2026-12-02): kill switch, a refusal is a boundary (no workaround, no suggested command), no broker or money, no result numbers, no private notes |
 | `claude/planner-CLAUDE.md`, `claude/agent-CLAUDE.md` (and `docs/agents/FILE_FORMATS.md`) | `/home/so_planner/.claude/CLAUDE.md` with `FILE_FORMATS.md` next to it, `/home/so_agent/.claude/CLAUDE.md` (root-owned) | The planner's rules (it cannot read the repository) and the file formats it imports; the coder's is a placeholder (its rules are in its clone: `CLAUDE.md`, `AGENTS.md`). The folders `rules`, `agents`, `skills`, `commands`, `output-styles` in both `.claude` folders are root-owned and empty, so no instructions are added outside review |
 | `claude/planner-settings.json`, `claude/agent-settings.json` | `/home/so_planner/.claude/settings.json`, `/home/so_agent/.claude/settings.json` (root-owned) | Each agent's own rules (2026-12-02, roadmap R5): the planner reads the brief, plans, grades, `state.json` and `control/`, writes only `plans/`, has no shell, Opus 5.5, proxy 3129; the coder runs commands and edits without asking (the VM's accounts and egress rules are its limits), Sonnet 5.5, proxy 3131 |
 | `dbus/so-no-resolve.conf`, `systemd/dropins/*` | `/etc/dbus-1/system.d/`, unit drop-ins | No name lookups and no tailscaled socket for the service accounts |
 | `systemd/so-queue-runner.service` | `/etc/systemd/system/` | The judge on the VM: **enabled since the switch of 2026-11-29**; `setup_vm.sh` keeps its enabled state |
-| `so_deploy.py` | (run from nico's clone) | Deploy main to the judge (port of `scripts/deploy_runner.ps1`): STOP set and no job running required, mirror and runner clone to the expected commit, judge hash before and after (typed confirmation when it changes), `refs/deployed`, service restart; STOP stays set |
+| `so_deploy.py` | (run from nico's clone) | Deploy main to the judge (port of `scripts/deploy_runner.ps1`): STOP set and no job running required, mirror and runner clone to the expected commit, judge hash before and after with changed, added and removed judge files (typed confirmation when the hash changes), `refs/deployed`, service restart, `install state:` block (whether `setup_vm.sh` or `install_backup.sh` must rerun), and safe `KeyboardInterrupt` handling (before step 4 nothing changed; before `update-ref` HEAD moves back; after `update-ref` rerun the same command); STOP stays set |
 | `so_queue.py` | (run from nico's clone) | Queue one run at the deployed commit (port of `scripts/nico_queue.ps1`): HEAD = origin/main = `refs/deployed` = the runner clone's HEAD, the readiness check with the trial log **run as so_runner in the runner clone with a clean environment** (sudo asks for nico's password; audit M10-03, 2026-12-08), typed experiment name, `run_queue.py add` |
 | `so_brief.py` | (run from nico's clone) | The planner's numbers-free brief (2026-12-02, roadmap R5): builds `IDEAS.md` (the idea list without its nicolas-only blocks, in the idea-entry format), `FAMILIES.md` and `FAMILY_LEDGER.csv`, `RUNS.md` (every graded run in words), the research briefs and a README into `~/brief_stage`, with a diff, a scan for result-like text and a hash; `--apply --expect-hash` installs that build in `/home/so_planner/planner/brief/`. `PLANNER_LESSONS.md` there is Nicolas's (created once, never rewritten). No STOP needed; the judge is not touched |
 | `check_imports.py` | (run from a clone) | Every third-party module of `so/`, `experiments/` and `scripts/` imports as so_runner (found from the import statements; run by `check_vm_access.sh`) |
-| `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; the research records, the runner clone's `.git`, `/etc/so` (not the agent token), and since 2026-12-02 the planner's folder (brief, lessons, plans) and the plan inbox `/srv/so/plans` (`_evidence` until 2026-12-01). Installed by `install_backup.sh` (no judge stop); a failed night emails |
+| `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `backup/records.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; `/srv/so/data` whole since 2026-12-09 (store01-03, the development view, store04, control; M9-01), the runner clone's `.git`, `/etc/so` (not the agent token), and since 2026-12-02 the planner's folder (brief, lessons, plans) and the plan inbox `/srv/so/plans` (`_evidence` until 2026-12-01). `restore-test --records` verifies every path in `records.txt` and appends to `/var/lib/so_backup/restore_tests.log` (M12-04). Installed by `install_backup.sh` (no judge stop); a failed night emails |
 | `so_raw.sh` | `/usr/local/lib/so/so-raw`, settings in `/etc/so/smb/` | The raw share (2026-11-30; replaces the nightly quarantine push): nicodesktop's raw zone mounted read-only on demand at `/srv/so/quarantine/store01_rawzone` for the view refresh and holdout evaluation (`set-credentials`, `mount`, `check`, `umount`, `status`); the Windows side is `stock_overflow_infra/vm_share/` |
 | `needrestart/so.conf`, `apt/no-snapd.pref` | `/etc/needrestart/conf.d/`, `/etc/apt/preferences.d/` | Never auto-restart the runner; snapd and hwctl stay removed |
 
@@ -55,13 +56,19 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   --expect-commit <merge commit>` and queue with `python3 -I ~/workspace/vm/so_queue.py --experiment expNN_name --note
   "why"`, both as nico. Merging stays on Windows (`scripts/nico_merge.ps1`).
 - **The VM backup** (since 2026-11-29; nicodesktop's "SO Backup" keeps the raw zone; since 2026-11-30 the VM's own
-  part of the quarantine is saved too, without store02/store03 and the raw zone): `sudo bash vm/backup/install_backup.sh
-  --repository sftp:USER@NAS:/PATH --apply`, the printed key onto the NAS account, `sudo /usr/local/lib/so/so-backup init`,
-  `sudo systemctl start so-backup.service`, `sudo /usr/local/lib/so/so-backup restore-test`, then
-  `sudo systemctl enable --now so-backup.timer`. The password in `/etc/so/backup/password` belongs in the password manager.
+  part of the quarantine is saved too, without store02/store03 and the raw zone; since 2026-12-09 `/srv/so/data` is
+  saved whole, M9-01): `sudo bash vm/backup/install_backup.sh --repository sftp:USER@NAS:/PATH --apply`, the printed
+  key onto the NAS account, `sudo /usr/local/lib/so/so-backup init`, `sudo systemctl start so-backup.service`,
+  `sudo /usr/local/lib/so/so-backup restore-test --records` (and `restore-test [n]` for a random sample; every restore
+  test appends to `/var/lib/so_backup/restore_tests.log` without overwriting `last_result.txt`, M12-04), then
+  `sudo systemctl enable --now so-backup.timer`. Rerunning the installer reads the repository from its own file:
+  `sudo bash ~/workspace/vm/backup/install_backup.sh --repository "$(sudo cat /etc/so/backup/repository.txt)" --apply`.
+  The password in `/etc/so/backup/password` belongs in the password manager.
 - **Running `setup_vm.sh` again on so-vm** needs the judge stopped: STOP set, no job running, then
-  `sudo systemctl stop so-queue-runner.service`; the setup keeps the service enabled (until 2026-11-29 it disabled it)
-  and writes `SO_QUEUE_JOB_TIMEOUT_HOURS=48`; start the service again afterwards, then remove STOP.
+  `sudo systemctl stop so-queue-runner.service`; then run:
+  `sudo bash ~/workspace/vm/setup_vm.sh --agent-key ~/nicosls_sovm_agent.pub --mail-to "$(grep '^SO_EMAIL_TO=' /etc/so/runner.env | cut -d= -f2)" < /dev/null > ~/file.txt 2>&1`
+  (the setup keeps the service enabled, writes `SO_QUEUE_JOB_TIMEOUT_HOURS=48`, and writes `/etc/so/setup_commit.txt`
+  when the access check passes); start the service again afterwards, then remove STOP.
 - **The clock (2026-12-03).** so-vm pauses while nicodesktop sleeps. On 2026-12-03 it came back 5 h 48 min slow, and
   chrony, which Ubuntu allows to step the clock only in its first 3 updates (`makestep 1 3`), was slewing it (about 3
   days, the clock 8 % fast meanwhile); fixed by hand with `sudo chronyc makestep` (STOP set). Since then

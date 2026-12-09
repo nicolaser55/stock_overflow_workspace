@@ -2224,6 +2224,18 @@ def test_vm_tools():
         spec.loader.exec_module(module)
         return module
     so_queue, so_deploy, check_imports = load_module("so_queue"), load_module("so_deploy"), load_module("check_imports")
+    check_hashes = load_module("check_hashes")
+    # CHECK_HASHES: --expect-judge IS REQUIRED AND MUST BE 8-64 LOWERCASE HEX (M3-02, 2026-12-09)
+    hash_parser = check_hashes.get_argument_parser()
+    base_arg_list = ["--workspace", "/tmp/ws", "--data", "/tmp/data", "--out", "/tmp/out.txt"]
+    for bad_arg_list in [base_arg_list, base_arg_list + ["--expect-judge", "abc"]]:
+        try:
+            hash_parser.parse_args(bad_arg_list)
+            raise AssertionError(f"check_hashes accepted invalid args: {bad_arg_list}")
+        except SystemExit:
+            pass
+    parsed_hash_args = hash_parser.parse_args(base_arg_list + ["--expect-judge", "089b3b90"])
+    assert parsed_hash_args.expect_judge == "089b3b90"
     # THE QUEUE: ARGUMENTS AND COMMITS
     assert so_queue.get_argument_problem_str("exp16_new_idea", "first run") == ""
     assert "--experiment" in so_queue.get_argument_problem_str("16_new_idea", "first run")
@@ -2273,9 +2285,27 @@ def test_vm_tools():
     os.remove(lock_path_str)
     assert so_deploy.get_queue_problem_str(data_str) == ""
     judge_dict = so_deploy.get_judge_output_dict(["NEW_JUDGE_HASH=abc", "OLD_JUDGE_HASH=abd", "JUDGE_FILE_CHANGED=scripts/x.py",
+                                                  "JUDGE_FILE_ADDED=so/a.py", "JUDGE_FILE_ADDED=so/b.py",
+                                                  "JUDGE_FILE_REMOVED=so/old.py",
                                                   "PROTECTED_CHANGED=vm/y.sh", "PROTECTED_CHANGED=docs/z.md", "noise"])
     assert judge_dict["NEW_JUDGE_HASH"] == "abc" and judge_dict["OLD_JUDGE_HASH"] == "abd"
     assert judge_dict["judge_file_list"] == ["scripts/x.py"] and judge_dict["protected_list"] == ["vm/y.sh", "docs/z.md"]
+    assert judge_dict["judge_added_list"] == ["so/a.py", "so/b.py"] and judge_dict["judge_removed_list"] == ["so/old.py"]
+    deploy_src_str = Path(WORKSPACE_PATH_STR, "vm", "so_deploy.py").read_text(encoding="utf-8")
+    deploy_body_str = deploy_src_str.split("def deploy(", 1)[1].split('if __name__ == "__main__":', 1)[0]
+    assert "except KeyboardInterrupt:" in deploy_body_str
+    # INSTALL STATE RECORDS AND BUCKETING (M10-08 FOLLOW-UP, 2026-12-09)
+    good_rec_dict = so_deploy.get_record_dict(f"commit={'a' * 40}\ndirty=no\nutc=2026-12-09T12:00:00Z\n")
+    assert good_rec_dict == {"commit": "a" * 40, "dirty": "no", "utc": "2026-12-09T12:00:00Z"}
+    assert so_deploy.get_record_dict("commit=abcd1234\ndirty=no\n") == {}
+    assert so_deploy.get_record_dict("") == {}
+    need_dict = so_deploy.get_setup_need_dict([
+        "vm/so_deploy.py", "vm/check_vm_access.sh", "vm/backup/sources.txt",
+        "docs/agents/FILE_FORMATS.md", "vm/README.md",
+    ])
+    assert need_dict["none_list"] == ["vm/so_deploy.py", "vm/README.md"]
+    assert need_dict["backup_list"] == ["vm/backup/sources.txt"]
+    assert need_dict["setup_list"] == ["vm/check_vm_access.sh", "docs/agents/FILE_FORMATS.md"]
     # THE IMPORT SCAN: THIRD-PARTY ONLY, sklearn AND scipy SUBMODULES AS WRITTEN, THE SCIPY MODULES ALWAYS
     tree_str = tempfile.mkdtemp(prefix="so_vm_imports_")
     for rel_str, text_str in [("so/core/a.py", "import os\nimport numpy as np\nfrom so.core import b\nfrom . import c\n"),
@@ -2295,6 +2325,17 @@ def test_vm_tools():
     assert " libgomp1 " in apt_line_str + " ", apt_line_str
     assert "\nSO_QUEUE_JOB_TIMEOUT_HOURS=48\n" in setup_str
     assert "disable --quiet so-queue-runner" not in setup_str and "disable so-queue-runner" not in setup_str
+    assert "/etc/so/setup_commit.txt" in setup_str
+    assert setup_str.index('step "13. Access check"') < setup_str.index("> /etc/so/setup_commit.txt.new")
+    # ACCESS CHECK ADDITIONS (M10 CHECK 2, M10-05, M10-07, 2026-12-09)
+    access_str = Path(WORKSPACE_PATH_STR, "vm", "check_vm_access.sh").read_text(encoding="utf-8")
+    for token_str in ["ss -Hltnp", "list:$PLANNER_DIR/plans", "ls-files --others", "-H @-"]:
+        assert token_str in access_str, token_str
+    assert not any("agent_token" in line_str and '-H "Authorization' in line_str for line_str in access_str.splitlines())
+    # MANAGED SETTINGS EXCLUDES UNTRACKED/HOME INSTRUCTION FILES (M10-05, 2026-12-09)
+    managed_dict = json.loads(Path(WORKSPACE_PATH_STR, "vm", "claude", "managed-settings.json").read_text(encoding="utf-8"))
+    for exclude_str in ["**/CLAUDE.local.md", "/home/so_agent/CLAUDE.md", "/home/so_agent/agent_workspace/.claude/CLAUDE.md"]:
+        assert exclude_str in managed_dict.get("claudeMdExcludes", []), exclude_str
     # THE VM BACKUP (2026-11-29): restic PINNED WITH A HASH, THE TOKEN AND THE BACKUP'S OWN SECRETS EXCLUDED, THE TIMER NOT
     # ENABLED BY THE INSTALLER, EVERY SOURCE AN ABSOLUTE PATH
     import re
@@ -2305,11 +2346,22 @@ def test_vm_tools():
     assert "/etc/so/git" in exclude_list and "/etc/so/backup" in exclude_list
     source_list = [line for line in Path(WORKSPACE_PATH_STR, "vm", "backup", "sources.txt").read_text(encoding="utf-8").splitlines()
                    if line.strip() and not line.startswith("#")]
-    assert source_list and all(line.startswith("/") for line in source_list) and "/srv/so/data/store04_experiments" in source_list
+    assert source_list and all(line.startswith("/") for line in source_list) and "/srv/so/data" in source_list
+    for idx_a, src_a in enumerate(source_list):
+        for idx_b, src_b in enumerate(source_list):
+            if idx_a != idx_b:
+                assert src_a != src_b and not src_a.startswith(src_b.rstrip("/") + "/"), (src_a, src_b)
     install_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "install_backup.sh").read_text(encoding="utf-8")
     assert "enable --now so-backup.timer" not in install_str and "sha256sum -c" in install_str
+    assert "records.txt" in install_str
     backup_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "so-backup.sh").read_text(encoding="utf-8")
     assert "RESTIC_PASSWORD_FILE" in backup_str and "--password" not in backup_str
+    assert "--records" in backup_str and "restore_tests.log" in backup_str
+    record_list = [line for line in Path(WORKSPACE_PATH_STR, "vm", "backup", "records.txt").read_text(encoding="utf-8").splitlines()
+                   if line.strip() and not line.startswith("#")]
+    assert record_list and all(line.startswith("/") for line in record_list)
+    for rec_str in record_list:
+        assert any(rec_str == src_str or rec_str.startswith(src_str.rstrip("/") + "/") for src_str in source_list), rec_str
     # B9 PART 1 (2026-12-01): THE PERMISSIONS CHECK ACCEPTS WHAT THE RUNNER'S OWN WRITES GIVE (visible/state.json AS FOUND ON
     # so-vm ON 2026-11-30: OWNER so_runner, ENTRIES rwx UNDER A rw- MASK), AND NOTHING WIDER
     acl_check = load_module("check_data_permissions")
@@ -2326,10 +2378,13 @@ def test_vm_tools():
     assert acl_check.accepted_owner_set(visible_row, False) == {"nico", "so_runner"}
     assert acl_check.accepted_owner_set(visible_row, True) == {"nico"}
     assert acl_check.accepted_owner_set(managed_dict["/srv/so/data/store01_rawzone"], False) == {"nico"}
-    passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge lines), import scan "
-           "(third-party only, submodules of scipy/sklearn as written), setup keeps libgomp1, the 48-hour timeout and the "
-           "runner's enabled state; the VM backup pins restic, excludes the token and its own secrets, leaves the timer off; "
-           "the permissions check accepts the runner's own writes (owner, ACL by what it grants) and nothing wider")
+    passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge added/removed lines, "
+           "interrupt handling, install state records), check_hashes requires an 8-64 lowercase hex --expect-judge, import scan "
+           "(third-party only, submodules of scipy/sklearn as written), setup keeps libgomp1, the 48-hour timeout, the "
+           "runner's enabled state, and records its commit; access check covers listeners, planner plans, instruction files "
+           "and token scopes; managed settings excludes agent CLAUDE.md paths; the VM backup pins restic, saves /srv/so/data "
+           "with no overlapping sources, excludes the token and its own secrets, verifies records.txt and logs restore tests, "
+           "leaves the timer off; the permissions check accepts the runner's own writes (owner, ACL by what it grants) and nothing wider")
 
 
 def test_planner_brief():

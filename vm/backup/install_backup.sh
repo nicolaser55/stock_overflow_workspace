@@ -13,8 +13,8 @@
 #      /opt/so/restic/<version>/restic (root, 0755), /opt/so/restic/current pointing to it;
 #   3. /etc/so/backup (root 0700): repository.txt; password (32 random bytes, base64, made once); id_ed25519 (made once,
 #      no passphrase); known_hosts (the NAS's host key, read once with ssh-keyscan: compare its fingerprint with the one
-#      nicodesktop pinned, `ssh-keygen -lf C:\ProgramData\so_backup\known_hosts`); sources.txt and excludes.txt from
-#      vm/backup/ (replaced on every run);
+#      nicodesktop pinned, `ssh-keygen -lf C:\ProgramData\so_backup\known_hosts`); sources.txt, excludes.txt and
+#      records.txt from vm/backup/ (replaced on every run);
 #   4. /usr/local/lib/so/so-backup, so-backup.service and so-backup.timer (installed; the timer is NOT enabled here:
 #      enable it after `so-backup init` and a first run, see vm/README.md).
 # It prints the public key for the NAS account (TrueNAS: Credentials > Users > the SFTP user > Authorized Keys).
@@ -66,6 +66,7 @@ info "restic $RESTIC_VERSION -> $RESTIC_DIR/restic (sha256 $RESTIC_SHA256)"
 info "settings in $CONFIG_DIR (root 0700): repository $REPOSITORY"
 info "sources: $(grep -v '^\s*#' "$VM_DIR/backup/sources.txt" | grep -v '^\s*$' | paste -sd' ' -)"
 info "excludes: $(grep -v '^\s*#' "$VM_DIR/backup/excludes.txt" | grep -v '^\s*$' | paste -sd' ' -)"
+info "records: $(grep -v '^\s*#' "$VM_DIR/backup/records.txt" | grep -v '^\s*$' | paste -sd' ' -)"
 info "/usr/local/lib/so/so-backup, so-backup.service, so-backup.timer (timer not enabled)"
 if [ "$APPLY" -eq 0 ]; then echo; echo "[DRY RUN] Nothing changed. Run again with --apply."; exit 0; fi
 
@@ -105,6 +106,7 @@ elif [ "$CI_MODE" -eq 1 ] && [ ! -s "$CONFIG_DIR/known_hosts" ]; then
 fi
 install -m 600 -o root -g root "$VM_DIR/backup/sources.txt" "$CONFIG_DIR/sources.txt"
 install -m 600 -o root -g root "$VM_DIR/backup/excludes.txt" "$CONFIG_DIR/excludes.txt"
+install -m 600 -o root -g root "$VM_DIR/backup/records.txt" "$CONFIG_DIR/records.txt"
 chown -R root:root "$CONFIG_DIR"; chmod 600 "$CONFIG_DIR"/*; chmod 644 "$CONFIG_DIR/id_ed25519.pub"
 
 # 4. THE SCRIPT AND THE UNITS
@@ -116,6 +118,26 @@ systemctl daemon-reload
 systemd-analyze verify /etc/systemd/system/so-backup.service /etc/systemd/system/so-backup.timer \
     || die "systemd-analyze rejected the units"
 info "installed; timer $(systemctl is-enabled so-backup.timer 2>/dev/null || true)"
+# Record the commit that installed the backup (2026-12-09, audit M10-08 follow-up; outside /etc/so/backup so nico reads it)
+backup_commit_str="$(git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+if [[ "$backup_commit_str" =~ ^[0-9a-f]{40}$ ]]; then
+    backup_status_str="$(git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" status --porcelain -- vm/backup 'vm/systemd/so-backup.*' 2>/dev/null || echo unknown)"
+    if [ "$backup_status_str" = "unknown" ]; then
+        backup_dirty_str="unknown"
+    elif [ -n "$backup_status_str" ]; then
+        backup_dirty_str="yes"
+    else
+        backup_dirty_str="no"
+    fi
+    backup_utc_str="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    install -d -m 755 -o root -g root /etc/so
+    printf 'commit=%s\ndirty=%s\nutc=%s\n' "$backup_commit_str" "$backup_dirty_str" "$backup_utc_str" > /etc/so/backup_install_commit.txt.new
+    chown root:root /etc/so/backup_install_commit.txt.new && chmod 644 /etc/so/backup_install_commit.txt.new
+    mv /etc/so/backup_install_commit.txt.new /etc/so/backup_install_commit.txt
+    info "recorded backup install commit $backup_commit_str (dirty=$backup_dirty_str) in /etc/so/backup_install_commit.txt"
+else
+    info "could not read git HEAD in $REPO_DIR ($backup_commit_str); /etc/so/backup_install_commit.txt not written"
+fi
 echo
 echo "Public key for the NAS SFTP account (TrueNAS: Credentials > Users > the SFTP user > Authorized Keys, add a line):"
 cat "$CONFIG_DIR/id_ed25519.pub"

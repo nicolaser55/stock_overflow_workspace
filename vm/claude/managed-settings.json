@@ -23,7 +23,9 @@
     "claude-haiku-5-5"
   ],
   "claudeMdExcludes": [
-    "**/CLAUDE.local.md"
+    "**/CLAUDE.local.md",
+    "/home/so_agent/CLAUDE.md",
+    "/home/so_agent/agent_workspace/.claude/CLAUDE.md"
   ],
   "env": {
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",

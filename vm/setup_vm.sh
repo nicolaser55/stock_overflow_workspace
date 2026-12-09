@@ -48,7 +48,7 @@
 #   12. needrestart rule, the runner service (installed; its enabled state kept) and /etc/so/runner.env (with the
 #       job timeout of 48 hours, decision 1 of 2026-11-24); chrony's step rule (2026-12-03: the clock is stepped
 #       whenever it is more than 1 second off, so a pause while the host sleeps leaves no slow clock behind).
-#   13. vm/check_vm_access.sh.
+#   13. vm/check_vm_access.sh; when it passes, records the commit in /etc/so/setup_commit.txt (2026-12-09, M10-08).
 set -euo pipefail
 umask 022
 
@@ -661,4 +661,24 @@ else
     [ -n "$STATUS_KEY_FILE" ] && check_args+=(--status-key "$STATUS_KEY_FILE")
     [ "$CI_MODE" -eq 1 ] && check_args+=(--ci)
     bash "$VM_DIR/check_vm_access.sh" "${check_args[@]}"
+    # Record the commit that passed setup and access check (2026-12-09, audit M10-08 follow-up)
+    setup_commit_str="$(git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+    if [[ "$setup_commit_str" =~ ^[0-9a-f]{40}$ ]]; then
+        setup_status_str="$(git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" status --porcelain -- vm docs/agents/FILE_FORMATS.md 2>/dev/null || echo unknown)"
+        if [ "$setup_status_str" = "unknown" ]; then
+            setup_dirty_str="unknown"
+        elif [ -n "$setup_status_str" ]; then
+            setup_dirty_str="yes"
+        else
+            setup_dirty_str="no"
+        fi
+        setup_utc_str="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        install -d -m 755 -o root -g root /etc/so
+        printf 'commit=%s\ndirty=%s\nutc=%s\n' "$setup_commit_str" "$setup_dirty_str" "$setup_utc_str" > /etc/so/setup_commit.txt.new
+        chown root:root /etc/so/setup_commit.txt.new && chmod 644 /etc/so/setup_commit.txt.new
+        mv /etc/so/setup_commit.txt.new /etc/so/setup_commit.txt
+        info "recorded setup commit $setup_commit_str (dirty=$setup_dirty_str) in /etc/so/setup_commit.txt"
+    else
+        info "could not read git HEAD in $REPO_DIR ($setup_commit_str); /etc/so/setup_commit.txt not written"
+    fi
 fi

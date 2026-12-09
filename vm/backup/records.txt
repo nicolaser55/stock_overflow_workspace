@@ -1,0 +1,11 @@
+# vm/backup/records.txt (2026-12-09, audit M12-04): critical research records verified by
+# `so-backup restore-test --records` (one absolute path per line; files or folders; every entry must exist live
+# and lie under a vm/backup/sources.txt entry).
+/srv/so/data/store04_experiments/trial_log.csv
+/srv/so/data/store04_experiments/judge
+/srv/so/data/store04_experiments/run_index.csv
+/srv/so/runner_workspace/records
+/home/nico/workspace/records
+/srv/so/holdout
+/srv/so/plans/approved
+/home/so_planner/planner/plans
