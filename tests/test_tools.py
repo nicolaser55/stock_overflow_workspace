@@ -2224,6 +2224,18 @@ def test_vm_tools():
         spec.loader.exec_module(module)
         return module
     so_queue, so_deploy, check_imports = load_module("so_queue"), load_module("so_deploy"), load_module("check_imports")
+    check_hashes = load_module("check_hashes")
+    # CHECK_HASHES: --expect-judge IS REQUIRED AND MUST BE 8-64 LOWERCASE HEX (M3-02, 2026-12-09)
+    hash_parser = check_hashes.get_argument_parser()
+    base_arg_list = ["--workspace", "/tmp/ws", "--data", "/tmp/data", "--out", "/tmp/out.txt"]
+    for bad_arg_list in [base_arg_list, base_arg_list + ["--expect-judge", "abc"]]:
+        try:
+            hash_parser.parse_args(bad_arg_list)
+            raise AssertionError(f"check_hashes accepted invalid args: {bad_arg_list}")
+        except SystemExit:
+            pass
+    parsed_hash_args = hash_parser.parse_args(base_arg_list + ["--expect-judge", "089b3b90"])
+    assert parsed_hash_args.expect_judge == "089b3b90"
     # THE QUEUE: ARGUMENTS AND COMMITS
     assert so_queue.get_argument_problem_str("exp16_new_idea", "first run") == ""
     assert "--experiment" in so_queue.get_argument_problem_str("16_new_idea", "first run")
@@ -2326,7 +2338,8 @@ def test_vm_tools():
     assert acl_check.accepted_owner_set(visible_row, False) == {"nico", "so_runner"}
     assert acl_check.accepted_owner_set(visible_row, True) == {"nico"}
     assert acl_check.accepted_owner_set(managed_dict["/srv/so/data/store01_rawzone"], False) == {"nico"}
-    passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge lines), import scan "
+    passed("so-vm tools: queue and deploy checks (arguments, commits, STOP, running job, lock, judge lines), check_hashes "
+           "requires an 8-64 lowercase hex --expect-judge, import scan "
            "(third-party only, submodules of scipy/sklearn as written), setup keeps libgomp1, the 48-hour timeout and the "
            "runner's enabled state; the VM backup pins restic, excludes the token and its own secrets, leaves the timer off; "
            "the permissions check accepts the runner's own writes (owner, ACL by what it grants) and nothing wider")

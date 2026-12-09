@@ -7,9 +7,10 @@ functions (so.runner.judge_identity, so.runner.run, so.runner.preregistration); 
 path or time is printed, so the Windows runner clone and the VM's runner clone must print the same bytes.
 
     Windows:  <workspace>\\venv-main\\Scripts\\python.exe -I -B vm\\check_hashes.py --workspace D:\\stock_overflow\\runner_workspace `
-                  --data D:\\stock_overflow\\data --out C:\\Users\\nico\\Desktop\\hashes_windows.txt
+                  --data D:\\stock_overflow\\data --out C:\\Users\\nico\\Desktop\\hashes_windows.txt `
+                  --expect-judge <judge-hash>
     so-vm:    /opt/so/venvs/main/bin/python -I -B ~/workspace/vm/check_hashes.py --workspace /srv/so/runner_workspace \\
-                  --data /srv/so/data --out ~/hashes_vm.txt
+                  --data /srv/so/data --out ~/hashes_vm.txt --expect-judge <judge-hash>
 
 -I keeps the script's own folder and PYTHON* variables out; -B writes no __pycache__ into the clone (nico only reads
 it on the VM). The clone's folder goes first on sys.path, and the script stops if "so" comes from anywhere else (the
@@ -20,7 +21,8 @@ marker the way the runner does; it writes only --out.
 Since B9 part 1 (2026-12-01) a design's seal ignores line endings; a seal logged before then (raw bytes) is still
 accepted and printed as "logged (legacy seal)". The printed hash is the clone's current seal.
 
-Exit 0 when the judge hash starts with --expect-judge (default 5b2eb368), every design's folder hash is logged for its
+Exit 0 when the judge hash starts with --expect-judge (required: the first 8 characters of the judge hash printed by
+vm/so_deploy.py, 8 to 64 lowercase hex characters), every design's folder hash is logged for its
 version, every helper hash is logged where its version logged any, and the reset marker does not mismatch (no
 marker is what the runner accepts too; both systems must print the same). Otherwise 1.
 """
@@ -44,12 +46,46 @@ def get_config_value_dict(config_path_str):
     return value_dict
 
 
-def main():
+# FUNCTION: VALIDATE THE --expect-judge PREFIX ARGUMENT (M3-02, 2026-12-09)
+def get_judge_prefix_str(value_str_in):
+    """
+    Accept 8 to 64 lowercase hex characters for --expect-judge; refuse anything else.
+
+    Args:
+        value_str_in (str): The raw CLI value for --expect-judge.
+
+    Returns:
+        str: The validated lowercase hex prefix.
+    """
+    # CHECK LENGTH AND LOWERCASE HEX CHARACTERS
+    if not (8 <= len(value_str_in) <= 64 and all(char_str in "0123456789abcdef" for char_str in value_str_in)):
+        raise argparse.ArgumentTypeError("give at least the first 8 characters of the judge hash the deploy printed")
+    return value_str_in
+
+
+# FUNCTION: BUILD THE COMMAND-LINE ARGUMENT PARSER (M3-02, 2026-12-09)
+def get_argument_parser():
+    """
+    Build the ArgumentParser for vm/check_hashes.py.
+
+    Args:
+        None
+
+    Returns:
+        argparse.ArgumentParser: Configured parser with required --expect-judge.
+    """
+    # DEFINE THE REQUIRED ARGUMENTS
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--workspace", required=True, help="the runner clone")
     parser.add_argument("--data", required=True, help="the data root (SO_DATA_PATH)")
     parser.add_argument("--out", required=True, help="the output file (also printed)")
-    parser.add_argument("--expect-judge", default="5b2eb368")
+    parser.add_argument("--expect-judge", required=True, type=get_judge_prefix_str,
+                        help="the first 8 characters of the judge hash printed by vm/so_deploy.py (8-64 lowercase hex)")
+    return parser
+
+
+def main():
+    parser = get_argument_parser()
     args = parser.parse_args()
     workspace_str = os.path.abspath(args.workspace)
     os.environ["SO_DATA_PATH"] = os.path.abspath(args.data)
