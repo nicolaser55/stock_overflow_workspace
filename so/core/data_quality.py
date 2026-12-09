@@ -1,5 +1,3 @@
-import pandas as pd
-
 """
 Data Quality Helpers
 
@@ -10,6 +8,8 @@ whether the type, non-emptiness, and schema checks pass (with optional console a
 Callers must check the boolean return value before using the DataFrame, because these helpers return `False` rather
 than raising exceptions.
 """
+
+import pandas as pd
 
 # FUNCTION: CHECK VARIABLE TYPE
 def check_var_type(var_in, var_type_in, alert_in=True):

@@ -1,9 +1,3 @@
-import pandas as pd
-import tzlocal
-import pytz
-from datetime import timedelta
-import importlib.util
-
 """
 Market Datetime And Schedule Utilities
 
@@ -14,6 +8,12 @@ DataFrames and NYSE open/close schedules converted to `America/New_York`.
 All market timestamps must be interpreted in `America/New_York`; `pandas_market_calendars` must be installed for
 schedule lookups to succeed.
 """
+
+import pandas as pd
+import tzlocal
+import pytz
+from datetime import timedelta
+import importlib.util
 
 # FUNCTION: CHECK IF THE PACKAGE IS INSTALLED
 def check_package_installed(package_name_str_in):

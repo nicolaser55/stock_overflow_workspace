@@ -1,9 +1,3 @@
-import pandas as pd
-import webcolors
-import plotly.graph_objects as go
-# IMPORT TRADE EXECUTION FUNCTIONS (SAME EXIT RULES AS THE TARGET MATRIX AND THE SIMULATOR)
-from so.core.trade_execution import resolve_barrier_exit_dict
-
 """
 OHLCV And Transaction Plotting Utilities
 
@@ -14,6 +8,12 @@ objects (or in-place trace additions on a supplied figure).
 This module is for visualization only and must not mutate input DataFrames or alter trade-execution rules (barrier exits
 are delegated to `so.core.trade_execution.resolve_barrier_exit_dict`).
 """
+
+import pandas as pd
+import webcolors
+import plotly.graph_objects as go
+# IMPORT TRADE EXECUTION FUNCTIONS (SAME EXIT RULES AS THE TARGET MATRIX AND THE SIMULATOR)
+from so.core.trade_execution import resolve_barrier_exit_dict
 
 
 # FUNCTION: CONVERT NAMED COLOR TO RGBA

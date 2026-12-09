@@ -1,11 +1,3 @@
-import pandas as pd
-import time
-import os
-# IMPORT DATA QUALITY FUNCTIONS
-from so.core.data_quality import check_var_type
-# IMPORT PATHS (THE CACHE GUARD APPLIES ONLY TO THE WORK ZONE AND THE GOLD ZONE)
-from so import paths
-
 """
 Local CSV File And Pipeline Cache Management
 
@@ -16,6 +8,14 @@ or atomically replaced CSV files written through `<path>.tmp`.
 Reads from the work and gold zones must respect the registered holdout boundary (`enforce_holdout_bool_in=True` by
 default), and cached CSV writes must never leave partial files on disk.
 """
+
+import pandas as pd
+import time
+import os
+# IMPORT DATA QUALITY FUNCTIONS
+from so.core.data_quality import check_var_type
+# IMPORT PATHS (THE CACHE GUARD APPLIES ONLY TO THE WORK ZONE AND THE GOLD ZONE)
+from so import paths
 
 # DEFINE STORAGE NAME STR
 STORAGE_NAME_STR = "Local File Storage"

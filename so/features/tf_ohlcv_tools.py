@@ -1,11 +1,3 @@
-# IMPORT GENERAL PACKAGES
-import numpy as np
-# IMPORT EXPERIMENT CONFIGURATION (indicator defaults read from here so every step uses the same constants)
-from so import config
-
-
-import plotly.express as px
-
 """
 Time-Frame OHLCV Market Structure And Technical Indicators
 
@@ -17,6 +9,13 @@ Indicator window defaults must come from `so.config`, and every rolling/EMA calc
 looking with respect to the row index.
 """
 
+# IMPORT GENERAL PACKAGES
+import numpy as np
+# IMPORT EXPERIMENT CONFIGURATION (indicator defaults read from here so every step uses the same constants)
+from so import config
+
+
+import plotly.express as px
 # DEFINE A COLOR LIST
 color_list = px.colors.qualitative.Alphabet
 
