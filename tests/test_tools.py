@@ -341,18 +341,31 @@ def test_protected_paths():
                      "pipeline/step05_TSBAR_data_collection.ipynb", "docs/RESULTS_LOG.md", "so/runner/judge_identity.py",
                      "tests/test_runner_judge.py"]:
         assert get_protected_bool(path_str, protected_dict["glob_list"]), path_str
-    assert get_append_only_bool("--- a/x\n+++ b/x\n@@ -10,0 +11 @@\n+| new row |")
-    assert not get_append_only_bool("--- a/x\n+++ b/x\n@@ -3 +3 @@\n-| old |\n+| edited |")
+    assert get_append_only_bool("--- a/x\n+++ b/x\n@@ -10,0 +11 @@\n+| new row |", 10)
+    assert get_append_only_bool("--- a/x\n+++ b/x\n@@ -5,0 +6,2 @@\n+| row 1 |\n+| row 2 |", 5)
+    assert not get_append_only_bool("--- a/x\n+++ b/x\n@@ -3 +3 @@\n-| old |\n+| edited |", 10)
+    assert not get_append_only_bool("--- a/x\n+++ b/x\n@@ -2,0 +3 @@\n+| inserted between rows |", 5)
+    assert not get_append_only_bool("--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+| prepended |", 5)
     # A BRANCH THAT CHANGES A GUARD, AN EXPERIMENT AND APPENDS A RESULT ROW
     base_list_str = Path(WORKSPACE_PATH_STR, "protected_paths.txt").read_text(encoding="utf-8")
     output_dict = {"merge-base": "abc\n", "--name-only": "so/core/holdout.py\nexperiments/exp99_new/design.py\ndocs/RESULTS_LOG.md\n",
-                   "ls-files": "records/new.csv\n", "-U0": "@@ -5,0 +6 @@\n+| row |\n", "show": base_list_str}
+                   "ls-files": "records/new.csv\n", "-U0": "@@ -5,0 +6 @@\n+| row |\n"}
     def git_func(arg_list_in):
+        if "show" in arg_list_in:
+            if arg_list_in[-1].endswith(":protected_paths.txt"):
+                return base_list_str
+            return "\n".join(f"line {i_int}" for i_int in range(5)) + "\n"
         for key_str, output_str in output_dict.items():
             if key_str in arg_list_in:
                 return output_str
         raise AssertionError(arg_list_in)
     assert get_violation_list("main", git_func) == ["records/new.csv: protected", "so/core/holdout.py: protected"]
+    # INSERTING BETWEEN TWO ROWS IN AN APPEND-ONLY FILE IS REFUSED (M6-05)
+    output_dict["--name-only"] = "docs/RESULTS_LOG.md\n"
+    output_dict["ls-files"] = ""
+    output_dict["-U0"] = "@@ -2,0 +3 @@\n+| inserted |\n"
+    mid_violation_list = get_violation_list("main", git_func)
+    assert len(mid_violation_list) == 1 and mid_violation_list[0].startswith("docs/RESULTS_LOG.md:"), mid_violation_list
     # THE LIST COMES FROM THE BASE: A BRANCH THAT DROPS so/core/evaluation.py FROM ITS OWN COPY IS STILL CAUGHT
     output_dict["--name-only"] = "protected_paths.txt\nso/core/evaluation.py\n"
     output_dict["ls-files"] = ""
