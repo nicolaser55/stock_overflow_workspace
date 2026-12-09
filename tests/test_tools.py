@@ -2349,8 +2349,15 @@ def test_vm_tools():
     assert source_list and all(line.startswith("/") for line in source_list) and "/srv/so/data/store04_experiments" in source_list
     install_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "install_backup.sh").read_text(encoding="utf-8")
     assert "enable --now so-backup.timer" not in install_str and "sha256sum -c" in install_str
+    assert "records.txt" in install_str
     backup_str = Path(WORKSPACE_PATH_STR, "vm", "backup", "so-backup.sh").read_text(encoding="utf-8")
     assert "RESTIC_PASSWORD_FILE" in backup_str and "--password" not in backup_str
+    assert "--records" in backup_str and "restore_tests.log" in backup_str
+    record_list = [line for line in Path(WORKSPACE_PATH_STR, "vm", "backup", "records.txt").read_text(encoding="utf-8").splitlines()
+                   if line.strip() and not line.startswith("#")]
+    assert record_list and all(line.startswith("/") for line in record_list)
+    for rec_str in record_list:
+        assert any(rec_str == src_str or rec_str.startswith(src_str.rstrip("/") + "/") for src_str in source_list), rec_str
     # B9 PART 1 (2026-12-01): THE PERMISSIONS CHECK ACCEPTS WHAT THE RUNNER'S OWN WRITES GIVE (visible/state.json AS FOUND ON
     # so-vm ON 2026-11-30: OWNER so_runner, ENTRIES rwx UNDER A rw- MASK), AND NOTHING WIDER
     acl_check = load_module("check_data_permissions")
