@@ -648,7 +648,8 @@ def check_preregistration_dict(design_module_in, design_folder_str_in, design_fo
             raise ValueError(f"{experiment_str} version {version_str} already ran with different shared helper code "
                              f"(unprotected so/ files it imports); a change after a run is a new PROTOCOL_VERSION.")
         return {"status_str": "rerun", "experiment": experiment_str, "protocol_version": version_str,
-                "derived_from_str": derived_from_str, "helper_hash": helper_hash_str_in}
+                "derived_from_str": derived_from_str, "helper_hash": helper_hash_str_in,
+                "amendment_label_str": get_amendment_label_str(protocol_text_str, version_str)}
     if len(version_dict) + 1 > RUNNER_MAX_PROTOCOL_VERSION_COUNT:
         raise ValueError(f"{experiment_str} already has versions {sorted(version_dict)}; at most two new versions per "
                          f"experiment (research-integrity.mdc).")

@@ -44,7 +44,7 @@ from so.runner.guard import design_code_guard, call_design_func, get_module_snap
 from so.runner.verdict import (get_equity_daily_return_pdf, get_runner_verdict_dict, get_report_payload_dict,
                                write_run_report_dict, write_run_manifest_dict, get_view_stamp_dict, get_json_value,
                                LOOK_AHEAD_PENDING_STR, LOOK_AHEAD_FAIL_STR, REPORT_JSON_FILE_STR, REPORT_MD_FILE_STR,
-                               MANIFEST_FILE_STR, get_holdout_label_dict)
+                               MANIFEST_FILE_STR, get_holdout_label_dict, get_lower_tier_dict)
 from so.runner.lookahead import run_lookahead_check_dict, LOOKAHEAD_FILE_STR
 from so.runner.grade import get_run_grade_dict
 from so.runner.verdict import get_return_verdict_dict
@@ -799,7 +799,7 @@ def run_candidate_streams_dict(design_module_in, ohlcv_array_dict_in, period_pdf
 def write_runner_finish_dict(design_module_in, ohlcv_array_dict_in, stream_dict_in, prior_only_dict_in, date1_in,
                              date2_in, baseline_seed_count_int_in=None, look_ahead_status_str_in=LOOK_AHEAD_PENDING_STR,
                              run_lookahead_bool_in=True, extra_report_dict_in=None, extra_manifest_dict_in=None,
-                             write_files_bool_in=True, v_reference_dict_in=None):
+                             write_files_bool_in=True, v_reference_dict_in=None, lower_tier_bool_in=False):
     """
     The shared tail of a development run and a holdout run. Look-ahead re-runs the full stream (stream_dict_in
     dates). Baselines and the verdict use prior_only_dict_in over date1_in..date2_in (the reported span).
@@ -817,6 +817,7 @@ def write_runner_finish_dict(design_module_in, ohlcv_array_dict_in, stream_dict_
         write_files_bool_in (bool): Write report.json, report.md and the manifest. Holdout leaves this False
             until the ledger row and the stage-test trial are appended.
         v_reference_dict_in (dict | None): The frozen V the verdict uses (R4d); None = the live spread
+        lower_tier_bool_in (bool): Compute lower_tier_dict for report.json (development runs only; D2, D9)
 
     Returns:
         dict: baseline_dict, verdict_dict, report_dict, manifest_dict, lookahead_dict
@@ -867,6 +868,12 @@ def write_runner_finish_dict(design_module_in, ohlcv_array_dict_in, stream_dict_
         verdict_dict["look_ahead_dict"]["first_fail_dict"] = lookahead_dict.get("first_fail_dict")
         verdict_dict["look_ahead_dict"]["elapsed_seconds"] = lookahead_dict.get("elapsed_seconds")
     extra_report_dict = dict(extra_report_dict_in or {})
+    if lower_tier_bool_in:
+        # LOWER TIER (D2, D9): WRITTEN TO report.json ONLY (NEVER MANIFEST, GRADE, VISIBLE OR RUN INDEX)
+        extra_report_dict["lower_tier_dict"] = get_lower_tier_dict(
+            verdict_dict, extra_report_dict.get("cost_sensitivity_list"),
+            extra_report_dict.get("cash_rate_sensitivity_dict"), stream_dict_in.get("preregistration_dict"),
+            strategy_return_pdf, buy_hold_return_pdf)
     # THE GRADE THE PLANNER SEES (ROADMAP R4): ONE GRADE AND ONE REASON FROM THE VERDICT AND THE ZERO-SLIPPAGE REPLAY
     grade_dict = get_run_grade_dict(verdict_dict, extra_report_dict.get("cost_sensitivity_list"))
     # THE JUDGE THAT SCORED THIS RUN (HASH OF THE PROTECTED CORE CODE; DESIGN 2026-10-27)
@@ -1100,7 +1107,7 @@ def run_development_dict(design_module_in, ohlcv_array_dict_in, data_context_in=
         extra_report_dict_in={"cost_sensitivity_list": cost_sensitivity_list,
                               "cash_rate_sensitivity_dict": cash_rate_sensitivity_dict,
                               "preregistration_dict": stream_dict.get("preregistration_dict")},
-        v_reference_dict_in=v_reference_dict)
+        v_reference_dict_in=v_reference_dict, lower_tier_bool_in=True)
     # THE MANIFEST EXISTS: THE PICKLES AND CHECKPOINTS ARE NO LONGER NEEDED (AUDIT S11)
     finish_dict["pruned_bytes"] = prune_finished_run_folder(stream_dict["run_folder_str"])
     return {**stream_dict, **finish_dict}

@@ -1260,6 +1260,176 @@ def test_random_timing_dead_band():
     passed("random timing dead band: draws at dead band 0.2 match path rebalances; dead band 0 rebalances more")
 
 
+# FUNCTION: LOWER-TIER BEST-WINDOW-REMOVED CHECK (D9, 2026-12-08)
+def test_best_window_removed():
+    """
+    Over 30 months: (i) beating buy-and-hold only inside one 12-month block fails once that block is removed and
+    identifies that block; (ii) leading slightly every month passes; (iii) 11 months has 0 windows and fails;
+    (iv) equal excess picks the earliest start_month.
+
+    Returns:
+        None
+    """
+    # (i) ONE 12-MONTH BLOCK (2010-07..2011-06) CARRIES THE ENTIRE LEAD; SLIGHT LAG ELSEWHERE
+    from so.runner.verdict import get_best_window_removed_dict
+    buy_hold_pdf = get_month_return_pdf("2010-01-01", [0.0] * 30)
+    one_block_pdf = get_month_return_pdf("2010-01-01", [-0.002] * 6 + [0.02] * 12 + [-0.002] * 12)
+    one_window_pdf = get_rolling_month_window_pdf(one_block_pdf, buy_hold_pdf, 12, 1)
+    assert float(np.prod(1.0 + one_block_pdf["daily_return"]) - 1.0) > 0.0
+    one_dict = get_best_window_removed_dict(one_block_pdf, buy_hold_pdf, one_window_pdf)
+    assert not one_dict["pass_bool"] and one_dict["window_count"] == 19
+    assert one_dict["best_start_month"] == "2010-07" and one_dict["best_end_month"] == "2011-06"
+    assert one_dict["removed_session_count"] == 12
+    assert one_dict["strategy_return_without_best"] < one_dict["buy_hold_return_without_best"]
+    # (ii) STEADY LEAD EVERY MONTH: STILL AHEAD AFTER THE BEST WINDOW IS REMOVED
+    steady_pdf = get_month_return_pdf("2010-01-01", [0.005] * 30)
+    steady_window_pdf = get_rolling_month_window_pdf(steady_pdf, buy_hold_pdf, 12, 1)
+    steady_dict = get_best_window_removed_dict(steady_pdf, buy_hold_pdf, steady_window_pdf)
+    assert steady_dict["pass_bool"] and steady_dict["strategy_return_without_best"] > steady_dict["buy_hold_return_without_best"]
+    # (iii) 11 MONTHS: NO 12-MONTH WINDOW, FAILS
+    short_buy_hold_pdf = get_month_return_pdf("2010-01-01", [0.0] * 11)
+    short_strategy_pdf = get_month_return_pdf("2010-01-01", [0.01] * 11)
+    short_window_pdf = get_rolling_month_window_pdf(short_strategy_pdf, short_buy_hold_pdf, 12, 1)
+    short_dict = get_best_window_removed_dict(short_strategy_pdf, short_buy_hold_pdf, short_window_pdf)
+    assert short_dict["window_count"] == 0 and not short_dict["pass_bool"]
+    # (iv) TIE IN EXCESS RETURN: THE EARLIEST START_MONTH WINS
+    assert steady_dict["best_start_month"] == "2010-01" and steady_dict["best_end_month"] == "2010-12"
+    passed("best-window removed (D9): single-block lead fails, steady lead passes, <12 months fails, tie picks earliest")
+
+
+# FUNCTION: LOWER-TIER PARTS (a), (b), (c) AND report.md LINE (D2, D9)
+def test_lower_tier_parts():
+    """
+    Every condition of parts (a), (b), (c) flips only the part it belongs to; consistency failing alone does not
+    block "reached, (c) to confirm"; the verdict string is never plain "reached"; report.md includes the lower-tier
+    line only when lower_tier_dict is present.
+
+    Returns:
+        None
+    """
+    # BASE PASSING INPUTS (CONSISTENCY AND MULTIPLE TESTING BOTH FAIL, STILL REACHES LOWER TIER)
+    from so.runner.verdict import (get_lower_tier_dict, get_lower_tier_line_str, get_report_markdown_str,
+                                   get_report_payload_dict, LOWER_TIER_REACHED_STR, LOWER_TIER_NOT_REACHED_STR)
+    buy_hold_pdf = get_month_return_pdf("2010-01-01", [0.0] * 30)
+    steady_pdf = get_month_return_pdf("2010-01-01", [0.005] * 30)
+    steady_window_pdf = get_rolling_month_window_pdf(steady_pdf, buy_hold_pdf, 12, 1)
+    one_block_pdf = get_month_return_pdf("2010-01-01", [-0.002] * 6 + [0.02] * 12 + [-0.002] * 12)
+    one_window_pdf = get_rolling_month_window_pdf(one_block_pdf, buy_hold_pdf, 12, 1)
+
+    def make_verdict_dict(return_bool_in=True, consistency_bool_in=False, baselines_bool_in=True,
+                          look_ahead_bool_in=True, window_pdf_in=None):
+        return {
+            "return_dict": {"pass_bool": return_bool_in},
+            "consistency_dict": {"pass_bool": consistency_bool_in, "window_pdf": steady_window_pdf if window_pdf_in is None else window_pdf_in},
+            "baseline_dict": {"pass_bool": baselines_bool_in, "constant_pass_bool": baselines_bool_in,
+                              "random_pass_bool": baselines_bool_in, "random_timing_beaten_count": 96 if baselines_bool_in else 50,
+                              "random_timing_count": 100},
+            "look_ahead_dict": {"pass_bool": look_ahead_bool_in},
+            "multiple_testing_dict": {"pass_bool": False},
+        }
+    good_cost_list = [{"slippage_per_share": 0.01, "strategy_total_return": 0.25, "buy_hold_total_return": 0.10},
+                      {"slippage_per_share": 0.02, "strategy_total_return": 0.20, "buy_hold_total_return": 0.10}]
+    good_cash_dict = {"spread": 0.005, "strategy_above_buy_hold_bool": True}
+    good_prereg_dict = {"status_str": "first_run", "protocol_version": "1.0", "derived_from_str": "None.",
+                        "amendment_label_str": None}
+    reached_dict = get_lower_tier_dict(make_verdict_dict(), good_cost_list, good_cash_dict, good_prereg_dict,
+                                       steady_pdf, buy_hold_pdf)
+    assert reached_dict["reached_bool"] and reached_dict["verdict_str"] == LOWER_TIER_REACHED_STR
+    assert reached_dict["verdict_str"] != "reached" and not reached_dict["consistency_pass_bool"]
+    assert reached_dict["part_a_dict"]["pass_bool"] and reached_dict["part_b_dict"]["pass_bool"] and reached_dict["part_c_dict"]["pass_bool"]
+    # PART (a) FAILURES
+    for bad_verdict_dict, strat_pdf in [
+        (make_verdict_dict(return_bool_in=False), steady_pdf),
+        (make_verdict_dict(window_pdf_in=one_window_pdf), one_block_pdf),
+        (make_verdict_dict(baselines_bool_in=False), steady_pdf),
+        (make_verdict_dict(look_ahead_bool_in=False), steady_pdf),
+    ]:
+        out_dict = get_lower_tier_dict(bad_verdict_dict, good_cost_list, good_cash_dict, good_prereg_dict,
+                                       strat_pdf, buy_hold_pdf)
+        assert not out_dict["part_a_dict"]["pass_bool"] and out_dict["part_b_dict"]["pass_bool"] and out_dict["part_c_dict"]["pass_bool"]
+        assert not out_dict["reached_bool"] and out_dict["verdict_str"] == LOWER_TIER_NOT_REACHED_STR
+    # PART (b) FAILURES: EQUAL AT $0.02 (STRICT), MISSING $0.02 ROW, MISSING CASH DICT, FALSE CASH DICT
+    equal_cost_list = [{"slippage_per_share": 0.02, "strategy_total_return": 0.10, "buy_hold_total_return": 0.10}]
+    no_002_cost_list = [{"slippage_per_share": 0.01, "strategy_total_return": 0.25, "buy_hold_total_return": 0.10}]
+    for bad_cost_list, bad_cash_dict in [
+        (equal_cost_list, good_cash_dict),
+        (no_002_cost_list, good_cash_dict),
+        (good_cost_list, None),
+        (good_cost_list, {"spread": 0.005, "strategy_above_buy_hold_bool": False}),
+    ]:
+        out_dict = get_lower_tier_dict(make_verdict_dict(), bad_cost_list, bad_cash_dict, good_prereg_dict,
+                                       steady_pdf, buy_hold_pdf)
+        assert out_dict["part_a_dict"]["pass_bool"] and not out_dict["part_b_dict"]["pass_bool"] and out_dict["part_c_dict"]["pass_bool"]
+        assert not out_dict["reached_bool"] and out_dict["verdict_str"] == LOWER_TIER_NOT_REACHED_STR
+    # PART (c): BUG-FIX AMENDMENT PASSES; DATA-DEPENDENT, DERIVED FROM ANOTHER, AND MISSING PREREG FAIL
+    bugfix_dict = get_lower_tier_dict(
+        make_verdict_dict(), good_cost_list, good_cash_dict,
+        {"protocol_version": "1.1", "amendment_label_str": "bug-fix", "derived_from_str": "None."},
+        steady_pdf, buy_hold_pdf)
+    assert bugfix_dict["part_c_dict"]["pass_bool"] and bugfix_dict["reached_bool"]
+    for bad_prereg_dict in [
+        {"protocol_version": "1.1", "amendment_label_str": "data-dependent", "derived_from_str": "None."},
+        {"protocol_version": "1.0", "amendment_label_str": None, "derived_from_str": "exp12 E1M1"},
+        None,
+    ]:
+        out_dict = get_lower_tier_dict(make_verdict_dict(), good_cost_list, good_cash_dict, bad_prereg_dict,
+                                       steady_pdf, buy_hold_pdf)
+        assert out_dict["part_a_dict"]["pass_bool"] and out_dict["part_b_dict"]["pass_bool"] and not out_dict["part_c_dict"]["pass_bool"]
+        assert not out_dict["reached_bool"] and out_dict["verdict_str"] == LOWER_TIER_NOT_REACHED_STR
+    # REPORT.MD LINE: PRESENT WHEN lower_tier_dict IS IN REPORT, ABSENT OTHERWISE
+    empty_log_str = os.path.join(TEMP_ROOT_STR, "lower_tier_report_log.csv")
+    full_verdict_dict = get_runner_verdict_dict(steady_pdf, buy_hold_pdf, get_hand_baseline_dict(-0.5, -0.5, 100),
+                                                LOOK_AHEAD_PASS_STR, trial_log_path_str_in=empty_log_str,
+                                                legacy_path_list_in=[])
+    without_md_str = get_report_markdown_str(get_report_payload_dict(full_verdict_dict))
+    assert "Lower tier (for Nicolas; never a pass; not shown to agents):" not in without_md_str
+    with_md_str = get_report_markdown_str(get_report_payload_dict(full_verdict_dict, {"lower_tier_dict": reached_dict}))
+    assert get_lower_tier_line_str(reached_dict) in with_md_str
+    assert "Lower tier (for Nicolas; never a pass; not shown to agents): REACHED, (C) TO CONFIRM" in with_md_str
+    assert "idea: to confirm by Nicolas" in with_md_str
+    passed("lower tier parts (a), (b), (c), strict checks, never plain 'reached', and report.md line")
+
+
+# FUNCTION: NO KEY OF lower_tier_dict MATCHES check_equivalence.IGNORED_KEY_PATTERN
+def test_lower_tier_keys_not_skipped():
+    """
+    Every key at every depth of a full lower_tier_dict must not match check_equivalence.IGNORED_KEY_PATTERN so
+    equivalence checks never skip it silently.
+
+    Returns:
+        None
+    """
+    # IMPORT check_equivalence THE SAME WAY tests/test_tools.py DOES
+    from so.runner.verdict import get_lower_tier_dict
+    scripts_dir_str = os.path.join(WORKSPACE_PATH_STR, "scripts")
+    if scripts_dir_str not in sys.path:
+        sys.path.insert(0, scripts_dir_str)
+    import check_equivalence
+    buy_hold_pdf = get_month_return_pdf("2010-01-01", [0.0] * 30)
+    steady_pdf = get_month_return_pdf("2010-01-01", [0.005] * 30)
+    empty_log_str = os.path.join(TEMP_ROOT_STR, "lower_tier_keys_log.csv")
+    verdict_dict = get_runner_verdict_dict(steady_pdf, buy_hold_pdf, get_hand_baseline_dict(-0.5, -0.5, 100),
+                                           LOOK_AHEAD_PASS_STR, trial_log_path_str_in=empty_log_str,
+                                           legacy_path_list_in=[])
+    lower_tier_dict = get_lower_tier_dict(
+        verdict_dict,
+        [{"slippage_per_share": 0.02, "strategy_total_return": 0.20, "buy_hold_total_return": 0.10}],
+        {"spread": 0.005, "strategy_above_buy_hold_bool": True},
+        {"protocol_version": "1.0", "derived_from_str": "None.", "amendment_label_str": None},
+        steady_pdf, buy_hold_pdf)
+
+    def check_keys(value_in, prefix_str_in=""):
+        if isinstance(value_in, dict):
+            for key_str, child_value in value_in.items():
+                assert not check_equivalence.IGNORED_KEY_PATTERN.search(str(key_str)), f"skipped key {prefix_str_in}{key_str}"
+                check_keys(child_value, f"{prefix_str_in}{key_str}.")
+        elif isinstance(value_in, list):
+            for item_value in value_in:
+                check_keys(item_value, prefix_str_in)
+    check_keys(lower_tier_dict)
+    passed("lower_tier_dict keys: none match check_equivalence.IGNORED_KEY_PATTERN at any depth")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE A TEMPORARY FOLDER THIS FILE CREATED
@@ -1273,6 +1443,9 @@ if __name__ == "__main__":
         test_bar_quarter_excess_sharpe()
         test_report_bound_count_bar_and_intraday_lines()
         test_holdout_label()
+        test_best_window_removed()
+        test_lower_tier_parts()
+        test_lower_tier_keys_not_skipped()
         test_v_reference()
         test_random_timing_tail_count()
         test_random_timing_leading_keeps()

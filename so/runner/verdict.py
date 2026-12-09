@@ -68,6 +68,17 @@ HOLDOUT_RULE_STR = ("Rule (docs/STAGE1_RESEARCH_PLAN.md section 1.1 point 5): a 
                     "undeclared source) is confirmed when its total return after costs is strictly above buy-and-hold "
                     "and strictly above constant exposure over the window; the development verdict above cannot pass "
                     "on one year and is not the holdout rule.")
+# LOWER TIER (DOCS/STAGE1_RESEARCH_PLAN.MD 1.1 POINT 4; 2026-11-17; D2 AND D9, 2026-12-08)
+LOWER_TIER_SLIPPAGE_PER_SHARE = 0.02
+LOWER_TIER_REACHED_STR = "reached, (c) to confirm"
+LOWER_TIER_NOT_REACHED_STR = "not reached"
+LOWER_TIER_IDEA_TO_CONFIRM_STR = "to confirm by Nicolas"
+LOWER_TIER_RULE_STR = ("Rule (docs/STAGE1_RESEARCH_PLAN.md section 1.1 point 4; lower tier 2026-11-17; D2 and D9 "
+                       "2026-12-08): a development run reaches the lower tier when (a) return, baselines, look-ahead "
+                       "and the best-12-month-window-removed check all pass, (b) total return stays strictly above "
+                       "buy-and-hold at $0.02 slippage and under the cash-rate sensitivity spread, and (c) the version "
+                       "is 1.0 or a bug-fix amendment with Derived from: none, plus Nicolas confirms the idea was "
+                       "recorded in docs/IDEA_LIST.md before the first run. Never a pass; not shown to agents.")
 
 
 # FUNCTION: JSON-SAFE SCALARS AND NESTED STRUCTURES
@@ -515,6 +526,194 @@ def get_holdout_label_line_str(holdout_label_dict_in):
             f"{label_dict.get('rule_str', '')}")
 
 
+# FUNCTION: LOWER-TIER BEST-WINDOW-REMOVED CHECK (D9, 2026-12-08)
+def get_best_window_removed_dict(strategy_return_pdf_in, buy_hold_return_pdf_in, window_pdf_in):
+    """
+    Finds the rolling 12-month window with the largest excess_return (tie -> earliest start_month), removes every
+    session in that window's months from both daily-return series, and chains what remains. Passes when the
+    strategy's remainder is strictly above buy-and-hold's. No window fails.
+
+    Args:
+        strategy_return_pdf_in, buy_hold_return_pdf_in (pd.DataFrame): date, daily_return
+        window_pdf_in (pd.DataFrame | list[dict] | None): consistency_dict["window_pdf"]
+
+    Returns:
+        dict: pass_bool, window_count, best_start_month, best_end_month, best_excess_return,
+              removed_session_count, strategy_return_without_best, buy_hold_return_without_best
+    """
+    # NORMALIZE THE WINDOW TABLE
+    if window_pdf_in is None:
+        window_pdf = pd.DataFrame()
+    elif isinstance(window_pdf_in, pd.DataFrame):
+        window_pdf = window_pdf_in
+    else:
+        window_pdf = pd.DataFrame(window_pdf_in)
+    window_count = int(len(window_pdf))
+    if window_count == 0 or "excess_return" not in window_pdf.columns:
+        return {"pass_bool": False, "window_count": 0, "best_start_month": None, "best_end_month": None,
+                "best_excess_return": float("nan"), "removed_session_count": 0,
+                "strategy_return_without_best": float("nan"), "buy_hold_return_without_best": float("nan")}
+    valid_pdf = window_pdf.copy()
+    valid_pdf["excess_return"] = pd.to_numeric(valid_pdf["excess_return"], errors="coerce")
+    valid_pdf = valid_pdf.dropna(subset=["excess_return"])
+    if len(valid_pdf) == 0:
+        return {"pass_bool": False, "window_count": window_count, "best_start_month": None, "best_end_month": None,
+                "best_excess_return": float("nan"), "removed_session_count": 0,
+                "strategy_return_without_best": float("nan"), "buy_hold_return_without_best": float("nan")}
+    # LARGEST EXCESS RETURN; EARLIEST START_MONTH BREAKS A TIE
+    valid_pdf["start_month"] = valid_pdf["start_month"].astype(str)
+    valid_pdf["end_month"] = valid_pdf["end_month"].astype(str)
+    best_row = valid_pdf.sort_values(["excess_return", "start_month"], ascending=[False, True]).iloc[0]
+    best_start_month = str(best_row["start_month"])
+    best_end_month = str(best_row["end_month"])
+    best_excess_return = float(best_row["excess_return"])
+    # REMOVE EVERY SESSION IN THE BEST WINDOW'S MONTHS FROM BOTH SERIES AND CHAIN THE REMAINDER
+    merged_pdf = strategy_return_pdf_in.merge(buy_hold_return_pdf_in, on="date", suffixes=("_strategy", "_buy_hold"))
+    if len(merged_pdf) == 0:
+        return {"pass_bool": False, "window_count": window_count, "best_start_month": best_start_month,
+                "best_end_month": best_end_month, "best_excess_return": best_excess_return,
+                "removed_session_count": 0, "strategy_return_without_best": float("nan"),
+                "buy_hold_return_without_best": float("nan")}
+    month_series = pd.to_datetime(merged_pdf["date"]).dt.to_period("M").astype(str)
+    in_best_mask = (month_series >= best_start_month) & (month_series <= best_end_month)
+    removed_session_count = int(in_best_mask.sum())
+    remain_pdf = merged_pdf.loc[~in_best_mask]
+    if len(remain_pdf) == 0:
+        strategy_without = float("nan")
+        buy_hold_without = float("nan")
+        pass_bool = False
+    else:
+        strategy_without = float(np.prod(1.0 + remain_pdf["daily_return_strategy"].to_numpy(dtype=float)) - 1.0)
+        buy_hold_without = float(np.prod(1.0 + remain_pdf["daily_return_buy_hold"].to_numpy(dtype=float)) - 1.0)
+        pass_bool = bool(np.isfinite(strategy_without) and np.isfinite(buy_hold_without)
+                         and strategy_without > buy_hold_without)
+    return {"pass_bool": pass_bool, "window_count": window_count, "best_start_month": best_start_month,
+            "best_end_month": best_end_month, "best_excess_return": best_excess_return,
+            "removed_session_count": removed_session_count, "strategy_return_without_best": strategy_without,
+            "buy_hold_return_without_best": buy_hold_without}
+
+
+# FUNCTION: THE LOWER-TIER ASSESSMENT OF A DEVELOPMENT RUN (D2 AND D9, 2026-12-08)
+def get_lower_tier_dict(verdict_dict_in, cost_sensitivity_list_in, cash_rate_sensitivity_dict_in,
+                        preregistration_dict_in, strategy_return_pdf_in, buy_hold_return_pdf_in):
+    """
+    Evaluates parts (a), (b), and the code-checkable half of (c) for the lower tier ("candidate for a small live
+    test"; docs/STAGE1_RESEARCH_PLAN.md section 1.1 point 4). Never writes plain "reached": Nicolas confirms the
+    second half of (c). Never read by grade.py, manifest.json, visible/ or run_index.csv.
+
+    Args:
+        verdict_dict_in (dict): Output of get_runner_verdict_dict
+        cost_sensitivity_list_in (list[dict] | None): Cost sensitivity rows
+        cash_rate_sensitivity_dict_in (dict | None): Cash-rate sensitivity dict
+        preregistration_dict_in (dict | None): Output of check_preregistration_dict
+        strategy_return_pdf_in, buy_hold_return_pdf_in (pd.DataFrame): date, daily_return
+
+    Returns:
+        dict: verdict_str, reached_bool, part_a_dict, part_b_dict, part_c_dict, idea_condition_str,
+              consistency_pass_bool, multiple_testing_pass_bool, rule_str
+    """
+    # PART (a): RETURN, BEST-WINDOW REMOVED (D9), BASELINES, LOOK-AHEAD
+    verdict_dict = verdict_dict_in or {}
+    return_dict = verdict_dict.get("return_dict") or {}
+    consistency_dict = verdict_dict.get("consistency_dict") or {}
+    baseline_dict = verdict_dict.get("baseline_dict") or {}
+    look_ahead_dict = verdict_dict.get("look_ahead_dict") or {}
+    multiple_testing_dict = verdict_dict.get("multiple_testing_dict") or {}
+    return_pass_bool = bool(return_dict.get("pass_bool", False))
+    best_window_dict = get_best_window_removed_dict(strategy_return_pdf_in, buy_hold_return_pdf_in,
+                                                    consistency_dict.get("window_pdf"))
+    best_window_pass_bool = bool(best_window_dict["pass_bool"])
+    baselines_pass_bool = bool(baseline_dict.get("pass_bool", False))
+    look_ahead_pass_bool = bool(look_ahead_dict.get("pass_bool", False))
+    part_a_pass_bool = bool(return_pass_bool and best_window_pass_bool and baselines_pass_bool and look_ahead_pass_bool)
+    part_a_dict = {"pass_bool": part_a_pass_bool, "return_pass_bool": return_pass_bool,
+                   "best_window_pass_bool": best_window_pass_bool, "best_window_dict": best_window_dict,
+                   "baselines_pass_bool": baselines_pass_bool,
+                   "constant_pass_bool": bool(baseline_dict.get("constant_pass_bool", False)),
+                   "random_pass_bool": bool(baseline_dict.get("random_pass_bool", False)),
+                   "random_timing_beaten_count": int(baseline_dict.get("random_timing_beaten_count", 0)),
+                   "random_timing_count": int(baseline_dict.get("random_timing_count", 0)),
+                   "look_ahead_pass_bool": look_ahead_pass_bool}
+    # PART (b): $0.02 SLIPPAGE STRICTLY ABOVE BUY-AND-HOLD AND CASH-RATE SENSITIVITY ABOVE BUY-AND-HOLD
+    cost_row_dict = None
+    for row_dict in list(cost_sensitivity_list_in or []):
+        if isinstance(row_dict, dict) and "slippage_per_share" in row_dict:
+            if abs(float(row_dict["slippage_per_share"]) - float(LOWER_TIER_SLIPPAGE_PER_SHARE)) <= 1e-9:
+                cost_row_dict = row_dict
+                break
+    if cost_row_dict is not None:
+        cost_strategy_float = float(cost_row_dict.get("strategy_total_return", float("nan")))
+        cost_buy_hold_float = float(cost_row_dict.get("buy_hold_total_return", float("nan")))
+        cost_pass_bool = bool(np.isfinite(cost_strategy_float) and np.isfinite(cost_buy_hold_float)
+                              and cost_strategy_float > cost_buy_hold_float)
+    else:
+        cost_strategy_float = float("nan")
+        cost_buy_hold_float = float("nan")
+        cost_pass_bool = False
+    cash_present_bool = isinstance(cash_rate_sensitivity_dict_in, dict) and len(cash_rate_sensitivity_dict_in) > 0
+    cash_pass_bool = bool(cash_present_bool and cash_rate_sensitivity_dict_in.get("strategy_above_buy_hold_bool") is True)
+    part_b_pass_bool = bool(cost_pass_bool and cash_pass_bool)
+    part_b_dict = {"pass_bool": part_b_pass_bool, "slippage_per_share": float(LOWER_TIER_SLIPPAGE_PER_SHARE),
+                   "cost_row_present_bool": bool(cost_row_dict is not None),
+                   "cost_strategy_total_return": cost_strategy_float,
+                   "cost_buy_hold_total_return": cost_buy_hold_float, "cost_pass_bool": cost_pass_bool,
+                   "cash_row_present_bool": cash_present_bool, "cash_pass_bool": cash_pass_bool}
+    # PART (c) CODE HALF: VERSION 1.0 OR BUG-FIX AMENDMENT, AND DERIVED FROM NONE
+    record_present_bool = isinstance(preregistration_dict_in, dict) and len(preregistration_dict_in) > 0
+    protocol_version_str = str(preregistration_dict_in.get("protocol_version") or "").strip() if record_present_bool else ""
+    raw_label = preregistration_dict_in.get("amendment_label_str") if record_present_bool else None
+    amendment_label_str = str(raw_label).strip().lower() if raw_label is not None else None
+    version_pass_bool = bool(record_present_bool and (protocol_version_str == "1.0" or amendment_label_str == "bug-fix"))
+    derived_from_str = str(preregistration_dict_in.get("derived_from_str") or "") if record_present_bool else ""
+    derived_norm_str = derived_from_str.strip().rstrip(".").strip().lower()
+    derived_from_pass_bool = bool(record_present_bool and derived_norm_str == "none")
+    part_c_pass_bool = bool(record_present_bool and version_pass_bool and derived_from_pass_bool)
+    part_c_dict = {"pass_bool": part_c_pass_bool, "record_present_bool": record_present_bool,
+                   "protocol_version_str": protocol_version_str, "amendment_label_str": amendment_label_str,
+                   "version_pass_bool": version_pass_bool, "derived_from_str": derived_from_str,
+                   "derived_from_pass_bool": derived_from_pass_bool}
+    reached_bool = bool(part_a_pass_bool and part_b_pass_bool and part_c_pass_bool)
+    return {"verdict_str": LOWER_TIER_REACHED_STR if reached_bool else LOWER_TIER_NOT_REACHED_STR,
+            "reached_bool": reached_bool, "part_a_dict": part_a_dict, "part_b_dict": part_b_dict,
+            "part_c_dict": part_c_dict, "idea_condition_str": LOWER_TIER_IDEA_TO_CONFIRM_STR,
+            "consistency_pass_bool": bool(consistency_dict.get("pass_bool", False)),
+            "multiple_testing_pass_bool": bool(multiple_testing_dict.get("pass_bool", False)),
+            "rule_str": LOWER_TIER_RULE_STR}
+
+
+# FUNCTION: THE LOWER TIER AS ONE LINE (report.md ONLY; D2, D9)
+def get_lower_tier_line_str(lower_tier_dict_in):
+    """
+    Args:
+        lower_tier_dict_in (dict): Output of get_lower_tier_dict
+
+    Returns:
+        str: One line
+    """
+    # THE VERDICT, EACH CONDITION AS YES/NO, THE BEST WINDOW MONTHS, AND THE IDEA CONFIRMATION NOTE
+    lt_dict = lower_tier_dict_in or {}
+    part_a_dict = lt_dict.get("part_a_dict") or {}
+    part_b_dict = lt_dict.get("part_b_dict") or {}
+    part_c_dict = lt_dict.get("part_c_dict") or {}
+    best_dict = part_a_dict.get("best_window_dict") or {}
+    yes_no = lambda value_in: "yes" if value_in else "no"
+    start_month = best_dict.get("best_start_month")
+    end_month = best_dict.get("best_end_month")
+    window_str = f"{start_month}..{end_month}" if start_month and end_month else "n/a"
+    verdict_upper_str = str(lt_dict.get("verdict_str", LOWER_TIER_NOT_REACHED_STR)).upper()
+    idea_str = str(lt_dict.get("idea_condition_str", LOWER_TIER_IDEA_TO_CONFIRM_STR))
+    return (f"Lower tier (for Nicolas; never a pass; not shown to agents): {verdict_upper_str} "
+            f"(return: {yes_no(part_a_dict.get('return_pass_bool'))}; "
+            f"best-window removed [{window_str}]: {yes_no(part_a_dict.get('best_window_pass_bool'))}; "
+            f"baselines: {yes_no(part_a_dict.get('baselines_pass_bool'))}; "
+            f"look-ahead: {yes_no(part_a_dict.get('look_ahead_pass_bool'))}; "
+            f"cost $0.02: {yes_no(part_b_dict.get('cost_pass_bool'))}; "
+            f"cash rate: {yes_no(part_b_dict.get('cash_pass_bool'))}; "
+            f"version/amendment: {yes_no(part_c_dict.get('version_pass_bool'))}; "
+            f"derived-from none: {yes_no(part_c_dict.get('derived_from_pass_bool'))}; "
+            f"idea: {idea_str}).")
+
+
 # FUNCTION: A SHORT MARKDOWN SUMMARY OF THE VERDICT
 def get_report_markdown_str(report_dict_in):
     """
@@ -546,6 +745,9 @@ def get_report_markdown_str(report_dict_in):
     holdout_label_dict = report_dict_in.get("holdout_label_dict") or {}
     if holdout_label_dict:
         line_list.extend(["", get_holdout_label_line_str(holdout_label_dict)])
+    lower_tier_dict = report_dict_in.get("lower_tier_dict") or {}
+    if lower_tier_dict:
+        line_list.extend(["", get_lower_tier_line_str(lower_tier_dict)])
     grade_dict = report_dict_in.get("grade_dict") or {}
     if grade_dict:
         line_list.extend(["", f"Grade (what the planner sees): {grade_dict.get('grade_str')}; "
