@@ -12,8 +12,9 @@ are **kept across experiments**: re-running an experiment never requires re-runn
 | 04 | `step04_TSCTX_data_collection.ipynb` | `store02_workzone/step04_TSCTX_data/` (context features, tested for look-ahead) | exp01 |
 | 05 | `step05_TSBAR_data_collection.ipynb` | `store03_goldzone/step05_TSBAR_data/` (barrier targets, 32 SL/TP distances) | exp01 |
 | 06 | `step06_TSDAY_data_collection.ipynb` | `store02_workzone/step06_TSDAY_data/TSDAY_data.csv` (one row per session) | the daily experiments (TSDAY source) |
-| 07 | `step07_VIX_data_check.ipynb` | `store04_experiments/vix_data_layer/step07_VIX_data_check/` (coverage, daily vs 1-minute agreement, feature distribution; loads cut at 2026-04-15) | exp12, exp13 (the VIX features are rebuilt in memory by `so.features.vix_features`) |
+| 07 | `step07_VIX_data_check.ipynb` | `store04_experiments/vix_data_layer/step07_VIX_data_check/` (coverage, daily vs 1-minute agreement, feature distribution; development view only, holdout guard on) | exp12, exp13 (the VIX features are rebuilt in memory by `so.features.vix_features`) |
 
+`scripts/build_pipeline_data.py` builds the data (steps 01-06); the notebooks only show it for inspection and plotting.
 Steps 00-05 are the notebooks of the previous workspace with only their imports changed (logic unchanged); their caches
 (steps 01-05) were built and corrected on 2026-10-04/05 and are kept as they are. Step 06 is the former step 09 (TSDAY)
 without its result tables (base rates by year belong to the experiments, which control which period they look at).
@@ -24,12 +25,22 @@ changes the meaning of the cached files**: regenerate the affected steps and sta
 
 ## When new raw data arrives
 
-1. Run step 00. If it reports bad ticks: `python scripts/fix_raw_bad_ticks.py` (dry run), then `--apply`, then step 00 again.
-2. Run steps 01 -> 04 for the missing dates (ignore mode `"I"`).
-3. Run step 05: regenerate the incomplete dates (mode `"W"`), then the missing ones.
-4. Run step 06.
-5. Nicolas runs `scripts/refresh_development_view.py`, which moves the development view and the quarantine forward.
-   Experiments read the view through the point-in-time layer; they have no data step of their own.
+**Refresh of the development view (so-vm, as nico).** A refresh adds downloaded data; it does not move the holdout
+window. Queue empty and no cycle running.
+
+1. `touch /srv/so/data/control/STOP`, then `ls -A /srv/so/data/store04_experiments/queue/pending /srv/so/data/store04_experiments/queue/running` (both empty).
+2. `cd ~/workspace && git switch main && git pull --ff-only`; `git rev-parse HEAD` is the deployed commit.
+3. `df -h /srv/so`: at least 60 GB free.
+4. `sudo /usr/local/lib/so/so-raw mount` must end `check passed`.
+5. Plan (writes nothing): `SO_DATA_PATH=/srv/so/data SO_QUARANTINE_PATH=/srv/so/quarantine /opt/so/venvs/main/bin/python -I -B scripts/refresh_development_view.py --plan --keep-window`
+6. Refresh: the same command with `--run-pipeline --keep-window` instead of `--plan --keep-window`. The first one on so-vm may copy every file again (the stored time stamps come from Windows): about 53 GB.
+7. `sudo /usr/local/lib/so/so-raw check` again (an ingest during the refresh shows here), then `sudo /usr/local/lib/so/so-raw umount`.
+8. `sudo -u so_runner find /srv/so/data/store01_rawzone /srv/so/data/store02_workzone /srv/so/data/store03_goldzone -type f ! -readable | wc -l` prints 0 (the judge can read every view file). Then `rm /srv/so/data/control/STOP`. The next run checks the view against its manifest before it starts.
+
+**The refresh stops on a data-quality issue:** nothing was changed. (The check does not see a session that merely starts late or ends early.) Nicolas looks at the dates printed. If he accepts them, a pull request adds rows to `records/bar_quality_allow.csv`; he never corrects bars here.
+**It stops after "deleted VIEW.json":** every run is refused until a refresh finishes; fix the cause and run step 6 again, or restore `/srv/so/data` from the backup.
+
+**Slide (moves the holdout window).** Not before the first design reaches the lower tier (`docs/STAGE1_RESEARCH_PLAN.md` 1.1 point 5). Decide and write down before it: how the window covers the confirming data (a slide, or a forward-only evaluation); whether the frozen V reference stays; that rows before and after the slide are not comparable; what the family and holdout ledgers say. Then step 6 with `--slide` and the window id that step 5 printed. The refresh commits `records/holdout_windows.csv` locally: that commit goes through a pull request and a deploy, and until then the runner refuses every job.
 
 ## Known limitations (kept as they are)
 

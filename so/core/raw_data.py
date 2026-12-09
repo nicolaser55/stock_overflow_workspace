@@ -1,3 +1,6 @@
+from datetime import datetime
+import os
+import re
 import pandas as pd
 # IMPORT PATHS
 from so import paths
@@ -11,14 +14,64 @@ from so.features.ohlcv_data_utils import format_ohlcv_pdf
 """
 Raw Data Loading (the same reading in every notebook)
 
-The raw IBKR files are yearly CSVs in paths.LOCAL_OHLCV_DATA_FILE_PATH_STR. Timestamps are parsed as UTC and converted
-to New York time; the session date is taken from the New York timestamp.
+The raw IBKR files are dated CSVs (yearly YYYY, monthly YYYYMM or daily YYYYMMDD) in paths.LOCAL_OHLCV_DATA_FILE_PATH_STR.
+Timestamps are parsed as UTC and converted to New York time; the session date is taken from the New York timestamp.
 """
+
+# VALID RAW SPY CSV NAME: ohlcv_data_ + YYYY, YYYYMM OR YYYYMMDD + .csv
+SPY_FILE_NAME_PATTERN = re.compile(r"^ohlcv_data_(\d{4}|\d{6}|\d{8})\.csv$")
+
+
+# FUNCTION: WHETHER A FILE NAME IS A VALID DATED RAW SPY CSV
+def is_valid_spy_file_name_bool(file_name_str_in):
+    """
+    True when file_name_str_in is exactly ohlcv_data_<YYYY|YYYYMM|YYYYMMDD>.csv with a real calendar date.
+
+    Args:
+        file_name_str_in (str): Base file name
+
+    Returns:
+        bool: Valid dated SPY CSV name
+    """
+    # MATCH PREFIX, DIGIT LENGTH AND EXACT .csv SUFFIX
+    match = SPY_FILE_NAME_PATTERN.match(str(file_name_str_in))
+    if match is None:
+        return False
+    token_str = match.group(1)
+    fmt_str = "%Y" if len(token_str) == 4 else "%Y%m" if len(token_str) == 6 else "%Y%m%d"
+    try:
+        datetime.strptime(token_str, fmt_str)
+    except ValueError:
+        return False
+    return True
+
+
+# FUNCTION: LIST AND VALIDATE THE DATED RAW SPY CSV FILES
+def get_spy_file_path_list(raw_path_str_in=None):
+    """
+    Sorted .csv files in raw_path_str_in. Raises ValueError naming any .csv file whose name is not
+    ohlcv_data_<YYYY|YYYYMM|YYYYMMDD>.csv with a real calendar date. Other extensions are ignored.
+
+    Args:
+        raw_path_str_in (str | None): Raw folder (None = paths.LOCAL_OHLCV_DATA_FILE_PATH_STR)
+
+    Returns:
+        list[str]: Sorted CSV file paths
+    """
+    # COLLECT EVERY CSV FILE AND REFUSE ANY UNEXPECTED NAME
+    raw_path_str = raw_path_str_in or paths.LOCAL_OHLCV_DATA_FILE_PATH_STR
+    csv_path_list = sorted(file_path for file_path in get_path_file_list(raw_path_str) if file_path.lower().endswith(".csv"))
+    bad_name_list = [os.path.basename(file_path) for file_path in csv_path_list
+                     if not is_valid_spy_file_name_bool(os.path.basename(file_path))]
+    if bad_name_list:
+        raise ValueError(f"❌ Unexpected CSV file name(s) in raw SPY folder: {', '.join(bad_name_list)}")
+    return csv_path_list
+
 
 # FUNCTION: READ THE RAW MINUTE BARS
 def _read_raw_ohlcv_pdf(raw_path_str_in=None):
     """
-    Reads every raw CSV file of the raw folder into one DataFrame, with New York timestamps and the session date.
+    Reads every dated raw CSV file of the raw folder into one DataFrame, with New York timestamps and the session date.
     Private: a caller that wants bars uses get_complete_ohlcv_pdf, which applies the development-view guard.
 
     Args:
@@ -27,9 +80,8 @@ def _read_raw_ohlcv_pdf(raw_path_str_in=None):
     Returns:
         pd.DataFrame: Raw minute bars (every raw column kept), timestamp in New York time, date
     """
-    # COLLECT THE CSV FILES OF THE RAW FOLDER
-    raw_path_str = raw_path_str_in or paths.LOCAL_OHLCV_DATA_FILE_PATH_STR
-    file_path_list = sorted(file_path for file_path in get_path_file_list(raw_path_str) if file_path.lower().endswith(".csv"))
+    # COLLECT THE DATED CSV FILES OF THE RAW FOLDER
+    file_path_list = get_spy_file_path_list(raw_path_str_in)
     # READ THE FILES
     raw_ohlcv_pdf = read_pdf_from_csv_file_path_list(file_path_list)
     # DROP REPEATED COLUMN NAMES (AN EXPORTED COPY CAN CARRY TWO "date" COLUMNS)

@@ -110,7 +110,7 @@ def write_raw_csv(folder_str_in, date_str_list_in):
     os.makedirs(folder_str, exist_ok=True)
     row_dict_list = [{"timestamp": f"{date_str} 14:30:00+00:00", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000}
                      for date_str in date_str_list_in]
-    pd.DataFrame(row_dict_list).to_csv(f"{folder_str}ohlcv_data_test.csv", index=False)
+    pd.DataFrame(row_dict_list).to_csv(f"{folder_str}ohlcv_data_2025.csv", index=False)
     return folder_str
 
 # FUNCTION: TEST THE WINDOW ARITHMETIC
@@ -371,7 +371,10 @@ def test_pipeline_holdout_flag():
                             break
                     end_int += 1
                 call_text = notebook_text[found_int:end_int + 1]
-                assert "enforce_holdout_bool_in=False" in call_text, f"{notebook_path} {call_name_str}"
+                if notebook_path == "step07_VIX_data_check.ipynb":
+                    assert "enforce_holdout_bool_in=False" not in call_text, f"{notebook_path} {call_name_str}"
+                else:
+                    assert "enforce_holdout_bool_in=False" in call_text, f"{notebook_path} {call_name_str}"
                 search_from_int = end_int + 1
     # WITH THE WINDOW OPEN, THE UNGUARDED LOADER STILL SEES THE LAST RAW SESSION
     raw_path_str = write_raw_csv(os.path.join(TEMP_ROOT_STR, "raw_pipeline"), ["2025-10-09", "2025-10-10", "2026-08-13"])
@@ -645,7 +648,8 @@ def test_view_stamp():
         None
     """
     # THE MESSAGE THE REFRESH MUST PRODUCE
-    assert VIEW_STALE_MESSAGE_STR == "development view is missing or stale: Nicolas must run the refresh"
+    assert VIEW_STALE_MESSAGE_STR == ("development view is missing or does not match the active holdout window: "
+                                      "Nicolas must run the refresh, or merge and deploy the pull request with records/holdout_windows.csv")
     view_path_str = os.path.join(TEMP_ROOT_STR, "VIEW.json")
     # A MISSING FILE
     if os.path.isfile(view_path_str):
@@ -677,7 +681,8 @@ def test_holdout_flag_scan():
         None
     """
     # SCAN SOURCE FILES OUTSIDE THE ALLOWED PLACES
-    allowed_file_set = {"scripts/holdout_evaluate.py", "so/core/holdout.py"}
+    allowed_file_set = {"scripts/holdout_evaluate.py", "scripts/build_pipeline_data.py",
+                        "scripts/refresh_development_view.py", "so/core/holdout.py"}
     needle_str = "enforce_holdout_bool_in=False"
     offender_list = []
     for root_str, dir_list, file_list in os.walk(WORKSPACE_PATH_STR):
@@ -698,8 +703,8 @@ def test_holdout_flag_scan():
     # THE DESIGN-CODE GUARD (WHICH CLOSES IT) AND THE DOCUMENTS THAT FORBID IT (THE WINDOWS AGENT ACCESS CHECK, WHICH
     # REQUIRED IT UNSET, WAS REMOVED 2026-12-01)
     quarantine_allowed_set = {"so/paths.py", "so/core/holdout.py", "so/runner/run.py", "scripts/holdout_evaluate.py",
-                              "scripts/refresh_development_view.py", "so/runner/guard.py", "README.md",
-                              ".cursor/rules/research-integrity.mdc"}
+                              "scripts/build_pipeline_data.py", "scripts/refresh_development_view.py", "so/runner/guard.py", "README.md",
+                              "pipeline/README.md", ".cursor/rules/research-integrity.mdc"}
     quarantine_offender_list = []
     for root_str, dir_list, file_list in os.walk(WORKSPACE_PATH_STR):
         dir_list[:] = [dir_name for dir_name in dir_list if dir_name not in {".git", "venv-main", "__pycache__", "logs"}]
@@ -1039,7 +1044,102 @@ def test_bar_quality_counts():
                             "outside_schedule_bar_count": 1, "missing_session_count": 1, "broken_candle_count": 1,
                             "bad_tick_count": 1}, dirty_counts
     assert get_bar_quality_signature_str(dirty_counts) == "repeated=1,short=1,no_entry=1,outside=1,missing=1,candle=1,tick=1"
-    passed("bar quality counts and signature (M5-03): clean zeros, each of 7 defects counts 1")
+    # ISSUE TABLE SUMS TO THE EXACT SAME COUNTS ON BOTH FIXTURES
+    from so.core.data_quality import (
+        BAR_QUALITY_KIND_TO_COUNT_KEY_DICT,
+        get_bar_quality_gate_dict,
+        get_bar_quality_issue_pdf,
+        read_bar_quality_allow_pdf,
+    )
+    assert get_bar_quality_issue_pdf(clean_pdf, session_list[0], session_list[-1]).empty
+    dirty_issue_pdf = get_bar_quality_issue_pdf(pd.DataFrame(dirty_rows), session_list[0], session_list[-1])
+    assert len(dirty_issue_pdf) == 7
+    for kind_str, count_key_str in BAR_QUALITY_KIND_TO_COUNT_KEY_DICT.items():
+        sum_int = int(dirty_issue_pdf.loc[dirty_issue_pdf["kind"] == kind_str, "count"].sum())
+        assert sum_int == dirty_counts[count_key_str], (kind_str, sum_int, dirty_counts[count_key_str])
+    # ALLOW-LIST PARSER AND GATE CHECKS
+    allow_dir_str = tempfile.mkdtemp(prefix="so_allow_test_")
+    try:
+        assert read_bar_quality_allow_pdf(os.path.join(allow_dir_str, "missing.csv")).empty
+        bad_hdr_str = os.path.join(allow_dir_str, "bad_hdr.csv")
+        pd.DataFrame([{"date": "2024-06-03", "kind": "missing", "count": 1, "reason": "x"}]).to_csv(bad_hdr_str, index=False)
+        for bad_name_str, bad_df in [
+            ("bad_hdr.csv", pd.DataFrame([{"date": "2024-06-03", "kind": "missing", "count": 1, "reason": "x"}])),
+            ("bad_kind.csv", pd.DataFrame([{"session_date": "2024-06-03", "kind": "bogus", "count": 1, "reason": "x"}])),
+            ("dup_key.csv", pd.DataFrame([
+                {"session_date": "2024-06-03", "kind": "missing", "count": 1, "reason": "a"},
+                {"session_date": "2024-06-03", "kind": "missing", "count": 1, "reason": "b"},
+            ])),
+        ]:
+            bad_path_str = os.path.join(allow_dir_str, bad_name_str)
+            bad_df.to_csv(bad_path_str, index=False)
+            try:
+                read_bar_quality_allow_pdf(bad_path_str)
+                raise AssertionError(f"bad allow-list accepted: {bad_name_str}")
+            except ValueError:
+                pass
+        # WINDOW STARTS AT session_list[5]: DAYS 0..4 BEFORE START (5 ISSUES), DAYS 5..6 ON/AFTER START (2 ISSUES)
+        window_start = session_list[5]
+        before_allow_pdf = dirty_issue_pdf[dirty_issue_pdf["session_date"] < window_start].copy()
+        before_allow_pdf["reason"] = "accepted"
+        ok_path_str = os.path.join(allow_dir_str, "ok.csv")
+        before_allow_pdf[["session_date", "kind", "count", "reason"]].to_csv(ok_path_str, index=False)
+        ok_gate_dict = get_bar_quality_gate_dict(dirty_issue_pdf, read_bar_quality_allow_pdf(ok_path_str), window_start)
+        assert ok_gate_dict["pass_bool"] is True and ok_gate_dict["window_issue_count"] == 2
+        # DIFFERENT COUNT REFUSES
+        diff_allow_pdf = before_allow_pdf.copy()
+        diff_allow_pdf.iloc[0, diff_allow_pdf.columns.get_loc("count")] = 2
+        diff_gate_dict = get_bar_quality_gate_dict(dirty_issue_pdf, diff_allow_pdf, window_start)
+        assert diff_gate_dict["pass_bool"] is False and len(diff_gate_dict["unaccepted"]) == 1 and len(diff_gate_dict["unmatched"]) == 1
+        # UNMATCHED ROW REFUSES
+        extra_row_pdf = pd.DataFrame([{"session_date": pd.Timestamp("2020-01-02").date(), "kind": "missing", "count": 1, "reason": "vanished"}])
+        extra_gate_dict = get_bar_quality_gate_dict(dirty_issue_pdf, pd.concat([before_allow_pdf, extra_row_pdf], ignore_index=True), window_start)
+        assert extra_gate_dict["pass_bool"] is False and len(extra_gate_dict["unmatched"]) == 1
+        # ALLOW ROW ON WINDOW START RAISES
+        on_start_pdf = pd.DataFrame([{"session_date": window_start, "kind": "candle", "count": 1, "reason": "bad"}])
+        try:
+            get_bar_quality_gate_dict(dirty_issue_pdf, on_start_pdf, window_start)
+            raise AssertionError("allow row on window start was accepted")
+        except ValueError as error:
+            assert str(window_start) not in str(error)
+    finally:
+        shutil.rmtree(allow_dir_str, ignore_errors=True)
+    passed("bar quality counts, issue table, allow-list and gate (M5-03)")
+
+
+# FUNCTION: TEST THAT THE SPY LOADER READS DATED CSV FILES ONLY
+def test_spy_file_name_rule():
+    """
+    get_spy_file_path_list accepts yearly, monthly and daily names, ignores non-CSV extensions such as .tmp,
+    and refuses stray or invalid-date CSV names.
+
+    Returns:
+        None
+    """
+    # TEMPORARY SPY FOLDER WITH ONE NAME OF EACH FORM AND A .tmp FILE
+    from so.core.raw_data import get_spy_file_path_list
+    spy_dir_str = tempfile.mkdtemp(prefix="so_spy_names_")
+    try:
+        valid_name_list = ["ohlcv_data_2024.csv", "ohlcv_data_202501.csv", "ohlcv_data_20250203.csv"]
+        for name_str in valid_name_list:
+            open(os.path.join(spy_dir_str, name_str), "w", encoding="utf-8").close()
+        open(os.path.join(spy_dir_str, "ohlcv_data_2024.tmp"), "w", encoding="utf-8").close()
+        found_list = [os.path.basename(p) for p in get_spy_file_path_list(spy_dir_str + "/")]
+        assert found_list == sorted(valid_name_list), found_list
+        # REFUSE EACH STRAY OR INVALID-DATE CSV NAME
+        for bad_name_str in ["ohlcv_data_2024 - Copy.csv", "ohlcv_data_test.csv", "ohlcv_data_20241399.csv"]:
+            bad_path_str = os.path.join(spy_dir_str, bad_name_str)
+            open(bad_path_str, "w", encoding="utf-8").close()
+            try:
+                get_spy_file_path_list(spy_dir_str + "/")
+                raise AssertionError(f"bad SPY file name was accepted: {bad_name_str}")
+            except ValueError as error:
+                assert bad_name_str in str(error), str(error)
+            finally:
+                os.remove(bad_path_str)
+    finally:
+        shutil.rmtree(spy_dir_str, ignore_errors=True)
+    passed("SPY file name rule: yearly/monthly/daily accepted, .tmp ignored, stray/invalid names refused")
 
 
 # RUN THE SUITE
@@ -1066,6 +1166,7 @@ if __name__ == "__main__":
         test_view_manifest_check()
         test_quarantine_copy_check()
         test_bar_quality_counts()
+        test_spy_file_name_rule()
         # THE REAL REGISTRY IS UNCHANGED (IT MAY ALREADY EXIST; THIS SUITE MUST NOT WRITE IT)
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL
         if REAL_WINDOWS_EXISTS_BOOL:

@@ -66,7 +66,9 @@ reads them and refuses another contract version.
   design inputs and do not use these feature clocks.
 
 The SPY evidence is the raw files: 2005-01-03 has 390 bars from 09:30 through 15:59, and the half day 2005-11-25 has
-210 bars from 09:30 through 12:59. That is a start label. VIX 2005-10-03 runs 09:31 through 16:14, and VIX3M
+210 bars from 09:30 through 12:59. That is a start label. Raw SPY files are named by year, month or day
+(`ohlcv_data_YYYY.csv`, `ohlcv_data_YYYYMM.csv`, `ohlcv_data_YYYYMMDD.csv`). Their `date` column disagrees with
+`timestamp` on 21 sessions of 2005-2008 and is not used. The 2006 SPY file has an extra `highest_val` column. VIX 2005-10-03 runs 09:31 through 16:14, and VIX3M
 2009-08-12 runs 09:31 through 15:59. The inventory says that label is not proven, so the same later rule is used.
 VIX daily timestamps are midnight New York (observed on 2005-10-03). The decision moment is the end of the 15:58 bar,
 15:59:00, which is the decision bar `so.features.daily_features` uses; the fill is the open of the next bar.

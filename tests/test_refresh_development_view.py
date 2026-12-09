@@ -34,9 +34,12 @@ assert_temporary_data_root()
 # IMPORT THE SHARED MODULES AND THE REFRESH SCRIPT
 import pandas as pd
 from so import paths, config
+from so.core.data_quality import get_bar_quality_issue_pdf
 from so.core.datetime_utils import ny_tz, get_date_range_market_schedule_pdf
 from so.core.holdout import compute_holdout_window_dict, open_holdout_window_dict, get_active_holdout_window_dict
+from so.core.raw_data import get_complete_ohlcv_pdf
 from so.features.barrier_labels import encode_TSBAR_cell_str
+import refresh_development_view
 from refresh_development_view import (
     UNRESOLVED_TSBAR_CELL_STR,
     check_refresh_roots_dict,
@@ -51,9 +54,34 @@ from refresh_development_view import (
 REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
 REAL_WINDOWS_EXISTS_BOOL = os.path.isfile(REAL_WINDOWS_PATH_STR)
 REAL_WINDOWS_SIZE_INT = os.path.getsize(REAL_WINDOWS_PATH_STR) if REAL_WINDOWS_EXISTS_BOOL else None
-# POINT THE SUITE AT A TEMPORARY REGISTRY
+# POINT THE SUITE AT A TEMPORARY REGISTRY AND A TEMPORARY BAR-QUALITY ALLOW-LIST
 REGISTRY_PATH_STR = os.path.join(TEMP_VIEW_STR, "holdout_windows.csv")
+TEMP_ALLOW_PATH_STR = os.path.join(TEMP_VIEW_STR, "bar_quality_allow.csv")
 paths.HOLDOUT_WINDOWS_FILE_PATH_STR = REGISTRY_PATH_STR
+refresh_development_view.BAR_QUALITY_ALLOW_PATH_STR = TEMP_ALLOW_PATH_STR
+
+
+# FUNCTION: WRITE A TEMPORARY BAR-QUALITY ALLOW-LIST FROM THE SYNTHETIC TREE'S PRE-WINDOW ISSUES
+def write_allow_list_from_bars_str(raw_path_str_in, start_date_in, dest_path_str_in):
+    """
+    Computes get_bar_quality_issue_pdf on a synthetic raw folder and writes pre-window issues as the allow-list.
+
+    Args:
+        raw_path_str_in (str): Synthetic raw SPY folder
+        start_date_in (datetime.date): Window start
+        dest_path_str_in (str): Destination allow-list CSV
+
+    Returns:
+        str: Destination path
+    """
+    # TWO-BAR SYNTHETIC SESSIONS HAVE KNOWN QUALITY ISSUES BEFORE THE WINDOW START
+    ohlcv_pdf = get_complete_ohlcv_pdf(raw_path_str_in, enforce_holdout_bool_in=False)
+    session_list = sorted(set(ohlcv_pdf["date"].tolist()))
+    issue_pdf = get_bar_quality_issue_pdf(ohlcv_pdf, session_list[0], session_list[-1])
+    before_pdf = issue_pdf[issue_pdf["session_date"] < pd.Timestamp(start_date_in).date()].copy()
+    before_pdf["reason"] = "synthetic fixture"
+    before_pdf[["session_date", "kind", "count", "reason"]].to_csv(dest_path_str_in, index=False)
+    return dest_path_str_in
 
 # FUNCTION: PRINT A PASSED TEST
 def passed(name_str_in):
@@ -472,6 +500,7 @@ def test_first_view_cut_and_redact():
         marker_file.write("keep\n")
     # THE TWO UNDATED CONTRACT FILES (SPY DIVIDENDS, T-BILL): ROWS ARE CUT ON date, THE DAY EACH VALUE BECAME PUBLIC
     external_dict = write_external_quarantine_files(start_date)
+    write_allow_list_from_bars_str(paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR"), start_date, TEMP_ALLOW_PATH_STR)
     result_dict = run_refresh_development_view_dict(run_pipeline_bool_in=False)
     assert result_dict["slid_bool"] is False
     for relative_str, kept_line_list in external_dict.items():
@@ -587,8 +616,10 @@ def test_second_run_copies_nothing(tree_dict_in):
 # FUNCTION: TEST SLIDE, NEW SESSIONS AND FILLED LABELS
 def test_slide_moves_sessions_and_fills_labels(tree_dict_in):
     """
-    Adding sessions and re-running slides the window, copies the sessions that fell out of the holdout, and fills
-    the earlier TSBAR and TSDAY redactions.
+    Checks every branch of --keep-window / --slide (M5-05): --slide refused when nothing differs; both flags refused;
+    with newer sessions, neither flag or a wrong id exits 1 leaving VIEW.json and registry byte-identical;
+    --keep-window builds the same view files without sliding; --slide <new id> slides, copies newly unlocked sessions,
+    and fills earlier TSBAR and TSDAY redactions.
 
     Args:
         tree_dict_in (dict): Tree from the first build
@@ -596,12 +627,85 @@ def test_slide_moves_sessions_and_fills_labels(tree_dict_in):
     Returns:
         dict: Updated tree
     """
+    # SNAPSHOT VIEW FILES (STORE01-STORE03), VIEW.json AND REGISTRY BEFORE ADDING A LATER SESSION
+    def get_view_data_bytes_dict():
+        snap_dict = {}
+        for zone_str in ("store01_rawzone", "store02_workzone", "store03_goldzone"):
+            zone_path_str = os.path.join(TEMP_VIEW_STR, zone_str)
+            if not os.path.isdir(zone_path_str):
+                continue
+            for walk_root_str, _dir_list, file_list in os.walk(zone_path_str):
+                for file_name_str in file_list:
+                    full_str = os.path.join(walk_root_str, file_name_str)
+                    rel_str = os.path.relpath(full_str, TEMP_VIEW_STR).replace("\\", "/")
+                    snap_dict[rel_str] = Path_read_bytes(full_str)
+        return snap_dict
+
+    view_path_str = os.path.join(TEMP_VIEW_STR, "VIEW.json")
+    before_view_bytes = Path_read_bytes(view_path_str)
+    before_reg_bytes = Path_read_bytes(REGISTRY_PATH_STR)
+    before_files_dict = get_view_data_bytes_dict()
+    active_id_str = str(get_active_holdout_window_dict()["window_id"])
+    # --slide WHEN NOTHING DIFFERS REFUSES
+    try:
+        run_refresh_development_view_dict(run_pipeline_bool_in=False, slide_window_id_str_in=active_id_str)
+        raise AssertionError("--slide was accepted when nothing differed")
+    except SystemExit as error:
+        assert error.code == 1
+    # --keep-window AND --slide TOGETHER RAISE ValueError
+    try:
+        run_refresh_development_view_dict(run_pipeline_bool_in=False, keep_window_bool_in=True, slide_window_id_str_in=active_id_str)
+        raise AssertionError("both --keep-window and --slide were accepted")
+    except ValueError:
+        pass
     # APPEND THE LATER SESSION TO RAW AND TSDAY
     tree_dict = build_quarantine_tree_dict(add_later_bool_in=True)
     later_list = tree_dict["session_date_list"]
     later_window_dict = compute_holdout_window_dict(later_list)
     assert later_window_dict["start"] > tree_dict_in["start_date"]
-    result_dict = run_refresh_development_view_dict(run_pipeline_bool_in=False)
+    later_id_str = f"w{later_window_dict['start']:%Y%m%d}_{later_window_dict['end']:%Y%m%d}"
+    # NEITHER FLAG: EXIT 1, PRINTS BOTH IDS AND OPTIONS, VIEW.json AND REGISTRY BYTE-IDENTICAL
+    refuse_buf = io.StringIO()
+    with redirect_stdout(refuse_buf):
+        try:
+            run_refresh_development_view_dict(run_pipeline_bool_in=False)
+            raise AssertionError("slide without --slide or --keep-window was accepted")
+        except SystemExit as error:
+            assert error.code == 1
+    refuse_text_str = refuse_buf.getvalue()
+    assert active_id_str in refuse_text_str and later_id_str in refuse_text_str
+    assert "--keep-window" in refuse_text_str and "--slide" in refuse_text_str
+    assert Path_read_bytes(view_path_str) == before_view_bytes
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    # WRONG --slide ID: EXIT 1, VIEW.json AND REGISTRY BYTE-IDENTICAL
+    try:
+        run_refresh_development_view_dict(run_pipeline_bool_in=False, slide_window_id_str_in="w19990101_19991231")
+        raise AssertionError("wrong --slide window id was accepted")
+    except SystemExit as error:
+        assert error.code == 1
+    assert Path_read_bytes(view_path_str) == before_view_bytes
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    # --plan --keep-window PRINTS DECISION AND DOES NOT WRITE
+    plan_keep_buf = io.StringIO()
+    with redirect_stdout(plan_keep_buf):
+        plan_keep_res = run_refresh_development_view_dict(run_pipeline_bool_in=False, plan_bool_in=True, keep_window_bool_in=True)
+    assert plan_keep_res["plan_bool"] is True and "would keep window" in plan_keep_buf.getvalue()
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    # --keep-window: NEVER SLIDES, BUILDS THE EXACT SAME VIEW FILES AS BEFORE THE LATER SESSION WAS ADDED
+    keep_res = run_refresh_development_view_dict(run_pipeline_bool_in=False, keep_window_bool_in=True)
+    assert keep_res["slid_bool"] is False
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    assert get_view_data_bytes_dict() == before_files_dict
+    # --slide <new id>: UPDATE ALLOW-LIST FOR THE NEW START, CHECK --plan --slide, THEN SLIDE
+    write_allow_list_from_bars_str(paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR"),
+                                   later_window_dict["start"], TEMP_ALLOW_PATH_STR)
+    plan_slide_buf = io.StringIO()
+    with redirect_stdout(plan_slide_buf):
+        plan_slide_res = run_refresh_development_view_dict(run_pipeline_bool_in=False, plan_bool_in=True,
+                                                           slide_window_id_str_in=later_id_str)
+    assert plan_slide_res["plan_bool"] is True and f"would slide {active_id_str} -> {later_id_str}" in plan_slide_buf.getvalue()
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    result_dict = run_refresh_development_view_dict(run_pipeline_bool_in=False, slide_window_id_str_in=later_id_str)
     assert result_dict["slid_bool"] is True
     window_dict = get_active_holdout_window_dict()
     assert pd.Timestamp(window_dict["start"]).date() == later_window_dict["start"]
@@ -661,34 +765,37 @@ def test_planted_file_fails_scan(tree_dict_in):
     assert os.path.isfile(planted_str)
     passed("planted window file fails the scan and leaves VIEW.json absent")
 
-# FUNCTION: TEST THAT --run-pipeline COPIES NOTEBOOKS AND DOES NOT TOUCH THE REPO
-def test_run_pipeline_copies_notebooks():
+# FUNCTION: TEST THAT --run-pipeline USES THE BUILDER SCRIPT AND DOES NOT WRITE pipeline_runs
+def test_run_pipeline_command_and_env():
     """
-    --run-pipeline writes copies under the quarantine pipeline_runs folder and executes those copies, not the repo
-    notebooks.
+    --run-pipeline invokes scripts/build_pipeline_data.py --run with SO_DATA_PATH and SO_QUARANTINE_PATH both set
+    to the quarantine root, and writes nothing to pipeline_runs/.
 
     Returns:
         None
     """
-    # INJECT AN EXECUTOR THAT RECORDS THE PATHS IT WAS GIVEN
-    executed_list = []
-    repo_mtime_dict = {}
-    for notebook_str in ["pipeline/step00_data_quality_check.ipynb", "pipeline/step06_TSDAY_data_collection.ipynb"]:
-        repo_path_str = os.path.join(WORKSPACE_PATH_STR, notebook_str.replace("/", os.sep))
-        repo_mtime_dict[notebook_str] = os.stat(repo_path_str).st_mtime_ns
+    # INJECT AN EXECUTOR THAT RECORDS THE COMMAND AND CHILD ENVIRONMENT
+    recorded_list = []
 
-    def execute_copy(path_str_in):
-        executed_list.append(path_str_in)
-        assert "pipeline_runs" in path_str_in.replace("\\", "/")
-        assert os.path.abspath(path_str_in).startswith(os.path.abspath(TEMP_QUARANTINE_STR))
+    def execute_builder(command_list_in, env_dict_in):
+        recorded_list.append((list(command_list_in), dict(env_dict_in)))
 
-    run_refresh_development_view_dict(run_pipeline_bool_in=True, execute_func_in=execute_copy)
-    assert len(executed_list) == 7
-    assert all("pipeline_runs" in path_str.replace("\\", "/") for path_str in executed_list)
-    for notebook_str, mtime_ns in repo_mtime_dict.items():
-        repo_path_str = os.path.join(WORKSPACE_PATH_STR, notebook_str.replace("/", os.sep))
-        assert os.stat(repo_path_str).st_mtime_ns == mtime_ns
-    passed("run-pipeline executes copies under the quarantine and does not modify repo notebooks")
+    run_refresh_development_view_dict(run_pipeline_bool_in=True, execute_func_in=execute_builder)
+    assert len(recorded_list) == 1
+    command_list, child_env_dict = recorded_list[0]
+    expected_script_str = os.path.join(WORKSPACE_PATH_STR, "scripts", "build_pipeline_data.py")
+    assert command_list == [sys.executable, expected_script_str, "--run"], command_list
+    quarantine_abs_str = os.path.abspath(TEMP_QUARANTINE_STR)
+    assert os.path.abspath(child_env_dict["SO_DATA_PATH"]) == quarantine_abs_str
+    assert os.path.abspath(child_env_dict["SO_QUARANTINE_PATH"]) == quarantine_abs_str
+    assert not os.path.exists(os.path.join(TEMP_QUARANTINE_STR, "pipeline_runs"))
+    # CHECK PROVENANCE FIELDS IN view_manifest.json
+    with open(os.path.join(TEMP_VIEW_STR, "view_manifest.json"), encoding="utf-8") as manifest_file:
+        manifest_dict = json.load(manifest_file)
+    assert manifest_dict.get("workspace_commit")
+    assert "scripts/build_pipeline_data.py" in manifest_dict.get("builder_sha256_dict", {})
+    assert len(manifest_dict["builder_sha256_dict"]) == 9
+    passed("run-pipeline invokes build_pipeline_data.py --run with quarantine roots and writes manifest provenance")
 
 # FUNCTION: LINEAR TSBAR EXIT PLACEMENT (THE PRE-SCALE RULE)
 def get_linear_tsbar_exit_on_or_after_bool(cell_str_in, entry_value_in, bar_timestamp_list_in, first_holdout_ts_in):
@@ -906,11 +1013,16 @@ def test_refresh_timing_and_projection():
     saved_view_str = os.environ["SO_DATA_PATH"]
     saved_quarantine_str = os.environ["SO_QUARANTINE_PATH"]
     saved_registry_str = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
+    saved_allow_str = refresh_development_view.BAR_QUALITY_ALLOW_PATH_STR
     try:
         os.environ["SO_DATA_PATH"] = timing_view_str
         os.environ["SO_QUARANTINE_PATH"] = timing_quarantine_str
         paths.HOLDOUT_WINDOWS_FILE_PATH_STR = os.path.join(timing_view_str, "holdout_windows.csv")
         tree_dict = build_timing_tree_dict(timing_quarantine_str)
+        timing_allow_str = os.path.join(timing_view_str, "bar_quality_allow.csv")
+        write_allow_list_from_bars_str(paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR"),
+                                       tree_dict["start_date"], timing_allow_str)
+        refresh_development_view.BAR_QUALITY_ALLOW_PATH_STR = timing_allow_str
         open_holdout_window_dict(tree_dict["session_date_list"],
                                  f"OPEN {tree_dict['window_dict']['start']} {tree_dict['window_dict']['end']}",
                                  file_path_str_in=paths.HOLDOUT_WINDOWS_FILE_PATH_STR)
@@ -951,8 +1063,209 @@ def test_refresh_timing_and_projection():
         os.environ["SO_DATA_PATH"] = saved_view_str
         os.environ["SO_QUARANTINE_PATH"] = saved_quarantine_str
         paths.HOLDOUT_WINDOWS_FILE_PATH_STR = saved_registry_str
+        refresh_development_view.BAR_QUALITY_ALLOW_PATH_STR = saved_allow_str
         shutil.rmtree(timing_view_str, ignore_errors=True)
         shutil.rmtree(timing_quarantine_str, ignore_errors=True)
+
+# FUNCTION: TEST COPY FROM A 0400 SOURCE PRODUCES A WRITABLE AND REPLACEABLE VIEW FILE
+def test_copy_mode_from_0400_source():
+    """
+    A source file of mode 0400 copied into the view is writable by the owner and replaceable on a later build when
+    the source changes. Skipped on Windows.
+
+    Returns:
+        None
+    """
+    # POSIX PERMISSION BITS ONLY
+    if os.name == "nt":
+        passed("copy mode from 0400 source (skipped on Windows)")
+        return
+    import stat
+    from refresh_development_view import build_development_view_list, write_manifest_file
+    tmp_view_str = tempfile.mkdtemp(prefix="so_mode_view_")
+    tmp_q_str = tempfile.mkdtemp(prefix="so_mode_q_")
+    saved_view_str = os.environ["SO_DATA_PATH"]
+    saved_q_str = os.environ["SO_QUARANTINE_PATH"]
+    src_path_str = os.path.join(tmp_q_str, "store01_rawzone", "ibkr_spy_1min", "ohlcv_data_2023.csv")
+    try:
+        os.environ["SO_DATA_PATH"] = tmp_view_str
+        os.environ["SO_QUARANTINE_PATH"] = tmp_q_str
+        session_list = get_session_date_list("2023-01-03", "2023-01-04")
+        start_date = pd.Timestamp("2024-01-16").date()
+        first_bytes = write_raw_csv_bytes(src_path_str, session_list[:1])
+        os.chmod(src_path_str, 0o400)
+        record_list = build_development_view_list(tmp_view_str, tmp_q_str, start_date, session_list)
+        write_manifest_file(tmp_view_str, start_date, record_list)
+        dest_path_str = os.path.join(tmp_view_str, "store01_rawzone", "ibkr_spy_1min", "ohlcv_data_2023.csv")
+        assert os.path.isfile(dest_path_str)
+        assert bool(os.stat(dest_path_str).st_mode & stat.S_IWUSR), "view file is not owner-writable"
+        assert Path_read_bytes(dest_path_str) == first_bytes
+        # UPDATE THE SOURCE (STILL 0400) AND REBUILD: THE VIEW FILE MUST BE REPLACED
+        os.chmod(src_path_str, 0o600)
+        second_bytes = write_raw_csv_bytes(src_path_str, session_list)
+        os.chmod(src_path_str, 0o400)
+        build_development_view_list(tmp_view_str, tmp_q_str, start_date, session_list)
+        assert Path_read_bytes(dest_path_str) == second_bytes
+    finally:
+        if os.path.isfile(src_path_str):
+            os.chmod(src_path_str, 0o600)
+        os.environ["SO_DATA_PATH"] = saved_view_str
+        os.environ["SO_QUARANTINE_PATH"] = saved_q_str
+        shutil.rmtree(tmp_view_str, ignore_errors=True)
+        shutil.rmtree(tmp_q_str, ignore_errors=True)
+    passed("copy mode from 0400 source: view file is owner-writable and replaceable on a second build")
+
+
+# FUNCTION: TEST THAT A STRAY CSV IN THE VIEW'S SPY FOLDER FAILS THE SCAN
+def test_stray_spy_csv_fails_scan(tree_dict_in):
+    """
+    A non-dated CSV planted in the view's SPY folder produces a scan finding.
+
+    Args:
+        tree_dict_in (dict): Tree after the build
+
+    Returns:
+        None
+    """
+    # PLANT A STRAY CSV IN THE VIEW'S SPY FOLDER AND SCAN
+    from refresh_development_view import get_view_scan_finding_list
+    stray_path_str = os.path.join(TEMP_VIEW_STR, "store01_rawzone", "ibkr_spy_1min", "ohlcv_data_2023 - Copy.csv")
+    write_raw_csv_bytes(stray_path_str, [tree_dict_in["early_list"][0]])
+    try:
+        finding_list = get_view_scan_finding_list(TEMP_VIEW_STR, tree_dict_in["start_date"], tree_dict_in["session_date_list"])
+        assert any("ohlcv_data_2023 - Copy.csv" in finding_str for finding_str in finding_list), finding_list
+    finally:
+        if os.path.isfile(stray_path_str):
+            os.remove(stray_path_str)
+    passed("stray CSV planted in the view's SPY folder fails the scan")
+
+
+# FUNCTION: TEST THE BAR-QUALITY GATE INSIDE THE REFRESH (AUDIT M5-03)
+def test_bar_quality_gate_in_refresh(tree_dict_in):
+    """
+    An unaccepted pre-window issue, a count mismatch, or an unmatched allow row makes the refresh exit 1 with
+    VIEW.json byte-identical; an allow row on the window start raises; printed text holds no date on or after the
+    window start; --plan prints the gate lines and continues.
+
+    Args:
+        tree_dict_in (dict): Tree after the first build
+
+    Returns:
+        None
+    """
+    # SAVE THE EXISTING VIEW.json BYTES AND THE VALID ALLOW-LIST
+    view_path_str = os.path.join(TEMP_VIEW_STR, "VIEW.json")
+    before_view_bytes = Path_read_bytes(view_path_str)
+    valid_allow_pdf = pd.read_csv(TEMP_ALLOW_PATH_STR)
+    assert len(valid_allow_pdf) >= 1
+    start_date = tree_dict_in["start_date"]
+    window_date_str_list = [str(d) for d in tree_dict_in["session_date_list"] if d >= start_date]
+    try:
+        # UNACCEPTED ISSUE: DROP THE FIRST ALLOW ROW -> EXIT 1, VIEW.json UNTOUCHED, NO WINDOW DATE PRINTED
+        valid_allow_pdf.iloc[1:].to_csv(TEMP_ALLOW_PATH_STR, index=False)
+        out_buf = io.StringIO()
+        with redirect_stdout(out_buf):
+            try:
+                run_refresh_development_view_dict(run_pipeline_bool_in=False)
+                raise AssertionError("unaccepted bar quality issue was allowed")
+            except SystemExit as error:
+                assert error.code == 1
+        gate_text_str = out_buf.getvalue()
+        assert "bar quality unaccepted:" in gate_text_str, gate_text_str
+        assert "bar quality window_issue_count=" in gate_text_str, gate_text_str
+        for win_date_str in window_date_str_list:
+            assert win_date_str not in gate_text_str, f"window date leaked: {win_date_str}"
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+        # --plan PRINTS THE SAME GATE LINES AND CONTINUES
+        plan_buf = io.StringIO()
+        with redirect_stdout(plan_buf):
+            plan_res = run_refresh_development_view_dict(run_pipeline_bool_in=False, plan_bool_in=True)
+        assert plan_res["plan_bool"] is True
+        assert "bar quality unaccepted:" in plan_buf.getvalue()
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+        # DIFFERENT COUNT -> EXIT 1, VIEW.json UNTOUCHED
+        diff_pdf = valid_allow_pdf.copy()
+        diff_pdf.loc[0, "count"] = int(diff_pdf.loc[0, "count"]) + 1
+        diff_pdf.to_csv(TEMP_ALLOW_PATH_STR, index=False)
+        try:
+            run_refresh_development_view_dict(run_pipeline_bool_in=False)
+            raise AssertionError("allow row with wrong count was accepted")
+        except SystemExit as error:
+            assert error.code == 1
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+        # UNMATCHED ALLOW ROW -> EXIT 1, VIEW.json UNTOUCHED
+        extra_pdf = pd.concat([valid_allow_pdf, pd.DataFrame([{"session_date": "2020-01-02", "kind": "missing", "count": 1, "reason": "gone"}])], ignore_index=True)
+        extra_pdf.to_csv(TEMP_ALLOW_PATH_STR, index=False)
+        try:
+            run_refresh_development_view_dict(run_pipeline_bool_in=False)
+            raise AssertionError("unmatched allow row was accepted")
+        except SystemExit as error:
+            assert error.code == 1
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+        # ALLOW ROW ON WINDOW START -> RAISES ValueError, VIEW.json UNTOUCHED
+        bad_start_pdf = pd.concat([valid_allow_pdf, pd.DataFrame([{"session_date": str(start_date), "kind": "no_entry", "count": 1, "reason": "bad"}])], ignore_index=True)
+        bad_start_pdf.to_csv(TEMP_ALLOW_PATH_STR, index=False)
+        try:
+            run_refresh_development_view_dict(run_pipeline_bool_in=False)
+            raise AssertionError("allow row on window start was accepted")
+        except ValueError as error:
+            assert str(start_date) not in str(error)
+        assert Path_read_bytes(view_path_str) == before_view_bytes
+    finally:
+        valid_allow_pdf.to_csv(TEMP_ALLOW_PATH_STR, index=False)
+    passed("bar-quality gate in refresh: unaccepted/mismatch/unmatched exit 1 leaving VIEW.json untouched; window dates hidden; --plan continues")
+
+
+# FUNCTION: TEST SPY TIMESTAMP DATING AND VIX MIDNIGHT-UTC DATING (AUDIT M5-10)
+def test_spy_timestamp_dating_and_vix_midnight():
+    """
+    A SPY row whose date is before S but whose timestamp is on S is cut and fails the scan if planted; a pre-S
+    SPY date/timestamp mismatch is logged as info only (never a finding); a VIX daily file with midnight-UTC
+    timestamps still uses date so a row dated on S is cut.
+
+    Returns:
+        None
+    """
+    # ISOLATED TEMPORARY VIEW FOLDER
+    from refresh_development_view import get_view_scan_finding_list, write_cut_file_bytes
+    tmp_dir_str = tempfile.mkdtemp(prefix="so_m510_")
+    try:
+        start_date = pd.Timestamp("2024-01-16").date()
+        # SPY FILE WITH ONE CLEAN PRE-S ROW, ONE PRE-S MISMATCH ROW, AND ONE ROW WITH date < S BUT timestamp ON S
+        spy_src_str = os.path.join(tmp_dir_str, "src_spy.csv")
+        spy_dst_str = os.path.join(tmp_dir_str, "store01_rawzone", "ibkr_spy_1min", "ohlcv_data_2024.csv")
+        spy_rel_str = "store01_rawzone/ibkr_spy_1min/ohlcv_data_2024.csv"
+        with open(spy_src_str, "w", encoding="utf-8", newline="\n") as f:
+            f.write("date,timestamp,open,high,low,close,volume\n")
+            f.write("2024-01-11,2024-01-12 14:30:00+00:00,100,101,99,100,100\n")
+            f.write("2024-01-12,2024-01-16 14:30:00+00:00,100,101,99,100,100\n")
+        assert write_cut_file_bytes(spy_src_str, spy_dst_str, start_date, relative_path_str_in=spy_rel_str) is True
+        kept_spy_pdf = pd.read_csv(spy_dst_str, dtype=str)
+        assert len(kept_spy_pdf) == 1 and kept_spy_pdf.iloc[0]["timestamp"].startswith("2024-01-12")
+        # SCAN THE CUT VIEW: PRE-S MISMATCH IS NOT A FINDING AND IS LOGGED
+        log_buf = io.StringIO()
+        clean_findings = get_view_scan_finding_list(tmp_dir_str, start_date, [pd.Timestamp("2024-01-12").date(), start_date], log_file_in=log_buf)
+        assert clean_findings == [], clean_findings
+        assert "SPY date/timestamp mismatch: 1 rows in 1 files" in log_buf.getvalue(), log_buf.getvalue()
+        # PLANT THE UNCUT FILE IN THE VIEW -> SCAN FAILS BECAUSE timestamp IS ON S
+        shutil.copyfile(spy_src_str, spy_dst_str)
+        bad_findings = get_view_scan_finding_list(tmp_dir_str, start_date, [pd.Timestamp("2024-01-12").date(), start_date])
+        assert any("ohlcv_data_2024.csv" in item_str for item_str in bad_findings), bad_findings
+        # VIX DAILY FILE WITH MIDNIGHT-UTC TIMESTAMPS: date WINS SO 2024-01-16 (WHICH IS 2024-01-15 IN NY) IS CUT
+        vix_src_str = os.path.join(tmp_dir_str, "src_vix.csv")
+        vix_dst_str = os.path.join(tmp_dir_str, "store01_rawzone", "ibkr_vix_family", "vix_daily", "ohlcv_data_2024.csv")
+        vix_rel_str = "store01_rawzone/ibkr_vix_family/vix_daily/ohlcv_data_2024.csv"
+        with open(vix_src_str, "w", encoding="utf-8", newline="\n") as f:
+            f.write("date,timestamp,open,high,low,close,volume\n")
+            f.write("2024-01-15,2024-01-15 00:00:00+00:00,13,14,12,13,0\n")
+            f.write("2024-01-16,2024-01-16 00:00:00+00:00,14,15,13,14,0\n")
+        assert write_cut_file_bytes(vix_src_str, vix_dst_str, start_date, relative_path_str_in=vix_rel_str) is True
+        kept_vix_pdf = pd.read_csv(vix_dst_str, dtype=str)
+        assert list(kept_vix_pdf["date"]) == ["2024-01-15"], list(kept_vix_pdf["date"])
+    finally:
+        shutil.rmtree(tmp_dir_str, ignore_errors=True)
+    passed("SPY timestamp dating (cut, scan, info-only mismatch log) and VIX midnight-UTC dating (M5-10)")
+
 
 # RUN THE SUITE
 if __name__ == "__main__":
@@ -963,10 +1276,14 @@ if __name__ == "__main__":
         test_tsbar_exit_dict_matches_linear_walk()
         tree_dict = test_first_view_cut_and_redact()
         test_plan_does_not_write(tree_dict)
+        test_bar_quality_gate_in_refresh(tree_dict)
+        test_stray_spy_csv_fails_scan(tree_dict)
         test_second_run_copies_nothing(tree_dict)
-        test_run_pipeline_copies_notebooks()
+        test_run_pipeline_command_and_env()
         slid_tree_dict = test_slide_moves_sessions_and_fills_labels(tree_dict)
         test_planted_file_fails_scan(slid_tree_dict)
+        test_copy_mode_from_0400_source()
+        test_spy_timestamp_dating_and_vix_midnight()
         test_refresh_timing_and_projection()
         # THE REAL REGISTRY IS UNCHANGED
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL

@@ -65,8 +65,8 @@ Environment variables: `SO_DATA_PATH` (the data root, required). Nicolas only: `
 | Set up so-vm: accounts, folders, egress, runner service (Nicolas, on so-vm) | `sudo bash vm/setup_vm.sh …` (STOP set and the runner stopped first on a rerun; `vm/README.md`); the VM's NAS backup: `vm/backup/install_backup.sh` |
 | Protected files changed by a branch | `scripts\check_protected_paths.py --base main` |
 | Modules protected code imports but the list misses | `scripts\check_protected_paths.py --closure` |
-| Refresh the development view after a download (Nicolas) | `scripts\refresh_development_view.py` |
-| Register or slide the holdout window (Nicolas) | `scripts\holdout_window.py` |
+| Refresh the development view after a download (Nicolas; runbook in `pipeline/README.md`) | `scripts\refresh_development_view.py` |
+| Register the holdout window (Nicolas; sliding is in `pipeline/README.md`) | `scripts\holdout_window.py` |
 | Evaluate a frozen design on the holdout (Nicolas) | `scripts\holdout_evaluate.py --design experiments\<exp> --token-file <file>` |
 
 Nicolas adds jobs (`vm/so_queue.py`; the coder `so_agent` cannot reach `queue/pending/`, decided 2026-11-18); the runner

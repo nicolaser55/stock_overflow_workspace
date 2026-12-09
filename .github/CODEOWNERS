@@ -55,6 +55,7 @@
 /so/runner/ @nicolaser55
 /scripts/holdout_evaluate.py @nicolaser55
 /scripts/holdout_window.py @nicolaser55
+/scripts/build_pipeline_data.py @nicolaser55
 /scripts/refresh_development_view.py @nicolaser55
 /scripts/run_development.py @nicolaser55
 /scripts/append_results_log.py @nicolaser55
@@ -68,6 +69,7 @@
 /tests/temporary_data_root.py @nicolaser55
 /tests/test_holdout.py @nicolaser55
 /tests/test_point_in_time.py @nicolaser55
+/tests/test_build_pipeline_data.py @nicolaser55
 /tests/test_refresh_development_view.py @nicolaser55
 /tests/test_trial_log_append.py @nicolaser55
 /tests/test_runner*.py @nicolaser55

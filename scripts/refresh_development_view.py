@@ -17,6 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from so import config, paths
 # IMPORT THE NEW YORK TIME ZONE
 from so.core.datetime_utils import ny_tz
+# IMPORT THE BAR-QUALITY GATE (AUDIT M5-03)
+from so.core.data_quality import (
+    get_bar_quality_gate_dict,
+    get_bar_quality_issue_pdf,
+    read_bar_quality_allow_pdf,
+)
+# IMPORT THE DATED SPY FILE NAME CHECK AND RAW LOADER
+from so.core.raw_data import get_complete_ohlcv_pdf, is_valid_spy_file_name_bool
 # IMPORT THE HOLDOUT HELPERS (LATEST SESSION, SESSION LIST, SLIDE, PLANNED WINDOW)
 from so.core.holdout import (
     compute_holdout_window_dict,
@@ -54,15 +62,19 @@ holdout). The scanned tail is twice that window.
 WORKSPACE_PATH_STR = str(Path(__file__).resolve().parents[1])
 # THE ONLY REGISTRY FILE THIS SCRIPT MAY COMMIT
 REGISTRY_COMMIT_PATH_STR = os.path.normcase(os.path.abspath(os.path.join(WORKSPACE_PATH_STR, "records", "holdout_windows.csv")))
-# THE PIPELINE NOTEBOOKS, IN ORDER (STEP 07 IS NOT PART OF THE REFRESH)
-PIPELINE_NOTEBOOK_LIST = [
-    "pipeline/step00_data_quality_check.ipynb",
-    "pipeline/step01_PA_ohlcv_data_collection.ipynb",
-    "pipeline/step02_TSIND_data_collection.ipynb",
-    "pipeline/step03_TSSEG_data_collection.ipynb",
-    "pipeline/step04_TSCTX_data_collection.ipynb",
-    "pipeline/step05_TSBAR_data_collection.ipynb",
-    "pipeline/step06_TSDAY_data_collection.ipynb",
+# THE BAR-QUALITY ALLOW-LIST CSV (AUDIT M5-03; NO CLI OPTION SWITCHES THE GATE OFF)
+BAR_QUALITY_ALLOW_PATH_STR = os.path.join(WORKSPACE_PATH_STR, "records", "bar_quality_allow.csv")
+# THE BUILDER SOURCE FILES RECORDED IN view_manifest.json (AUDIT M5-02)
+BUILDER_PROVENANCE_FILE_LIST = [
+    "scripts/build_pipeline_data.py",
+    "so/core/raw_data.py",
+    "so/core/trade_execution.py",
+    "so/features/daily_features.py",
+    "so/features/snapshot_features.py",
+    "so/features/tf_ohlcv_tools.py",
+    "so/features/context_features.py",
+    "so/features/barrier_labels.py",
+    "so/features/ohlcv_data_utils.py",
 ]
 # THE FOLDERS THE RESEARCH CODE READS (NEVER STAGING, BACKUPS, STEP 00, OR STORE04)
 VIEW_PATH_NAME_LIST = [
@@ -317,19 +329,37 @@ def get_series_before_start_mask(value_series_in, column_str_in, start_date_in):
     date_series = get_series_session_date_series(value_series_in, column_str_in)
     return date_series.notna() & (date_series < pd.Timestamp(start_date_in))
 
-# FUNCTION: THE DATE COLUMN TO USE ON A HEADER
-def get_row_date_column_str(column_list_in):
+# FUNCTION: WHETHER A PATH IS A RAW SPY MINUTE-BAR FILE
+def get_spy_path_bool(relative_path_str_in):
     """
-    The column that dates a row. date wins, then timestamp, then decision_ts, then entry_ts.
+    True when the relative path is under store01_rawzone/ibkr_spy_1min/.
+
+    Args:
+        relative_path_str_in (str | None): Relative path
+
+    Returns:
+        bool: Raw SPY file
+    """
+    # ONLY RAW SPY MINUTE-BAR FILES USE timestamp OVER date (AUDIT M5-10)
+    posix_str = str(relative_path_str_in or "").replace("\\", "/")
+    return posix_str.startswith("store01_rawzone/ibkr_spy_1min/")
+
+# FUNCTION: THE DATE COLUMN TO USE ON A HEADER
+def get_row_date_column_str(column_list_in, relative_path_str_in=None):
+    """
+    The column that dates a row. For raw SPY files under store01_rawzone/ibkr_spy_1min/, timestamp wins (matching
+    so.core.raw_data). For every other file, date wins, then timestamp, then decision_ts, then entry_ts.
 
     Args:
         column_list_in (list[str]): Header names
+        relative_path_str_in (str | None): Path relative to the root (optional)
 
     Returns:
         str | None: Column name
     """
-    # PREFER THE SESSION DATE, THEN A TIMESTAMP
-    for column_str in ("date", "timestamp", "decision_ts", "entry_ts"):
+    # RAW SPY USES timestamp; EVERY OTHER FILE PREFERS date (VIX DAILY CARRIES MIDNIGHT LABELS)
+    order_tuple = ("timestamp", "date", "decision_ts", "entry_ts") if get_spy_path_bool(relative_path_str_in) else ("date", "timestamp", "decision_ts", "entry_ts")
+    for column_str in order_tuple:
         if column_str in column_list_in:
             return column_str
     return None
@@ -413,7 +443,7 @@ Copy, Cut, Redact
 """
 
 # FUNCTION: COPY ONLY ROWS STRICTLY BEFORE THE HOLDOUT START
-def write_cut_file_bytes(source_path_str_in, dest_path_str_in, start_date_in):
+def write_cut_file_bytes(source_path_str_in, dest_path_str_in, start_date_in, relative_path_str_in=None):
     """
     Writes dest_path_str_in with the source header and every data line whose date is strictly before start_date_in.
     Dates are parsed once per file with pandas. Kept lines are the source bytes, including their original line
@@ -423,6 +453,7 @@ def write_cut_file_bytes(source_path_str_in, dest_path_str_in, start_date_in):
         source_path_str_in (str): Source CSV
         dest_path_str_in (str): Destination CSV
         start_date_in (datetime.date): First date that must not be copied
+        relative_path_str_in (str | None): Relative path (raw SPY files date rows by timestamp)
 
     Returns:
         bool: True when at least one data line was kept
@@ -434,7 +465,7 @@ def write_cut_file_bytes(source_path_str_in, dest_path_str_in, start_date_in):
     line_bytes_list = source_bytes.splitlines(keepends=True)
     header_bytes = line_bytes_list[0]
     header_list = get_csv_header_list(source_bytes)
-    date_column_str = get_row_date_column_str(header_list)
+    date_column_str = get_row_date_column_str(header_list, relative_path_str_in)
     data_line_list = [line_bytes for line_bytes in line_bytes_list[1:] if line_bytes.strip()]
     # WITHOUT A DATE COLUMN THE FILE CANNOT BE CUT SAFELY: KEEP NOTHING
     kept_bytes_list = [header_bytes]
@@ -497,8 +528,8 @@ def get_spy_bar_timestamp_list(raw_folder_str_in):
     if not os.path.isdir(folder_str):
         return []
     timestamp_list = []
-    for file_name_str in os.listdir(folder_str):
-        if not file_name_str.lower().endswith(".csv"):
+    for file_name_str in sorted(os.listdir(folder_str)):
+        if not is_valid_spy_file_name_bool(file_name_str):
             continue
         file_path_str = folder_str + file_name_str
         try:
@@ -848,39 +879,45 @@ def delete_view_stamp(view_root_str_in):
     if os.path.isfile(view_path_str):
         os.remove(view_path_str)
 
-# FUNCTION: COPY AND RUN THE PIPELINE NOTEBOOKS ON THE QUARANTINE
-def run_pipeline_notebooks(quarantine_root_str_in, run_ts_str_in, execute_func_in=None, log_file_in=None):
+# FUNCTION: COMMAND AND CHILD ENVIRONMENT FOR THE PIPELINE DATA BUILDER
+def get_pipeline_command_tuple(quarantine_root_str_in):
     """
-    Copies pipeline/step00..step06 to <quarantine>/pipeline_runs/<timestamp>/ and executes those copies with
-    SO_DATA_PATH set to the quarantine. The notebooks in the repo are not opened for writing.
+    Returns the subprocess command and environment for scripts/build_pipeline_data.py --run against the quarantine.
 
     Args:
         quarantine_root_str_in (str): Quarantine root
-        run_ts_str_in (str): Run timestamp used as the folder name
-        execute_func_in (callable | None): Injected executor (None = scripts/execute_notebook.py)
+
+    Returns:
+        tuple[list[str], dict]: (command list, child environment dict with both roots set to the quarantine)
+    """
+    # BOTH SO_DATA_PATH AND SO_QUARANTINE_PATH MUST NAME THE QUARANTINE ROOT
+    quarantine_abs_str = os.path.abspath(quarantine_root_str_in)
+    builder_script_str = os.path.join(WORKSPACE_PATH_STR, "scripts", "build_pipeline_data.py")
+    command_list = [sys.executable, builder_script_str, "--run"]
+    child_env_dict = {**os.environ, "SO_DATA_PATH": quarantine_abs_str, "SO_QUARANTINE_PATH": quarantine_abs_str}
+    return command_list, child_env_dict
+
+# FUNCTION: RUN THE PIPELINE DATA BUILDER ON THE QUARANTINE
+def run_pipeline_build_step(quarantine_root_str_in, execute_func_in=None, log_file_in=None):
+    """
+    Runs scripts/build_pipeline_data.py --run against the quarantine root, or calls an injected test executor.
+
+    Args:
+        quarantine_root_str_in (str): Quarantine root
+        execute_func_in (callable | None): Injected executor(command_list, env_dict) for tests
         log_file_in: Refresh log
 
     Returns:
-        str: Folder of the copies
+        list[str]: Command that was executed
     """
-    # THE COPIES LIVE UNDER THE QUARANTINE, NEVER IN THE REPO
-    run_folder_str = os.path.join(os.path.abspath(quarantine_root_str_in), "pipeline_runs", run_ts_str_in)
-    os.makedirs(run_folder_str, exist_ok=True)
-    python_str = sys.executable
-    execute_script_str = os.path.join(WORKSPACE_PATH_STR, "scripts", "execute_notebook.py")
-    for notebook_str in PIPELINE_NOTEBOOK_LIST:
-        source_str = os.path.join(WORKSPACE_PATH_STR, notebook_str.replace("/", os.sep))
-        dest_str = os.path.join(run_folder_str, os.path.basename(source_str))
-        shutil.copy2(source_str, dest_str)
-        write_log_line(log_file_in, f"pipeline copy {notebook_str} -> {dest_str}")
-        if execute_func_in is not None:
-            execute_func_in(dest_str)
-            continue
-        # THE CHILD SEES THE QUARANTINE AS SO_DATA_PATH; THE PARENT KEEPS THE VIEW
-        child_env_dict = {**os.environ, "SO_DATA_PATH": os.path.abspath(quarantine_root_str_in)}
-        write_log_line(log_file_in, f"pipeline execute {dest_str}")
-        subprocess.run([python_str, execute_script_str, dest_str], env=child_env_dict, check=True)
-    return run_folder_str
+    # BUILD THE COMMAND AND ENVIRONMENT, THEN EXECUTE
+    command_list, child_env_dict = get_pipeline_command_tuple(quarantine_root_str_in)
+    write_log_line(log_file_in, f"pipeline execute {' '.join(command_list)}")
+    if execute_func_in is not None:
+        execute_func_in(command_list, child_env_dict)
+    else:
+        subprocess.run(command_list, env=child_env_dict, check=True)
+    return command_list
 
 # FUNCTION: COMMIT A SLID HOLDOUT REGISTRY
 def commit_slid_holdout_window_bool(registry_path_str_in, start_date_in, end_date_in, log_file_in=None):
@@ -964,7 +1001,7 @@ def get_scan_full_row_check_bool(file_name_str_in, relative_path_str_in, start_d
     return name_span_tup[0] in tail_date_set_in
 
 # FUNCTION: FULL PANDAS ROW CHECK OF ONE CSV
-def get_file_full_scan_finding_list(file_path_str_in, relative_path_str_in, start_date_in, session_date_list_in, start_idx_in, bar_timestamp_list_in, bar_position_dict_in, bar_ns_arr_in, first_holdout_ts_in):
+def get_file_full_scan_finding_list(file_path_str_in, relative_path_str_in, start_date_in, session_date_list_in, start_idx_in, bar_timestamp_list_in, bar_position_dict_in, bar_ns_arr_in, first_holdout_ts_in, mismatch_counter_dict_in=None):
     """
     Date, TSBAR-exit and TSDAY-forward findings of one CSV, vectorized with pandas.
 
@@ -978,6 +1015,7 @@ def get_file_full_scan_finding_list(file_path_str_in, relative_path_str_in, star
         bar_position_dict_in (dict): Timestamp -> position
         bar_ns_arr_in (np.ndarray): UTC-ns bar starts
         first_holdout_ts_in (pd.Timestamp): First holdout bar
+        mismatch_counter_dict_in (dict | None): Optional {'row_count': int, 'file_count': int} for SPY date/timestamp diffs
 
     Returns:
         list[str]: Findings
@@ -992,13 +1030,22 @@ def get_file_full_scan_finding_list(file_path_str_in, relative_path_str_in, star
         return finding_list
     if source_pdf.empty:
         return finding_list
-    date_column_str = get_row_date_column_str(list(source_pdf.columns))
+    date_column_str = get_row_date_column_str(list(source_pdf.columns), relative_path_str_in)
     if date_column_str is not None:
         date_series = get_series_session_date_series(source_pdf[date_column_str], date_column_str)
         leak_mask = date_series.notna() & (date_series >= pd.Timestamp(start_date))
         if bool(leak_mask.to_numpy().any()):
             leak_date = pd.Timestamp(date_series.loc[leak_mask].iloc[0]).date()
             finding_list.append(f"row dated {leak_date} on or after {start_date}: {relative_path_str_in}")
+    # COUNT SPY ROWS WHOSE date COLUMN DISAGREES WITH timestamp'S NEW YORK DATE (INFO ONLY, NEVER A FINDING)
+    if (get_spy_path_bool(relative_path_str_in) and mismatch_counter_dict_in is not None
+            and "date" in source_pdf.columns and "timestamp" in source_pdf.columns):
+        col_date_series = get_series_session_date_series(source_pdf["date"], "date")
+        ts_date_series = get_series_session_date_series(source_pdf["timestamp"], "timestamp")
+        diff_int = int((col_date_series.notna() & ts_date_series.notna() & (col_date_series != ts_date_series)).sum())
+        if diff_int > 0:
+            mismatch_counter_dict_in["row_count"] += diff_int
+            mismatch_counter_dict_in["file_count"] += 1
     tsbar_bool = get_tsbar_path_bool(relative_path_str_in)
     tsday_bool = get_tsday_path_bool(relative_path_str_in)
     if tsbar_bool and "entry_ts" in source_pdf.columns and bar_timestamp_list_in:
@@ -1045,7 +1092,7 @@ def get_file_last_line_scan_finding_list(file_path_str_in, relative_path_str_in,
     if not header_str.strip():
         return []
     header_list = next(csv.reader([header_str.rstrip("\r\n")]))
-    date_column_str = get_row_date_column_str(header_list)
+    date_column_str = get_row_date_column_str(header_list, relative_path_str_in)
     if date_column_str is None:
         return []
     last_str = get_last_nonempty_line_str(file_path_str_in)
@@ -1057,7 +1104,7 @@ def get_file_last_line_scan_finding_list(file_path_str_in, relative_path_str_in,
     return []
 
 # FUNCTION: SCAN THE FINISHED VIEW FOR HOLDOUT LEAKS
-def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_list_in, record_list_in=None):
+def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_list_in, record_list_in=None, log_file_in=None):
     """
     Findings in store01-store03 of the view: a file name dated on or after S, a row dated on or after S, a TSBAR
     exit whose clock is on or after S, or a TSDAY forward value whose horizon ends on or after S.
@@ -1071,6 +1118,7 @@ def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_lis
         start_date_in (datetime.date): Holdout start
         session_date_list_in (list[datetime.date]): Quarantine sessions (for the TSDAY horizon)
         record_list_in (list[dict] | None): Manifest records (cut/redact paths get a full row scan)
+        log_file_in: Optional open refresh log (receives the SPY date/timestamp mismatch count line)
 
     Returns:
         list[str]: Findings (empty when the view is clean)
@@ -1079,6 +1127,7 @@ def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_lis
     start_date = pd.Timestamp(start_date_in).date()
     view_root_str = os.path.abspath(view_root_str_in)
     finding_list = []
+    spy_date_mismatch_dict = {"row_count": 0, "file_count": 0}
     spy_folder_str = os.path.join(view_root_str, "store01_rawzone", "ibkr_spy_1min")
     bar_timestamp_list = get_spy_bar_timestamp_list(spy_folder_str) if os.path.isdir(spy_folder_str) else []
     bar_position_dict = get_bar_position_dict(bar_timestamp_list)
@@ -1110,13 +1159,24 @@ def get_view_scan_finding_list(view_root_str_in, start_date_in, session_date_lis
                     continue
                 if not file_name_str.lower().endswith(".csv"):
                     continue
+                # REFUSE ANY STRAY CSV IN THE VIEW'S SPY FOLDER
+                if (os.path.normcase(os.path.abspath(walk_root_str)) == os.path.normcase(os.path.abspath(spy_folder_str))
+                        and not is_valid_spy_file_name_bool(file_name_str)):
+                    finding_list.append(f"unexpected SPY CSV file name: {relative_path_str}")
+                    continue
                 if get_scan_full_row_check_bool(file_name_str, relative_path_str, start_date, tail_date_set, full_scan_relative_set):
                     finding_list.extend(get_file_full_scan_finding_list(
                         file_path_str, relative_path_str, start_date, session_date_list, start_idx,
                         bar_timestamp_list, bar_position_dict, bar_ns_arr, first_holdout_ts,
+                        mismatch_counter_dict_in=spy_date_mismatch_dict,
                     ))
                 else:
                     finding_list.extend(get_file_last_line_scan_finding_list(file_path_str, relative_path_str, start_date))
+    if log_file_in is not None:
+        write_log_line(
+            log_file_in,
+            f"SPY date/timestamp mismatch: {spy_date_mismatch_dict['row_count']} rows in {spy_date_mismatch_dict['file_count']} files (info only)",
+        )
     return finding_list
 
 # FUNCTION: BUILD ONE MANIFEST RECORD
@@ -1234,11 +1294,12 @@ def build_development_view_list(view_root_str_in, quarantine_root_str_in, start_
             written_bool = False
             if action_str == "copy":
                 os.makedirs(os.path.dirname(dest_path_str), exist_ok=True)
-                shutil.copy2(source_path_str, dest_path_str)
+                # USE copyfile SO NEW VIEW FILES TAKE DEFAULT PERMISSIONS (THE RAW MOUNT'S FILES ARE 0400)
+                shutil.copyfile(source_path_str, dest_path_str)
                 written_bool = True
                 copy_count += 1
             elif action_str == "cut":
-                written_bool = write_cut_file_bytes(source_path_str, dest_path_str, start_date)
+                written_bool = write_cut_file_bytes(source_path_str, dest_path_str, start_date, relative_path_str_in=relative_path_str)
             elif get_tsday_path_bool(relative_path_str):
                 written_bool = write_redact_tsday_file_bool(source_path_str, dest_path_str, start_date, session_date_list_in)
             else:
@@ -1267,10 +1328,47 @@ def build_development_view_list(view_root_str_in, quarantine_root_str_in, start_
     write_log_line(log_file_in, f"view files written {len(wanted_set)} (copied {copy_count}, skipped {skip_count})")
     return record_list
 
+# FUNCTION: CURRENT WORKSPACE GIT COMMIT HASH
+def get_workspace_commit_str():
+    """
+    Returns git rev-parse HEAD of the workspace, or "unknown" when git cannot be read.
+
+    Args:
+        None
+
+    Returns:
+        str: Commit hash or "unknown"
+    """
+    # READ HEAD FROM THE WORKSPACE REPO
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=WORKSPACE_PATH_STR, text=True).strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+# FUNCTION: LF-NORMALIZED SHA256 DIGESTS OF THE PIPELINE BUILDER SOURCE FILES
+def get_builder_sha256_dict():
+    """
+    Computes the LF-normalized SHA-256 hex digest of each file in BUILDER_PROVENANCE_FILE_LIST.
+
+    Args:
+        None
+
+    Returns:
+        dict: repo-relative path -> hex digest
+    """
+    # NORMALIZE LINE ENDINGS TO LF SO WINDOWS AND LINUX HASH IDENTICALLY
+    sha_dict = {}
+    for rel_str in BUILDER_PROVENANCE_FILE_LIST:
+        file_path_str = os.path.join(WORKSPACE_PATH_STR, *rel_str.split("/"))
+        raw_bytes = Path(file_path_str).read_bytes()
+        norm_bytes = raw_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        sha_dict[rel_str] = hashlib.sha256(norm_bytes).hexdigest()
+    return sha_dict
+
 # FUNCTION: WRITE THE MANIFEST
 def write_manifest_file(view_root_str_in, start_date_in, record_list_in):
     """
-    Writes view_manifest.json (window_start plus the file records).
+    Writes view_manifest.json (window_start, workspace_commit, builder_sha256_dict and the file records).
 
     Args:
         view_root_str_in (str): View root
@@ -1280,9 +1378,14 @@ def write_manifest_file(view_root_str_in, start_date_in, record_list_in):
     Returns:
         str: Manifest path
     """
-    # WINDOW START IS STORED SO THE NEXT RUN CAN SKIP CUTS AND REDACTIONS
+    # WINDOW START IS STORED SO THE NEXT RUN CAN SKIP CUTS AND REDACTIONS; PROVENANCE RECORDS THE BUILDER CODE
     manifest_path_str = os.path.join(os.path.abspath(view_root_str_in), "view_manifest.json")
-    payload_dict = {"window_start": str(pd.Timestamp(start_date_in).date()), "file_list": list(record_list_in)}
+    payload_dict = {
+        "window_start": str(pd.Timestamp(start_date_in).date()),
+        "workspace_commit": get_workspace_commit_str(),
+        "builder_sha256_dict": get_builder_sha256_dict(),
+        "file_list": list(record_list_in),
+    }
     with open(manifest_path_str, "w", encoding="utf-8", newline="\n") as manifest_file:
         json.dump(payload_dict, manifest_file, indent=2)
         manifest_file.write("\n")
@@ -1434,15 +1537,99 @@ def write_plan_lines(folder_plan_list_in, start_date_in, would_slide_str_in=None
             bytes_int = int(plan_dict.get(f"{action_str}_bytes", 0))
             print(f"  {action_str:8} {count_int:6d} files {bytes_int:15d} bytes")
 
+# FUNCTION: FORMAT BAR-QUALITY GATE LINES (COUNTS ONLY ON OR AFTER WINDOW START)
+def get_bar_quality_gate_line_list(gate_dict_in):
+    """
+    Formats unaccepted pre-window issues, unmatched allow rows, and the single window_issue_count total.
+    Never includes any date on or after the window start.
+
+    Args:
+        gate_dict_in (dict): Output of get_bar_quality_gate_dict
+
+    Returns:
+        list[str]: Lines to print
+    """
+    # PRE-WINDOW DATES ONLY; WINDOW/FORWARD ISSUES APPEAR AS ONE COUNT
+    line_list = []
+    for item_dict in gate_dict_in["unaccepted"]:
+        line_list.append(
+            f"bar quality unaccepted: {item_dict['session_date']} {item_dict['kind']} count={item_dict['count']}"
+        )
+    for item_dict in gate_dict_in["unmatched"]:
+        line_list.append(
+            f"bar quality unmatched allow row: {item_dict['session_date']} {item_dict['kind']} count={item_dict['count']}"
+        )
+    line_list.append(f"bar quality window_issue_count={gate_dict_in['window_issue_count']}")
+    return line_list
+
+# FUNCTION: DECIDE WHETHER TO KEEP, SLIDE OR REFUSE THE HOLDOUT WINDOW (AUDIT M5-05)
+def get_window_decision_dict(before_dict_in, session_date_list_in, keep_window_bool_in=False, slide_window_id_str_in=None):
+    """
+    Compares compute_holdout_window_dict(session_date_list_in) against the active window. Refuses to slide unless
+    --slide matches the computed window id (wYYYYMMDD_YYYYMMDD), refuses --slide when nothing differs, and refuses
+    both flags together.
+
+    Args:
+        before_dict_in (dict): Active holdout window row
+        session_date_list_in (list[datetime.date]): Sorted quarantine session dates
+        keep_window_bool_in (bool): --keep-window flag
+        slide_window_id_str_in (str | None): --slide WINDOW_ID argument
+
+    Returns:
+        dict: action_str ('unchanged' | 'keep' | 'slide' | 'refuse'), active_id_str, proposed_id_str,
+              window_dict, start_date, plan_line_str, message_str
+    """
+    # --keep-window AND --slide ARE MUTUALLY EXCLUSIVE
+    slide_id_str = str(slide_window_id_str_in).strip() if slide_window_id_str_in is not None else ""
+    if keep_window_bool_in and slide_id_str:
+        raise ValueError("❌ --keep-window and --slide cannot be used together.")
+    proposed_dict = compute_holdout_window_dict(session_date_list_in)
+    active_id_str = str(before_dict_in["window_id"])
+    proposed_id_str = f"w{proposed_dict['start']:%Y%m%d}_{proposed_dict['end']:%Y%m%d}"
+    active_start_date = pd.Timestamp(before_dict_in["start"]).date()
+    proposed_start_date = pd.Timestamp(proposed_dict["start"]).date()
+    same_bool = (str(proposed_dict["start"]) == str(before_dict_in["start"])
+                 and str(proposed_dict["end"]) == str(before_dict_in["end"]))
+    if same_bool:
+        if slide_id_str:
+            return {"action_str": "refuse", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                    "window_dict": before_dict_in, "start_date": active_start_date, "plan_line_str": None,
+                    "message_str": f"holdout window is already {active_id_str}; --slide is refused when nothing differs"}
+        return {"action_str": "unchanged", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                "window_dict": before_dict_in, "start_date": active_start_date,
+                "plan_line_str": f"window unchanged {active_id_str}", "message_str": ""}
+    if keep_window_bool_in:
+        return {"action_str": "keep", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                "window_dict": before_dict_in, "start_date": active_start_date,
+                "plan_line_str": f"would keep window {active_id_str} (latest 12 months is {proposed_id_str})",
+                "message_str": ""}
+    if slide_id_str == proposed_id_str:
+        if proposed_start_date <= active_start_date:
+            return {"action_str": "refuse", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                    "window_dict": before_dict_in, "start_date": active_start_date, "plan_line_str": None,
+                    "message_str": f"cannot slide {active_id_str} -> {proposed_id_str}: new start is not after active start"}
+        proposed_with_id_dict = {**proposed_dict, "window_id": proposed_id_str}
+        return {"action_str": "slide", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                "window_dict": proposed_with_id_dict, "start_date": proposed_start_date,
+                "plan_line_str": f"would slide {active_id_str} -> {proposed_id_str} (not written)",
+                "message_str": ""}
+    return {"action_str": "refuse", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+            "window_dict": before_dict_in, "start_date": active_start_date, "plan_line_str": None,
+            "message_str": (f"active holdout window is {active_id_str}, latest 12 months is {proposed_id_str}: "
+                            f"pass --keep-window or --slide {proposed_id_str}")}
+
 # FUNCTION: RUN THE DEVELOPMENT VIEW REFRESH
-def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_in=None, plan_bool_in=False):
+def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_in=None, plan_bool_in=False,
+                                      keep_window_bool_in=False, slide_window_id_str_in=None):
     """
     Rebuilds the development view. Nicolas only. Both SO_DATA_PATH and SO_QUARANTINE_PATH must be set.
 
     Args:
-        run_pipeline_bool_in (bool): Execute pipeline steps 00-06 on copies under the quarantine
-        execute_func_in (callable | None): Injected notebook executor for tests
+        run_pipeline_bool_in (bool): Execute scripts/build_pipeline_data.py --run on the quarantine
+        execute_func_in (callable | None): Injected pipeline executor(command_list, env_dict) for tests
         plan_bool_in (bool): Print per-folder counts and bytes; no writes, no VIEW.json, no registry change
+        keep_window_bool_in (bool): Keep the active holdout window when newer data exists
+        slide_window_id_str_in (str | None): Typed new window id (wYYYYMMDD_YYYYMMDD) required to slide
 
     Returns:
         dict: window_dict, last_session_date, slid_bool, finding_list, view_path_str
@@ -1453,30 +1640,40 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
     root_dict = check_refresh_roots_dict()
     view_root_str = root_dict["view_root_str"]
     quarantine_root_str = root_dict["quarantine_root_str"]
+    # READ RAW BARS ONCE AND DECIDE THE WINDOW BEFORE ANYTHING IS WRITTEN OR DELETED
+    raw_path_str = paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR")
+    tsday_path_str = paths.get_quarantine_named_path_str("LOCAL_TSDAY_DATA_FILE_PATH_STR") + "TSDAY_data.csv"
+    raw_ohlcv_pdf = get_complete_ohlcv_pdf(raw_path_str, enforce_holdout_bool_in=False)
+    session_date_list = sorted(set(raw_ohlcv_pdf["date"].tolist()))
+    before_dict = get_active_holdout_window_dict()
+    decision_dict = get_window_decision_dict(
+        before_dict, session_date_list,
+        keep_window_bool_in=keep_window_bool_in,
+        slide_window_id_str_in=slide_window_id_str_in,
+    )
+    if decision_dict["action_str"] == "refuse":
+        print(decision_dict["message_str"], flush=True)
+        raise SystemExit(1)
+    target_start_date = decision_dict["start_date"]
+    planned_window_dict = decision_dict["window_dict"]
+    would_slide_str = decision_dict["plan_line_str"]
+    # RUN THE BAR-QUALITY GATE BEFORE WRITING OR DELETING ANYTHING (AUDIT M5-03)
+    issue_pdf = get_bar_quality_issue_pdf(raw_ohlcv_pdf, session_date_list[0], session_date_list[-1])
+    allow_pdf = read_bar_quality_allow_pdf(BAR_QUALITY_ALLOW_PATH_STR)
+    gate_dict = get_bar_quality_gate_dict(issue_pdf, allow_pdf, target_start_date)
+    if not gate_dict["pass_bool"]:
+        for gate_line_str in get_bar_quality_gate_line_list(gate_dict):
+            print(gate_line_str, flush=True)
+        if not plan_bool_in:
+            raise SystemExit(1)
     if plan_bool_in:
-        raw_path_str = paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR")
-        tsday_path_str = paths.get_quarantine_named_path_str("LOCAL_TSDAY_DATA_FILE_PATH_STR") + "TSDAY_data.csv"
         last_session_date = get_latest_session_date(raw_path_str, tsday_path_str)
-        session_date_list = get_raw_session_date_list(raw_path_str)
-        before_dict = get_active_holdout_window_dict()
-        proposed_dict = compute_holdout_window_dict(session_date_list)
-        would_slide_str = None
-        if str(proposed_dict["start"]) == str(before_dict["start"]) and str(proposed_dict["end"]) == str(before_dict["end"]):
-            start_date = pd.Timestamp(before_dict["start"]).date()
-            window_dict = before_dict
-        elif pd.Timestamp(proposed_dict["start"]).date() > pd.Timestamp(before_dict["start"]).date():
-            start_date = pd.Timestamp(proposed_dict["start"]).date()
-            window_dict = proposed_dict
-            would_slide_str = f"would slide {before_dict['window_id']} -> {proposed_dict['window_id']} (not written)"
-        else:
-            start_date = pd.Timestamp(before_dict["start"]).date()
-            window_dict = before_dict
-            would_slide_str = f"would refuse to slide {before_dict['window_id']} (not written)"
-        folder_plan_list = get_folder_plan_list(view_root_str, quarantine_root_str, start_date, session_date_list)
-        write_plan_lines(folder_plan_list, start_date, would_slide_str_in=would_slide_str)
-        return {"window_dict": window_dict, "last_session_date": last_session_date, "slid_bool": False,
+        folder_plan_list = get_folder_plan_list(view_root_str, quarantine_root_str, target_start_date, session_date_list)
+        write_plan_lines(folder_plan_list, target_start_date, would_slide_str_in=would_slide_str)
+        return {"window_dict": planned_window_dict, "last_session_date": last_session_date, "slid_bool": False,
                 "finding_list": [], "view_path_str": None, "log_path_str": None, "plan_bool": True,
-                "folder_plan_list": folder_plan_list, "build_seconds": 0.0, "scan_seconds": 0.0}
+                "folder_plan_list": folder_plan_list, "build_seconds": 0.0, "scan_seconds": 0.0,
+                "gate_dict": gate_dict, "decision_dict": decision_dict}
     run_ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_folder_str = os.path.join(os.path.abspath(quarantine_root_str), "refresh_logs")
     os.makedirs(log_folder_str, exist_ok=True)
@@ -1485,28 +1682,29 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         write_log_line(log_file, f"refresh {run_ts_str}")
         write_log_line(log_file, f"SO_DATA_PATH={view_root_str}")
         write_log_line(log_file, f"SO_QUARANTINE_PATH={quarantine_root_str}")
+        write_log_line(log_file, f"bar quality gate passed (window_issue_count={gate_dict['window_issue_count']})")
         # DELETE THE STAMP FIRST SO A HALF-BUILT VIEW CAN NEVER BE USED
         delete_view_stamp(view_root_str)
         write_log_line(log_file, "deleted VIEW.json")
-        # OPTIONAL PIPELINE ON COPIES, WITH SO_DATA_PATH POINTED AT THE QUARANTINE IN THE CHILD
+        # OPTIONAL PIPELINE BUILD ON THE QUARANTINE
         if run_pipeline_bool_in:
-            run_pipeline_notebooks(quarantine_root_str, run_ts_str, execute_func_in=execute_func_in, log_file_in=log_file)
+            run_pipeline_build_step(quarantine_root_str, execute_func_in=execute_func_in, log_file_in=log_file)
         # LATEST QUARANTINE SESSION: RAW SPY MUST EQUAL STEP06
-        raw_path_str = paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR")
-        tsday_path_str = paths.get_quarantine_named_path_str("LOCAL_TSDAY_DATA_FILE_PATH_STR") + "TSDAY_data.csv"
         last_session_date = get_latest_session_date(raw_path_str, tsday_path_str)
-        session_date_list = get_raw_session_date_list(raw_path_str)
         write_log_line(log_file, f"quarantine last session {last_session_date}")
-        # SLIDE THE REGISTERED WINDOW TO THE LATEST TWELVE MONTHS
-        before_dict = get_active_holdout_window_dict()
-        reason_str = f"new data through {last_session_date}"
-        after_dict = slide_holdout_window_dict(session_date_list, reason_str)
-        slid_bool = str(after_dict["window_id"]) != str(before_dict["window_id"])
-        if slid_bool:
+        # SLIDE ONLY WHEN --slide MATCHED THE NEW WINDOW ID
+        if decision_dict["action_str"] == "slide":
+            reason_str = f"new data through {last_session_date}"
+            after_dict = slide_holdout_window_dict(session_date_list, reason_str)
+            slid_bool = str(after_dict["window_id"]) != str(before_dict["window_id"])
             write_log_line(log_file, f"slid holdout {before_dict['window_id']} -> {after_dict['window_id']}")
             commit_slid_holdout_window_bool(paths.HOLDOUT_WINDOWS_FILE_PATH_STR, after_dict["start"], after_dict["end"], log_file)
+        elif decision_dict["action_str"] == "keep":
+            slid_bool = False
+            write_log_line(log_file, f"holdout kept {before_dict['window_id']} (latest 12 months is {decision_dict['proposed_id_str']})")
         else:
-            write_log_line(log_file, f"holdout unchanged {after_dict['window_id']}")
+            slid_bool = False
+            write_log_line(log_file, f"holdout unchanged {before_dict['window_id']}")
         window_dict = get_active_holdout_window_dict()
         start_date = pd.Timestamp(window_dict["start"]).date()
         # BUILD THE VIEW, THEN SCAN IT
@@ -1515,7 +1713,7 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         build_seconds = time.perf_counter() - build_start_float
         manifest_path_str = write_manifest_file(view_root_str, start_date, record_list)
         scan_start_float = time.perf_counter()
-        finding_list = get_view_scan_finding_list(view_root_str, start_date, session_date_list, record_list_in=record_list)
+        finding_list = get_view_scan_finding_list(view_root_str, start_date, session_date_list, record_list_in=record_list, log_file_in=log_file)
         scan_seconds = time.perf_counter() - scan_start_float
         write_log_line(log_file, f"build_seconds {build_seconds:.3f} scan_seconds {scan_seconds:.3f}")
         if finding_list:
@@ -1528,17 +1726,26 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         write_log_line(log_file, f"wrote {view_path_str}")
     return {"window_dict": window_dict, "last_session_date": last_session_date, "slid_bool": slid_bool,
             "finding_list": finding_list, "view_path_str": view_path_str, "log_path_str": log_path_str,
-            "build_seconds": build_seconds, "scan_seconds": scan_seconds}
+            "build_seconds": build_seconds, "scan_seconds": scan_seconds, "gate_dict": gate_dict}
 
 # IF RUN AS A SCRIPT
 if __name__ == "__main__":
-    # PARSE THE OPTIONAL PIPELINE AND PLAN FLAGS
+    # PARSE THE OPTIONAL PIPELINE, PLAN AND WINDOW-SLIDE FLAGS
     parser = argparse.ArgumentParser(description="Rebuild the development view from the quarantine (Nicolas only).")
-    parser.add_argument("--run-pipeline", action="store_true", help="Execute pipeline steps 00-06 on copies under the quarantine")
+    parser.add_argument("--run-pipeline", action="store_true", help="Execute scripts/build_pipeline_data.py --run on the quarantine")
     parser.add_argument("--plan", action="store_true", help="Print per-folder counts and bytes; no writes")
+    window_group = parser.add_mutually_exclusive_group()
+    window_group.add_argument("--keep-window", action="store_true", help="Keep the active holdout window even when newer data exists")
+    window_group.add_argument("--slide", dest="slide_window_id", default=None, metavar="WINDOW_ID",
+                              help="Slide the holdout window to WINDOW_ID (wYYYYMMDD_YYYYMMDD)")
     arg_dict = parser.parse_args()
     try:
-        run_refresh_development_view_dict(run_pipeline_bool_in=arg_dict.run_pipeline, plan_bool_in=arg_dict.plan)
+        run_refresh_development_view_dict(
+            run_pipeline_bool_in=arg_dict.run_pipeline,
+            plan_bool_in=arg_dict.plan,
+            keep_window_bool_in=arg_dict.keep_window,
+            slide_window_id_str_in=arg_dict.slide_window_id,
+        )
     except SystemExit:
         raise
     except Exception as error:
