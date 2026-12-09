@@ -358,6 +358,29 @@ def test_protected_paths():
     output_dict["ls-files"] = ""
     violation_list = get_violation_list("main", git_func)
     assert "so/core/evaluation.py: protected" in violation_list and "protected_paths.txt: protected" in violation_list, violation_list
+    # A RENAMED AND EDITED PROTECTED FILE IS REPORTED UNDER ITS OLD PATH (M6-01)
+    import subprocess
+    rename_repo_str = tempfile.mkdtemp(prefix="so_rename_prot_")
+    def rename_git_func(arg_list_in):
+        return subprocess.check_output(["git"] + arg_list_in, cwd=rename_repo_str, text=True, encoding="utf-8")
+    rename_git_func(["init"])
+    rename_git_func(["config", "user.name", "Test"])
+    rename_git_func(["config", "user.email", "test@example.invalid"])
+    Path(rename_repo_str, "protected_paths.txt").write_text("so/core/holdout.py\n", encoding="utf-8")
+    Path(rename_repo_str, "so", "core").mkdir(parents=True)
+    Path(rename_repo_str, "so", "core", "holdout.py").write_text(
+        "\n".join(f"line_{i_int} = {i_int}" for i_int in range(20)) + "\n", encoding="utf-8")
+    rename_git_func(["add", "-A"])
+    rename_git_func(["commit", "-m", "base"])
+    base_sha_str = rename_git_func(["rev-parse", "HEAD"]).strip()
+    Path(rename_repo_str, "experiments").mkdir(parents=True)
+    rename_git_func(["mv", "so/core/holdout.py", "experiments/moved_holdout.py"])
+    with open(os.path.join(rename_repo_str, "experiments", "moved_holdout.py"), "a", encoding="utf-8") as moved_file:
+        moved_file.write("extra_line = 99\n")
+    rename_git_func(["add", "-A"])
+    rename_git_func(["commit", "-m", "rename and edit"])
+    rename_violation_list = get_violation_list(base_sha_str, rename_git_func)
+    assert "so/core/holdout.py: protected" in rename_violation_list, rename_violation_list
     # EVERY so/ MODULE THAT PROTECTED CODE IMPORTS IS PROTECTED (AUDIT B4)
     from check_protected_paths import get_unprotected_closure_list
     assert get_unprotected_closure_list() == [], get_unprotected_closure_list()

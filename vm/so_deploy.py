@@ -73,7 +73,7 @@ if old_str:
     old_dict = get_commit_judge_dict(old_str)
     print(f"OLD_JUDGE_HASH={old_dict['judge_hash']}")
     print(f"OLD_JUDGE_FILE_COUNT={old_dict['judge_file_count']}")
-    changed_list = [name for name in get_git_bytes(["diff", "--name-only", "-z", old_str, new_str]).decode("utf-8").split("\0") if name]
+    changed_list = [name for name in get_git_bytes(["diff", "--name-only", "--no-renames", "-z", old_str, new_str]).decode("utf-8").split("\0") if name]
     for path_str in changed_list:
         if path_str in old_dict["rel_set"] or path_str in new_dict["rel_set"]:
             print(f"JUDGE_FILE_CHANGED={path_str}")

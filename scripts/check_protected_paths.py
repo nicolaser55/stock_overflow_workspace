@@ -125,7 +125,7 @@ def get_violation_list(base_str_in="main", git_func_in=None, protected_dict_in=N
         protected_dict = read_protected_text_dict(base_list_str)
     else:
         protected_dict = protected_dict_in
-    changed_set = set(git_func(["diff", "--name-only", merge_base_str]).split())
+    changed_set = set(git_func(["diff", "--name-only", "--no-renames", merge_base_str]).split())
     changed_set |= set(git_func(["ls-files", "--others", "--exclude-standard"]).split())
     violation_list = []
     for path_str in sorted(changed_set):
