@@ -2332,6 +2332,10 @@ def test_vm_tools():
     for token_str in ["ss -Hltnp", "list:$PLANNER_DIR/plans", "ls-files --others", "-H @-"]:
         assert token_str in access_str, token_str
     assert not any("agent_token" in line_str and '-H "Authorization' in line_str for line_str in access_str.splitlines())
+    # MANAGED SETTINGS EXCLUDES UNTRACKED/HOME INSTRUCTION FILES (M10-05, 2026-12-09)
+    managed_dict = json.loads(Path(WORKSPACE_PATH_STR, "vm", "claude", "managed-settings.json").read_text(encoding="utf-8"))
+    for exclude_str in ["**/CLAUDE.local.md", "/home/so_agent/CLAUDE.md", "/home/so_agent/agent_workspace/.claude/CLAUDE.md"]:
+        assert exclude_str in managed_dict.get("claudeMdExcludes", []), exclude_str
     # THE VM BACKUP (2026-11-29): restic PINNED WITH A HASH, THE TOKEN AND THE BACKUP'S OWN SECRETS EXCLUDED, THE TIMER NOT
     # ENABLED BY THE INSTALLER, EVERY SOURCE AN ABSOLUTE PATH
     import re
