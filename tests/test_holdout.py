@@ -844,6 +844,148 @@ def test_holdout_repeat_rules():
     passed("holdout repeat rules (D8): non-confirmed refused, confirmed forward allowed, stage-1 cap of 2 enforced")
 
 
+# FUNCTION: TEST VIEW MANIFEST CHECK AND VIEW STAMP MANIFEST HASH (AUDIT M5-04)
+def test_view_manifest_check():
+    """
+    check_view_manifest_dict passes on a matching view (including backslash paths), and raises naming counts on a
+    resized copy file, a changed cut file, a missing file, a present remove file, or an edited manifest.
+    get_view_stamp_dict carries manifest_sha256.
+
+    Returns:
+        None
+    """
+    # TEMPORARY VIEW WITH TWO COPY FILES (ONE BACKSLASH PATH), ONE CUT FILE AND ONE REMOVE RECORD
+    import hashlib
+    from so.core.holdout import check_view_manifest_dict
+    from so.runner.verdict import get_view_stamp_dict
+    view_dir_str = tempfile.mkdtemp(prefix="so_view_manifest_")
+    try:
+        def write_file_tuple(rel_str_in, content_bytes_in):
+            full_str = os.path.join(view_dir_str, *rel_str_in.replace("\\", "/").split("/"))
+            os.makedirs(os.path.dirname(full_str), exist_ok=True)
+            with open(full_str, "wb") as out_file:
+                out_file.write(content_bytes_in)
+            return full_str, hashlib.sha256(content_bytes_in).hexdigest(), len(content_bytes_in)
+
+        def write_manifest_and_view(record_list_in):
+            manifest_str = os.path.join(view_dir_str, "view_manifest.json")
+            with open(manifest_str, "w", encoding="utf-8", newline="\n") as manifest_file:
+                json.dump({"window_start": "2025-01-02", "file_list": record_list_in}, manifest_file, indent=2)
+                manifest_file.write("\n")
+            with open(manifest_str, "rb") as raw_file:
+                manifest_sha_str = hashlib.sha256(raw_file.read()).hexdigest()
+            with open(os.path.join(view_dir_str, "VIEW.json"), "w", encoding="utf-8", newline="\n") as view_file:
+                json.dump({"window_start": "2025-01-02", "built_ts": "2026-12-09T00:00:00",
+                           "window_id": "w1", "window_end": "2025-12-31", "manifest_sha256": manifest_sha_str}, view_file)
+            return manifest_str, manifest_sha_str
+        copy1_path_str, copy1_sha, copy1_size = write_file_tuple("store01_rawzone/a/copy1.csv", b"col\n1\n")
+        copy2_path_str, copy2_sha, copy2_size = write_file_tuple("store01_rawzone/b/copy2.csv", b"col\n22\n")
+        cut_path_str, cut_sha, cut_size = write_file_tuple("store01_rawzone/c/cut1.csv", b"col\n333\n")
+        removed_path_str = os.path.join(view_dir_str, "store01_rawzone", "d", "old.csv")
+        record_list = [
+            {"relative_path": "store01_rawzone/a/copy1.csv", "source_size": copy1_size, "source_mtime": 0, "sha256": copy1_sha, "action": "copy"},
+            {"relative_path": r"store01_rawzone\b\copy2.csv", "source_size": copy2_size, "source_mtime": 0, "sha256": copy2_sha, "action": "copy"},
+            {"relative_path": "store01_rawzone/c/cut1.csv", "source_size": cut_size, "source_mtime": 0, "sha256": cut_sha, "action": "cut"},
+            {"relative_path": "store01_rawzone/d/old.csv", "source_size": 0, "source_mtime": 0, "sha256": "", "action": "remove"},
+        ]
+        manifest_str, manifest_sha_str = write_manifest_and_view(record_list)
+        count_dict = check_view_manifest_dict(view_dir_str)
+        assert count_dict["copy_count"] == 2 and count_dict["cut_count"] == 1 and count_dict["remove_count"] == 1
+        assert get_view_stamp_dict(view_dir_str)["manifest_sha256"] == manifest_sha_str
+        # COPY FILE ONE BYTE LONGER
+        with open(copy1_path_str, "ab") as f:
+            f.write(b"x")
+        try:
+            check_view_manifest_dict(view_dir_str)
+            raise AssertionError("resized copy file was accepted")
+        except ValueError as error:
+            assert "copy_size_mismatch=1" in str(error)
+        write_file_tuple("store01_rawzone/a/copy1.csv", b"col\n1\n")
+        # CHANGED CUT FILE
+        write_file_tuple("store01_rawzone/c/cut1.csv", b"col\n999\n")
+        try:
+            check_view_manifest_dict(view_dir_str)
+            raise AssertionError("changed cut file was accepted")
+        except ValueError as error:
+            assert "hash_mismatch=1" in str(error)
+        write_file_tuple("store01_rawzone/c/cut1.csv", b"col\n333\n")
+        # MISSING FILE
+        os.remove(copy2_path_str)
+        try:
+            check_view_manifest_dict(view_dir_str)
+            raise AssertionError("missing file was accepted")
+        except ValueError as error:
+            assert "missing=1" in str(error)
+        write_file_tuple("store01_rawzone/b/copy2.csv", b"col\n22\n")
+        # PRESENT REMOVE FILE
+        os.makedirs(os.path.dirname(removed_path_str), exist_ok=True)
+        with open(removed_path_str, "wb") as f:
+            f.write(b"stale")
+        try:
+            check_view_manifest_dict(view_dir_str)
+            raise AssertionError("present removed file was accepted")
+        except ValueError as error:
+            assert "present_removed=1" in str(error)
+        os.remove(removed_path_str)
+        # EDITED MANIFEST
+        with open(manifest_str, "ab") as f:
+            f.write(b" ")
+        try:
+            check_view_manifest_dict(view_dir_str)
+            raise AssertionError("edited manifest was accepted")
+        except ValueError as error:
+            assert "manifest_hash_mismatch=1" in str(error)
+    finally:
+        shutil.rmtree(view_dir_str, ignore_errors=True)
+    passed("view manifest check and view stamp manifest_sha256 (M5-04)")
+
+
+# FUNCTION: TEST QUARANTINE COPY CHECK (AUDIT M5-04)
+def test_quarantine_copy_check():
+    """
+    get_quarantine_copy_check_dict returns 0 missing and 0 changed when quarantine files match the view manifest's
+    copy records, and counts changed or missing files otherwise.
+
+    Returns:
+        None
+    """
+    # TEMPORARY VIEW AND QUARANTINE WITH TWO COPY RECORDS
+    import hashlib
+    from so.core.holdout import get_quarantine_copy_check_dict
+    view_dir_str = tempfile.mkdtemp(prefix="so_qcheck_view_")
+    quarantine_dir_str = tempfile.mkdtemp(prefix="so_qcheck_quar_")
+    try:
+        c1_bytes, c2_bytes = b"a,b\n1,2\n", b"a,b\n3,4\n"
+        for rel_str, data_bytes in [("store01_rawzone/x/f1.csv", c1_bytes), ("store01_rawzone/y/f2.csv", c2_bytes)]:
+            q_path_str = os.path.join(quarantine_dir_str, *rel_str.split("/"))
+            os.makedirs(os.path.dirname(q_path_str), exist_ok=True)
+            with open(q_path_str, "wb") as out_file:
+                out_file.write(data_bytes)
+        manifest_dict = {"window_start": "2025-01-02", "file_list": [
+            {"relative_path": "store01_rawzone/x/f1.csv", "sha256": hashlib.sha256(c1_bytes).hexdigest(), "action": "copy"},
+            {"relative_path": r"store01_rawzone\y\f2.csv", "sha256": hashlib.sha256(c2_bytes).hexdigest(), "action": "copy"},
+            {"relative_path": "store01_rawzone/z/cut.csv", "sha256": "deadbeef", "action": "cut"},
+        ]}
+        with open(os.path.join(view_dir_str, "view_manifest.json"), "w", encoding="utf-8") as mf:
+            json.dump(manifest_dict, mf)
+        ok_dict = get_quarantine_copy_check_dict(view_dir_str, quarantine_dir_str)
+        assert ok_dict == {"copy_count": 2, "missing_count": 0, "changed_count": 0}, ok_dict
+        # CHANGE ONE QUARANTINE COPY
+        f1_path_str = os.path.join(quarantine_dir_str, "store01_rawzone", "x", "f1.csv")
+        with open(f1_path_str, "wb") as out_file:
+            out_file.write(b"a,b\n9,9\n")
+        changed_dict = get_quarantine_copy_check_dict(view_dir_str, quarantine_dir_str)
+        assert changed_dict == {"copy_count": 2, "missing_count": 0, "changed_count": 1}, changed_dict
+        # REMOVE THE SECOND COPY
+        os.remove(os.path.join(quarantine_dir_str, "store01_rawzone", "y", "f2.csv"))
+        both_dict = get_quarantine_copy_check_dict(view_dir_str, quarantine_dir_str)
+        assert both_dict == {"copy_count": 2, "missing_count": 1, "changed_count": 1}, both_dict
+    finally:
+        shutil.rmtree(view_dir_str, ignore_errors=True)
+        shutil.rmtree(quarantine_dir_str, ignore_errors=True)
+    passed("quarantine copy check (M5-04): equal copies pass; changed and missing are counted")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -865,6 +1007,8 @@ if __name__ == "__main__":
         test_holdout_flag_scan()
         test_slide_window()
         test_holdout_repeat_rules()
+        test_view_manifest_check()
+        test_quarantine_copy_check()
         # THE REAL REGISTRY IS UNCHANGED (IT MAY ALREADY EXIST; THIS SUITE MUST NOT WRITE IT)
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL
         if REAL_WINDOWS_EXISTS_BOOL:

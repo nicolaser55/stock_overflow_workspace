@@ -140,7 +140,8 @@ def get_view_stamp_dict(root_str_in=None):
     if not isinstance(view_dict, dict):
         return None
     return {"window_start": view_dict.get("window_start"), "built_ts": view_dict.get("built_ts"),
-            "window_id": view_dict.get("window_id"), "window_end": view_dict.get("window_end")}
+            "window_id": view_dict.get("window_id"), "window_end": view_dict.get("window_end"),
+            "manifest_sha256": view_dict.get("manifest_sha256")}
 
 
 # FUNCTION: WRITE A JSON FILE (UTF-8, INDENTED)

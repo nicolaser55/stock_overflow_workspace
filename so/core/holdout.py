@@ -498,6 +498,132 @@ def check_development_view():
         raise ValueError(VIEW_STALE_MESSAGE_STR)
     return True
 
+
+# FUNCTION: SHA-256 HEX DIGEST OF ONE FILE, READ IN CHUNKS
+def get_file_sha256_str(file_path_str_in, chunk_bytes_int_in=1048576):
+    """
+    Args:
+        file_path_str_in (str): File to hash
+        chunk_bytes_int_in (int): Chunk size in bytes
+
+    Returns:
+        str: Lowercase hex SHA-256 digest
+    """
+    # STREAM IN CHUNKS SO LARGE FILES STAY SMALL IN MEMORY
+    hasher = hashlib.sha256()
+    with open(file_path_str_in, "rb") as raw_file:
+        while True:
+            chunk_bytes = raw_file.read(int(chunk_bytes_int_in))
+            if not chunk_bytes:
+                break
+            hasher.update(chunk_bytes)
+    return hasher.hexdigest()
+
+
+# FUNCTION: VERIFY THE DEVELOPMENT VIEW AGAINST VIEW.json AND view_manifest.json (AUDIT M5-04)
+def check_view_manifest_dict(root_str_in=None):
+    """
+    Checks VIEW.json's manifest_sha256 against view_manifest.json and verifies every manifest record: copy files
+    exist with size == source_size, cut/redact files exist with sha256 == record sha256, remove files are absent.
+    Prints nothing. Raises ValueError with counts only when any check fails.
+
+    Args:
+        root_str_in (str | None): Data root (None = paths.get_data_root_str())
+
+    Returns:
+        dict: Counts of checked records and any mismatches (all zero on pass)
+    """
+    # READ VIEW.json AND view_manifest.json
+    root_abs_str = os.path.abspath(paths.get_data_root_str() if root_str_in is None else str(root_str_in))
+    view_path_str = os.path.join(root_abs_str, "VIEW.json")
+    manifest_path_str = os.path.join(root_abs_str, "view_manifest.json")
+    if not os.path.isfile(view_path_str) or not os.path.isfile(manifest_path_str):
+        raise ValueError("view manifest check failed: missing VIEW.json or view_manifest.json.")
+    try:
+        with open(view_path_str, "r", encoding="utf-8") as view_file:
+            view_dict = json.load(view_file)
+        with open(manifest_path_str, "r", encoding="utf-8") as manifest_file:
+            manifest_dict = json.load(manifest_file)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        raise ValueError("view manifest check failed: unreadable VIEW.json or view_manifest.json.")
+    expected_manifest_sha_str = str((view_dict or {}).get("manifest_sha256") or "")
+    actual_manifest_sha_str = get_file_sha256_str(manifest_path_str)
+    manifest_hash_mismatch_count = 0 if (expected_manifest_sha_str and actual_manifest_sha_str == expected_manifest_sha_str) else 1
+    file_list = list((manifest_dict or {}).get("file_list") or [])
+    copy_count = cut_count = redact_count = remove_count = 0
+    missing_count = copy_size_mismatch_count = hash_mismatch_count = present_removed_count = 0
+    for record_dict in file_list:
+        action_str = str(record_dict.get("action") or "")
+        posix_rel_str = str(record_dict.get("relative_path") or "").replace("\\", "/").lstrip("/")
+        file_path_str = os.path.join(root_abs_str, *posix_rel_str.split("/")) if posix_rel_str else root_abs_str
+        if action_str == "copy":
+            copy_count += 1
+            if not os.path.isfile(file_path_str):
+                missing_count += 1
+            elif int(os.path.getsize(file_path_str)) != int(record_dict.get("source_size", -1)):
+                copy_size_mismatch_count += 1
+        elif action_str in ("cut", "redact"):
+            if action_str == "cut":
+                cut_count += 1
+            else:
+                redact_count += 1
+            if not os.path.isfile(file_path_str):
+                missing_count += 1
+            elif get_file_sha256_str(file_path_str) != str(record_dict.get("sha256") or ""):
+                hash_mismatch_count += 1
+        elif action_str == "remove":
+            remove_count += 1
+            if os.path.exists(file_path_str):
+                present_removed_count += 1
+    count_dict = {"record_count": len(file_list), "copy_count": copy_count, "cut_count": cut_count,
+                  "redact_count": redact_count, "remove_count": remove_count,
+                  "manifest_hash_mismatch_count": manifest_hash_mismatch_count,
+                  "missing_count": missing_count, "copy_size_mismatch_count": copy_size_mismatch_count,
+                  "hash_mismatch_count": hash_mismatch_count, "present_removed_count": present_removed_count}
+    if (manifest_hash_mismatch_count or missing_count or copy_size_mismatch_count
+            or hash_mismatch_count or present_removed_count):
+        raise ValueError(
+            f"view manifest check failed (manifest_hash_mismatch={manifest_hash_mismatch_count}, "
+            f"missing={missing_count}, copy_size_mismatch={copy_size_mismatch_count}, "
+            f"hash_mismatch={hash_mismatch_count}, present_removed={present_removed_count})."
+        )
+    return count_dict
+
+
+# FUNCTION: CHECK THAT EVERY VIEW COPY RECORD STILL MATCHES THE QUARANTINE (AUDIT M5-04)
+def get_quarantine_copy_check_dict(view_root_str_in, quarantine_root_str_in):
+    """
+    For every copy record in the development view's view_manifest.json, checks that the file at the same relative
+    path under quarantine_root_str_in exists and hashes to the record's sha256.
+
+    Args:
+        view_root_str_in (str): Development view root
+        quarantine_root_str_in (str): Quarantine root
+
+    Returns:
+        dict: copy_count, missing_count, changed_count
+    """
+    # READ THE VIEW'S MANIFEST AND HASH EACH COPY FILE IN THE QUARANTINE
+    view_abs_str = os.path.abspath(str(view_root_str_in))
+    quarantine_abs_str = os.path.abspath(str(quarantine_root_str_in))
+    manifest_path_str = os.path.join(view_abs_str, "view_manifest.json")
+    if not os.path.isfile(manifest_path_str):
+        raise ValueError("quarantine copy check failed: missing view_manifest.json in the development view.")
+    with open(manifest_path_str, "r", encoding="utf-8") as manifest_file:
+        manifest_dict = json.load(manifest_file)
+    copy_count = missing_count = changed_count = 0
+    for record_dict in list((manifest_dict or {}).get("file_list") or []):
+        if str(record_dict.get("action") or "") != "copy":
+            continue
+        copy_count += 1
+        posix_rel_str = str(record_dict.get("relative_path") or "").replace("\\", "/").lstrip("/")
+        quarantine_file_str = os.path.join(quarantine_abs_str, *posix_rel_str.split("/"))
+        if not os.path.isfile(quarantine_file_str):
+            missing_count += 1
+        elif get_file_sha256_str(quarantine_file_str) != str(record_dict.get("sha256") or ""):
+            changed_count += 1
+    return {"copy_count": copy_count, "missing_count": missing_count, "changed_count": changed_count}
+
 """
 Evaluation Ledger And Preconditions
 """

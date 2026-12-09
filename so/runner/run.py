@@ -15,9 +15,9 @@ from so import config, paths
 from so.core.trial_log import log_trial_dict
 from so.core.point_in_time import (set_direct_read_blocked_bool, get_declared_source_name_list, get_source_spec_dict)
 from so.core.reentry_simulation import get_window_session_idx_arr
-from so.core.holdout import (check_development_view, check_evaluation_precondition_dict, get_holdout_period_pdf,
-                             get_date, get_unread_report_dict, append_holdout_evaluation_dict, set_runner_active_bool,
-                             UNREAD_SANITY_CHECK_STR)
+from so.core.holdout import (check_development_view, check_view_manifest_dict, check_evaluation_precondition_dict,
+                             get_holdout_period_pdf, get_date, get_unread_report_dict, append_holdout_evaluation_dict,
+                             set_runner_active_bool, UNREAD_SANITY_CHECK_STR)
 from so.core.baseline_report import get_baseline_json_str
 from so.core.continuous_replay import get_log_excess_bootstrap_dict
 from so.core.evaluation import get_mde_float
@@ -1082,6 +1082,7 @@ def run_development_dict(design_module_in, ohlcv_array_dict_in, data_context_in=
     check_quarantine_refused()
     if check_view_bool_in:
         check_development_view()
+        check_view_manifest_dict()
         # THE RECORDS THIS JUDGE READS MUST BE THE ONES THE LAST RESET WROTE (2026-11-14; FAILS CLOSED ON A MISMATCH)
         check_reset_marker_dict()
     # THE FROZEN V (R4d): A RUN ON THE REAL DEVELOPMENT VIEW NEEDS IT, READ ONCE BEFORE ANY STREAM (FAILS CLOSED), AND

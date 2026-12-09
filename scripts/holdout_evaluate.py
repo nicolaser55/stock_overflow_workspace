@@ -14,7 +14,8 @@ from so.runner.total_return import get_total_return_bundle_dict
 TOTAL_RETURN_SOURCE_NAME_LIST = ["SPY_DIVIDENDS", "TBILL_3M"]
 TOTAL_RETURN_FRAME_KEY_STR = "_total_return_frame_tuple"
 # IMPORT THE HOLDOUT EVALUATION AND THE QUARANTINE WINDOW-END LOADER
-from so.core.holdout import load_evaluation_source_frame_dict
+from so import paths
+from so.core.holdout import load_evaluation_source_frame_dict, get_quarantine_copy_check_dict
 from so.core.point_in_time import (get_declared_source_name_list, get_minute_bar_available_ts, get_runner_context)
 from so.runner import run_holdout_dict
 
@@ -102,6 +103,13 @@ if __name__ == "__main__":
     if not hasattr(design_module, "get_candidate_design"):
         raise SystemExit(f"{arg_dict.design} has no get_candidate_design: only runner designs are evaluated.")
     frame_dict = get_evaluation_frame_dict(design_module, arg_dict.token_file)
+    # CHECK THAT EVERY VIEW COPY RECORD STILL MATCHES THE QUARANTINE (AUDIT M5-04)
+    copy_check_dict = get_quarantine_copy_check_dict(paths.get_data_root_str(), paths.get_quarantine_root_str())
+    print(f"Quarantine copy check: copy={copy_check_dict['copy_count']}, "
+          f"missing={copy_check_dict['missing_count']}, changed={copy_check_dict['changed_count']}")
+    if copy_check_dict["missing_count"] != 0 or copy_check_dict["changed_count"] != 0:
+        raise SystemExit(f"Quarantine copy check failed (missing={copy_check_dict['missing_count']}, "
+                         f"changed={copy_check_dict['changed_count']}): development view and quarantine diverge.")
     ohlcv_array_dict = get_ohlcv_array_dict(frame_dict["SPY_1MIN"])
     # TOTAL RETURNS (R4b): THE SCHEDULE FROM THE QUARANTINE FRAMES LOADED ABOVE, THROUGH THE WINDOW END
     ohlcv_array_dict = get_total_return_bundle_dict(ohlcv_array_dict, None, frame_tuple_in=frame_dict[TOTAL_RETURN_FRAME_KEY_STR])
