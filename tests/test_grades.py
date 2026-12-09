@@ -220,6 +220,12 @@ def test_error_scrubber():
     assert FAKE_COMMIT_STR in text_str and DESIGN_STR in text_str and run_id_str in text_str and "431" not in text_str
     assert "12345678" not in text_str and text_str.endswith("value #.# and #")
     assert run_queue.get_scrubbed_text_str("short hash 4a43f0e and 1234567 plain") == "short hash 4a43f0e and # plain"
+    # SCIENTIFIC NOTATION KEEPS NO DIGIT (M10-02); COMMIT HASHES AND EXPERIMENT NAMES STAY
+    for sci_str in ["weights [1.234568e-01 9.876543e-01]", "mean=2.345678e-03", "r=-0.2345678e+00"]:
+        scrubbed_sci_str = run_queue.get_scrubbed_text_str(sci_str)
+        assert not re.search(r"\d", scrubbed_sci_str), f"{sci_str!r} -> {scrubbed_sci_str!r}"
+    kept_str = run_queue.get_scrubbed_text_str(f"commit {FAKE_COMMIT_STR} short a1caca18 in exp04_trend_exit")
+    assert FAKE_COMMIT_STR in kept_str and "a1caca18" in kept_str and "exp04_trend_exit" in kept_str, kept_str
     # A LOG WITHOUT A TRACEBACK: THE LAST LINE, SCRUBBED
     plain_dict = run_queue.get_error_summary_dict(["loading", "killed after 86400 s"])
     assert plain_dict["error_type"] is None and plain_dict["error_text"] == "killed after # s"

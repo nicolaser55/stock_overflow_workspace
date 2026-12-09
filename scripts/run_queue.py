@@ -576,8 +576,9 @@ def write_json_atomic(path_str_in, payload_in):
 # PATTERNS THE SCRUBBER KEEPS (IDENTIFIERS AND CODE LOCATIONS); EVERY OTHER DIGIT IN AN ERROR TEXT BECOMES "#"
 FRAME_LINE_PATTERN = re.compile(r'^\s*File "([^"]{1,300})", line (\d{1,7}), in ([A-Za-z_<>][A-Za-z0-9_<>.]{0,120})\s*$')
 EXCEPTION_LINE_PATTERN = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]{0,120}(?:Error|Exception|Exit|Interrupt|Warning|Refused|Failure))(?::\s?(.*))?$")
-KEPT_TOKEN_PATTERN = re.compile(r"\b(?:(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}|exp[0-9]{2}_[A-Za-z0-9_]+|"
-                                r"[0-9]{20}_[0-9a-f]{6}_[A-Za-z0-9_]+)\b")
+KEPT_TOKEN_PATTERN = re.compile(
+    r"(?:(?<![0-9.])\b(?=[0-9a-f]*[a-f])(?![0-9]+e(?=[+-][0-9]))[0-9a-f]{7,40}\b(?![eE][+-]?[0-9])|"
+    r"\bexp[0-9]{2}_[A-Za-z0-9_]+\b|\b[0-9]{20}_[0-9a-f]{6}_[A-Za-z0-9_]+\b)")
 DIGIT_RUN_PATTERN = re.compile(r"[0-9]+")
 SCRUB_TEXT_MAX_LENGTH_INT = 600
 
