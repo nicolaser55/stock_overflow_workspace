@@ -2459,6 +2459,70 @@ def test_frozen_helpers():
            f"{len(frozen_set)} frozen files, each listed in the component catalog")
 
 
+# FUNCTION: APPEND_RESULTS_LOG REFUSES IN THE AGENTS PHASE (M6-04)
+def test_append_results_log_phase_guard():
+    """
+    Phase 'agents', missing phase file, or unknown phase value exits 1 with the refusal message and leaves the log
+    unchanged; phase 'development' appends rows as before.
+
+    Returns:
+        None
+    """
+    # TEMPORARY QUEUE, REPORT, LOG, AND PHASE FILES
+    import contextlib
+    import io
+    import subprocess
+    import pandas as pd
+    import append_results_log
+    temp_root_path = Path(tempfile.mkdtemp(prefix="so_append_log_"))
+    path_dict = run_queue.get_queue_path_dict(str(temp_root_path / "queue"))
+    run_id_str = "exp13_e1m1_robustness_20261209120000000000"
+    run_folder_path = Path(path_dict["runs"]) / run_id_str
+    run_folder_path.mkdir(parents=True)
+    (run_folder_path / "report.json").write_text(json.dumps({
+        "experiment_name_str": "exp13_e1m1_robustness", "protocol_version_str": "1.0",
+        "label_str": "not email-worthy",
+        "return_dict": {"strategy_total_return": 2.7385, "buy_hold_total_return": 1.9904},
+        "failed_list": ["consistency"], "look_ahead_dict": {"status_str": "pass"},
+    }), encoding="utf-8")
+    Path(path_dict["run_index"]).parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"run_id": run_id_str, "status": "done", "note": "test",
+                   "finished_ts": "2026-12-09T12:00:00"}]).to_csv(path_dict["run_index"], index=False)
+    initial_log_str = "# Results log\n\n| a |\n|---|\n"
+    log_path = temp_root_path / "RESULTS_LOG.md"
+    log_path.write_text(initial_log_str, encoding="utf-8")
+    # AGENTS, MISSING, AND UNKNOWN PHASES ARE REFUSED WITHOUT WRITING
+    agents_phase_path = temp_root_path / "agents.txt"
+    agents_phase_path.write_text("agents\n", encoding="utf-8")
+    unknown_phase_path = temp_root_path / "unknown.txt"
+    unknown_phase_path.write_text("mystery\n", encoding="utf-8")
+    missing_phase_path = temp_root_path / "missing.txt"
+    for phase_path in [agents_phase_path, unknown_phase_path, missing_phase_path]:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code_int = append_results_log.run_append_results_log_int(
+                path_dict_in=path_dict, results_log_path_in=log_path, phase_path_in=phase_path)
+        assert code_int == 1, f"expected exit 1 for {phase_path.name}, got {code_int}"
+        assert append_results_log.AGENTS_PHASE_REFUSAL_STR in buf.getvalue(), buf.getvalue()
+        assert log_path.read_text(encoding="utf-8") == initial_log_str, "log must not change on refusal"
+    # CLI SUBPROCESS AGAINST REPOSITORY'S records/agent_phase.txt (agents) ALSO EXITS 1
+    proc = subprocess.run([sys.executable, os.path.join(WORKSPACE_PATH_STR, "scripts", "append_results_log.py")],
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 1, proc.returncode
+    assert append_results_log.AGENTS_PHASE_REFUSAL_STR in proc.stdout, proc.stdout
+    # DEVELOPMENT PHASE KEEPS UNCHANGED BEHAVIOUR
+    dev_phase_path = temp_root_path / "development.txt"
+    dev_phase_path.write_text("development\n", encoding="utf-8")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code_int = append_results_log.run_append_results_log_int(
+            path_dict_in=path_dict, results_log_path_in=log_path, phase_path_in=dev_phase_path)
+    assert code_int == 0, f"expected exit 0 for development phase, got {code_int}"
+    updated_log_str = log_path.read_text(encoding="utf-8")
+    assert run_id_str in updated_log_str and "+273.85% vs +199.04%" in updated_log_str, updated_log_str
+    passed("append_results_log refuses in agents/missing/unknown phase (exit 1, log unchanged) and appends in development")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2494,4 +2558,5 @@ if __name__ == "__main__":
     test_vm_tools()
     test_planner_brief()
     test_frozen_helpers()
+    test_append_results_log_phase_guard()
     print("\nAll tool tests passed ✅")
