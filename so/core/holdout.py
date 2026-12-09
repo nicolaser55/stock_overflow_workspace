@@ -61,7 +61,8 @@ NO_WINDOW_MESSAGE_STR = "no holdout window registered: Nicolas must run scripts/
 # DEFINE THE RUNNER FLAG (SET INSIDE run_holdout_dict, AND WHILE THE QUARANTINE WINDOW-END LOAD IS IN PROGRESS)
 _RUNNER_ACTIVE_BOOL = False
 # DEFINE THE MESSAGE WHEN THE DEVELOPMENT VIEW STAMP IS MISSING OR DOES NOT MATCH THE ACTIVE WINDOW
-VIEW_STALE_MESSAGE_STR = "development view is missing or stale: Nicolas must run the refresh"
+VIEW_STALE_MESSAGE_STR = ("development view is missing or does not match the active holdout window: "
+                          "Nicolas must run the refresh, or merge and deploy the pull request with records/holdout_windows.csv")
 # DEFINE THE LABEL ON THE NEVER-READ TAIL OF A HOLDOUT WINDOW (AFTER PRIOR_READ_LAST_DATE_STR)
 UNREAD_SANITY_CHECK_STR = "sanity check: too few sessions to pass or fail a design"
 

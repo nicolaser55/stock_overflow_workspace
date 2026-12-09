@@ -645,7 +645,8 @@ def test_view_stamp():
         None
     """
     # THE MESSAGE THE REFRESH MUST PRODUCE
-    assert VIEW_STALE_MESSAGE_STR == "development view is missing or stale: Nicolas must run the refresh"
+    assert VIEW_STALE_MESSAGE_STR == ("development view is missing or does not match the active holdout window: "
+                                      "Nicolas must run the refresh, or merge and deploy the pull request with records/holdout_windows.csv")
     view_path_str = os.path.join(TEMP_ROOT_STR, "VIEW.json")
     # A MISSING FILE
     if os.path.isfile(view_path_str):

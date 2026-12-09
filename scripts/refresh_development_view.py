@@ -1525,8 +1525,65 @@ def get_bar_quality_gate_line_list(gate_dict_in):
     line_list.append(f"bar quality window_issue_count={gate_dict_in['window_issue_count']}")
     return line_list
 
+# FUNCTION: DECIDE WHETHER TO KEEP, SLIDE OR REFUSE THE HOLDOUT WINDOW (AUDIT M5-05)
+def get_window_decision_dict(before_dict_in, session_date_list_in, keep_window_bool_in=False, slide_window_id_str_in=None):
+    """
+    Compares compute_holdout_window_dict(session_date_list_in) against the active window. Refuses to slide unless
+    --slide matches the computed window id (wYYYYMMDD_YYYYMMDD), refuses --slide when nothing differs, and refuses
+    both flags together.
+
+    Args:
+        before_dict_in (dict): Active holdout window row
+        session_date_list_in (list[datetime.date]): Sorted quarantine session dates
+        keep_window_bool_in (bool): --keep-window flag
+        slide_window_id_str_in (str | None): --slide WINDOW_ID argument
+
+    Returns:
+        dict: action_str ('unchanged' | 'keep' | 'slide' | 'refuse'), active_id_str, proposed_id_str,
+              window_dict, start_date, plan_line_str, message_str
+    """
+    # --keep-window AND --slide ARE MUTUALLY EXCLUSIVE
+    slide_id_str = str(slide_window_id_str_in).strip() if slide_window_id_str_in is not None else ""
+    if keep_window_bool_in and slide_id_str:
+        raise ValueError("❌ --keep-window and --slide cannot be used together.")
+    proposed_dict = compute_holdout_window_dict(session_date_list_in)
+    active_id_str = str(before_dict_in["window_id"])
+    proposed_id_str = f"w{proposed_dict['start']:%Y%m%d}_{proposed_dict['end']:%Y%m%d}"
+    active_start_date = pd.Timestamp(before_dict_in["start"]).date()
+    proposed_start_date = pd.Timestamp(proposed_dict["start"]).date()
+    same_bool = (str(proposed_dict["start"]) == str(before_dict_in["start"])
+                 and str(proposed_dict["end"]) == str(before_dict_in["end"]))
+    if same_bool:
+        if slide_id_str:
+            return {"action_str": "refuse", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                    "window_dict": before_dict_in, "start_date": active_start_date, "plan_line_str": None,
+                    "message_str": f"holdout window is already {active_id_str}; --slide is refused when nothing differs"}
+        return {"action_str": "unchanged", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                "window_dict": before_dict_in, "start_date": active_start_date,
+                "plan_line_str": f"window unchanged {active_id_str}", "message_str": ""}
+    if keep_window_bool_in:
+        return {"action_str": "keep", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                "window_dict": before_dict_in, "start_date": active_start_date,
+                "plan_line_str": f"would keep window {active_id_str} (latest 12 months is {proposed_id_str})",
+                "message_str": ""}
+    if slide_id_str == proposed_id_str:
+        if proposed_start_date <= active_start_date:
+            return {"action_str": "refuse", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                    "window_dict": before_dict_in, "start_date": active_start_date, "plan_line_str": None,
+                    "message_str": f"cannot slide {active_id_str} -> {proposed_id_str}: new start is not after active start"}
+        proposed_with_id_dict = {**proposed_dict, "window_id": proposed_id_str}
+        return {"action_str": "slide", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+                "window_dict": proposed_with_id_dict, "start_date": proposed_start_date,
+                "plan_line_str": f"would slide {active_id_str} -> {proposed_id_str} (not written)",
+                "message_str": ""}
+    return {"action_str": "refuse", "active_id_str": active_id_str, "proposed_id_str": proposed_id_str,
+            "window_dict": before_dict_in, "start_date": active_start_date, "plan_line_str": None,
+            "message_str": (f"active holdout window is {active_id_str}, latest 12 months is {proposed_id_str}: "
+                            f"pass --keep-window or --slide {proposed_id_str}")}
+
 # FUNCTION: RUN THE DEVELOPMENT VIEW REFRESH
-def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_in=None, plan_bool_in=False):
+def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_in=None, plan_bool_in=False,
+                                      keep_window_bool_in=False, slide_window_id_str_in=None):
     """
     Rebuilds the development view. Nicolas only. Both SO_DATA_PATH and SO_QUARANTINE_PATH must be set.
 
@@ -1534,6 +1591,8 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         run_pipeline_bool_in (bool): Execute scripts/build_pipeline_data.py --run on the quarantine
         execute_func_in (callable | None): Injected pipeline executor(command_list, env_dict) for tests
         plan_bool_in (bool): Print per-folder counts and bytes; no writes, no VIEW.json, no registry change
+        keep_window_bool_in (bool): Keep the active holdout window when newer data exists
+        slide_window_id_str_in (str | None): Typed new window id (wYYYYMMDD_YYYYMMDD) required to slide
 
     Returns:
         dict: window_dict, last_session_date, slid_bool, finding_list, view_path_str
@@ -1550,19 +1609,17 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
     raw_ohlcv_pdf = get_complete_ohlcv_pdf(raw_path_str, enforce_holdout_bool_in=False)
     session_date_list = sorted(set(raw_ohlcv_pdf["date"].tolist()))
     before_dict = get_active_holdout_window_dict()
-    proposed_dict = compute_holdout_window_dict(session_date_list)
-    would_slide_str = None
-    if str(proposed_dict["start"]) == str(before_dict["start"]) and str(proposed_dict["end"]) == str(before_dict["end"]):
-        target_start_date = pd.Timestamp(before_dict["start"]).date()
-        planned_window_dict = before_dict
-    elif pd.Timestamp(proposed_dict["start"]).date() > pd.Timestamp(before_dict["start"]).date():
-        target_start_date = pd.Timestamp(proposed_dict["start"]).date()
-        planned_window_dict = proposed_dict
-        would_slide_str = f"would slide {before_dict['window_id']} -> {proposed_dict['window_id']} (not written)"
-    else:
-        target_start_date = pd.Timestamp(before_dict["start"]).date()
-        planned_window_dict = before_dict
-        would_slide_str = f"would refuse to slide {before_dict['window_id']} (not written)"
+    decision_dict = get_window_decision_dict(
+        before_dict, session_date_list,
+        keep_window_bool_in=keep_window_bool_in,
+        slide_window_id_str_in=slide_window_id_str_in,
+    )
+    if decision_dict["action_str"] == "refuse":
+        print(decision_dict["message_str"], flush=True)
+        raise SystemExit(1)
+    target_start_date = decision_dict["start_date"]
+    planned_window_dict = decision_dict["window_dict"]
+    would_slide_str = decision_dict["plan_line_str"]
     # RUN THE BAR-QUALITY GATE BEFORE WRITING OR DELETING ANYTHING (AUDIT M5-03)
     issue_pdf = get_bar_quality_issue_pdf(raw_ohlcv_pdf, session_date_list[0], session_date_list[-1])
     allow_pdf = read_bar_quality_allow_pdf(BAR_QUALITY_ALLOW_PATH_STR)
@@ -1578,7 +1635,8 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         write_plan_lines(folder_plan_list, target_start_date, would_slide_str_in=would_slide_str)
         return {"window_dict": planned_window_dict, "last_session_date": last_session_date, "slid_bool": False,
                 "finding_list": [], "view_path_str": None, "log_path_str": None, "plan_bool": True,
-                "folder_plan_list": folder_plan_list, "build_seconds": 0.0, "scan_seconds": 0.0, "gate_dict": gate_dict}
+                "folder_plan_list": folder_plan_list, "build_seconds": 0.0, "scan_seconds": 0.0,
+                "gate_dict": gate_dict, "decision_dict": decision_dict}
     run_ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_folder_str = os.path.join(os.path.abspath(quarantine_root_str), "refresh_logs")
     os.makedirs(log_folder_str, exist_ok=True)
@@ -1597,15 +1655,19 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
         # LATEST QUARANTINE SESSION: RAW SPY MUST EQUAL STEP06
         last_session_date = get_latest_session_date(raw_path_str, tsday_path_str)
         write_log_line(log_file, f"quarantine last session {last_session_date}")
-        # SLIDE THE REGISTERED WINDOW TO THE LATEST TWELVE MONTHS
-        reason_str = f"new data through {last_session_date}"
-        after_dict = slide_holdout_window_dict(session_date_list, reason_str)
-        slid_bool = str(after_dict["window_id"]) != str(before_dict["window_id"])
-        if slid_bool:
+        # SLIDE ONLY WHEN --slide MATCHED THE NEW WINDOW ID
+        if decision_dict["action_str"] == "slide":
+            reason_str = f"new data through {last_session_date}"
+            after_dict = slide_holdout_window_dict(session_date_list, reason_str)
+            slid_bool = str(after_dict["window_id"]) != str(before_dict["window_id"])
             write_log_line(log_file, f"slid holdout {before_dict['window_id']} -> {after_dict['window_id']}")
             commit_slid_holdout_window_bool(paths.HOLDOUT_WINDOWS_FILE_PATH_STR, after_dict["start"], after_dict["end"], log_file)
+        elif decision_dict["action_str"] == "keep":
+            slid_bool = False
+            write_log_line(log_file, f"holdout kept {before_dict['window_id']} (latest 12 months is {decision_dict['proposed_id_str']})")
         else:
-            write_log_line(log_file, f"holdout unchanged {after_dict['window_id']}")
+            slid_bool = False
+            write_log_line(log_file, f"holdout unchanged {before_dict['window_id']}")
         window_dict = get_active_holdout_window_dict()
         start_date = pd.Timestamp(window_dict["start"]).date()
         # BUILD THE VIEW, THEN SCAN IT
@@ -1631,13 +1693,22 @@ def run_refresh_development_view_dict(run_pipeline_bool_in=False, execute_func_i
 
 # IF RUN AS A SCRIPT
 if __name__ == "__main__":
-    # PARSE THE OPTIONAL PIPELINE AND PLAN FLAGS
+    # PARSE THE OPTIONAL PIPELINE, PLAN AND WINDOW-SLIDE FLAGS
     parser = argparse.ArgumentParser(description="Rebuild the development view from the quarantine (Nicolas only).")
     parser.add_argument("--run-pipeline", action="store_true", help="Execute scripts/build_pipeline_data.py --run on the quarantine")
     parser.add_argument("--plan", action="store_true", help="Print per-folder counts and bytes; no writes")
+    window_group = parser.add_mutually_exclusive_group()
+    window_group.add_argument("--keep-window", action="store_true", help="Keep the active holdout window even when newer data exists")
+    window_group.add_argument("--slide", dest="slide_window_id", default=None, metavar="WINDOW_ID",
+                              help="Slide the holdout window to WINDOW_ID (wYYYYMMDD_YYYYMMDD)")
     arg_dict = parser.parse_args()
     try:
-        run_refresh_development_view_dict(run_pipeline_bool_in=arg_dict.run_pipeline, plan_bool_in=arg_dict.plan)
+        run_refresh_development_view_dict(
+            run_pipeline_bool_in=arg_dict.run_pipeline,
+            plan_bool_in=arg_dict.plan,
+            keep_window_bool_in=arg_dict.keep_window,
+            slide_window_id_str_in=arg_dict.slide_window_id,
+        )
     except SystemExit:
         raise
     except Exception as error:

@@ -616,8 +616,10 @@ def test_second_run_copies_nothing(tree_dict_in):
 # FUNCTION: TEST SLIDE, NEW SESSIONS AND FILLED LABELS
 def test_slide_moves_sessions_and_fills_labels(tree_dict_in):
     """
-    Adding sessions and re-running slides the window, copies the sessions that fell out of the holdout, and fills
-    the earlier TSBAR and TSDAY redactions.
+    Checks every branch of --keep-window / --slide (M5-05): --slide refused when nothing differs; both flags refused;
+    with newer sessions, neither flag or a wrong id exits 1 leaving VIEW.json and registry byte-identical;
+    --keep-window builds the same view files without sliding; --slide <new id> slides, copies newly unlocked sessions,
+    and fills earlier TSBAR and TSDAY redactions.
 
     Args:
         tree_dict_in (dict): Tree from the first build
@@ -625,14 +627,85 @@ def test_slide_moves_sessions_and_fills_labels(tree_dict_in):
     Returns:
         dict: Updated tree
     """
+    # SNAPSHOT VIEW FILES (STORE01-STORE03), VIEW.json AND REGISTRY BEFORE ADDING A LATER SESSION
+    def get_view_data_bytes_dict():
+        snap_dict = {}
+        for zone_str in ("store01_rawzone", "store02_workzone", "store03_goldzone"):
+            zone_path_str = os.path.join(TEMP_VIEW_STR, zone_str)
+            if not os.path.isdir(zone_path_str):
+                continue
+            for walk_root_str, _dir_list, file_list in os.walk(zone_path_str):
+                for file_name_str in file_list:
+                    full_str = os.path.join(walk_root_str, file_name_str)
+                    rel_str = os.path.relpath(full_str, TEMP_VIEW_STR).replace("\\", "/")
+                    snap_dict[rel_str] = Path_read_bytes(full_str)
+        return snap_dict
+
+    view_path_str = os.path.join(TEMP_VIEW_STR, "VIEW.json")
+    before_view_bytes = Path_read_bytes(view_path_str)
+    before_reg_bytes = Path_read_bytes(REGISTRY_PATH_STR)
+    before_files_dict = get_view_data_bytes_dict()
+    active_id_str = str(get_active_holdout_window_dict()["window_id"])
+    # --slide WHEN NOTHING DIFFERS REFUSES
+    try:
+        run_refresh_development_view_dict(run_pipeline_bool_in=False, slide_window_id_str_in=active_id_str)
+        raise AssertionError("--slide was accepted when nothing differed")
+    except SystemExit as error:
+        assert error.code == 1
+    # --keep-window AND --slide TOGETHER RAISE ValueError
+    try:
+        run_refresh_development_view_dict(run_pipeline_bool_in=False, keep_window_bool_in=True, slide_window_id_str_in=active_id_str)
+        raise AssertionError("both --keep-window and --slide were accepted")
+    except ValueError:
+        pass
     # APPEND THE LATER SESSION TO RAW AND TSDAY
     tree_dict = build_quarantine_tree_dict(add_later_bool_in=True)
     later_list = tree_dict["session_date_list"]
     later_window_dict = compute_holdout_window_dict(later_list)
     assert later_window_dict["start"] > tree_dict_in["start_date"]
+    later_id_str = f"w{later_window_dict['start']:%Y%m%d}_{later_window_dict['end']:%Y%m%d}"
+    # NEITHER FLAG: EXIT 1, PRINTS BOTH IDS AND OPTIONS, VIEW.json AND REGISTRY BYTE-IDENTICAL
+    refuse_buf = io.StringIO()
+    with redirect_stdout(refuse_buf):
+        try:
+            run_refresh_development_view_dict(run_pipeline_bool_in=False)
+            raise AssertionError("slide without --slide or --keep-window was accepted")
+        except SystemExit as error:
+            assert error.code == 1
+    refuse_text_str = refuse_buf.getvalue()
+    assert active_id_str in refuse_text_str and later_id_str in refuse_text_str
+    assert "--keep-window" in refuse_text_str and "--slide" in refuse_text_str
+    assert Path_read_bytes(view_path_str) == before_view_bytes
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    # WRONG --slide ID: EXIT 1, VIEW.json AND REGISTRY BYTE-IDENTICAL
+    try:
+        run_refresh_development_view_dict(run_pipeline_bool_in=False, slide_window_id_str_in="w19990101_19991231")
+        raise AssertionError("wrong --slide window id was accepted")
+    except SystemExit as error:
+        assert error.code == 1
+    assert Path_read_bytes(view_path_str) == before_view_bytes
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    # --plan --keep-window PRINTS DECISION AND DOES NOT WRITE
+    plan_keep_buf = io.StringIO()
+    with redirect_stdout(plan_keep_buf):
+        plan_keep_res = run_refresh_development_view_dict(run_pipeline_bool_in=False, plan_bool_in=True, keep_window_bool_in=True)
+    assert plan_keep_res["plan_bool"] is True and "would keep window" in plan_keep_buf.getvalue()
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    # --keep-window: NEVER SLIDES, BUILDS THE EXACT SAME VIEW FILES AS BEFORE THE LATER SESSION WAS ADDED
+    keep_res = run_refresh_development_view_dict(run_pipeline_bool_in=False, keep_window_bool_in=True)
+    assert keep_res["slid_bool"] is False
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    assert get_view_data_bytes_dict() == before_files_dict
+    # --slide <new id>: UPDATE ALLOW-LIST FOR THE NEW START, CHECK --plan --slide, THEN SLIDE
     write_allow_list_from_bars_str(paths.get_quarantine_named_path_str("LOCAL_OHLCV_DATA_FILE_PATH_STR"),
                                    later_window_dict["start"], TEMP_ALLOW_PATH_STR)
-    result_dict = run_refresh_development_view_dict(run_pipeline_bool_in=False)
+    plan_slide_buf = io.StringIO()
+    with redirect_stdout(plan_slide_buf):
+        plan_slide_res = run_refresh_development_view_dict(run_pipeline_bool_in=False, plan_bool_in=True,
+                                                           slide_window_id_str_in=later_id_str)
+    assert plan_slide_res["plan_bool"] is True and f"would slide {active_id_str} -> {later_id_str}" in plan_slide_buf.getvalue()
+    assert Path_read_bytes(REGISTRY_PATH_STR) == before_reg_bytes
+    result_dict = run_refresh_development_view_dict(run_pipeline_bool_in=False, slide_window_id_str_in=later_id_str)
     assert result_dict["slid_bool"] is True
     window_dict = get_active_holdout_window_dict()
     assert pd.Timestamp(window_dict["start"]).date() == later_window_dict["start"]
