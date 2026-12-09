@@ -343,10 +343,46 @@ def check_resume_identity(stored_dict_in, commit_str_in, code_hash_str_in):
         raise RuntimeError(RESUME_IDENTITY_MESSAGE_STR)
 
 
+# FUNCTION: COPY UPPERCASE CONSTANTS FROM SIBLING config.py ONTO A DESIGN MODULE (AUDIT M4-02)
+def copy_design_config_constant_list(design_module_in, design_file_path_str_in):
+    """
+    If config.py sits next to design_file_path_str_in, runs the preflight on it, loads it behind design_code_guard()
+    under a path-hashed module name, and copies each UPPERCASE name not already defined on design_module_in. Shared by
+    the parent loaders and the spawned workers so both read the same constants (audit M4-02). The caller keeps its
+    module-snapshot check around this call.
+
+    Args:
+        design_module_in (module): The loaded design module
+        design_file_path_str_in (str): Path of design.py
+
+    Returns:
+        list[str]: Sorted list of copied constant names
+    """
+    # NO SIBLING config.py: NOTHING TO COPY
+    config_path_str = os.path.join(os.path.dirname(os.path.abspath(design_file_path_str_in)), "config.py")
+    if not os.path.isfile(config_path_str):
+        return []
+    abs_config_path_str = os.path.abspath(config_path_str)
+    check_design_file(abs_config_path_str)
+    config_module_name_str = "so_runner_design_config_" + hashlib.md5(abs_config_path_str.encode("utf-8")).hexdigest()
+    config_spec = importlib.util.spec_from_file_location(config_module_name_str, abs_config_path_str)
+    config_module = importlib.util.module_from_spec(config_spec)
+    with design_code_guard():
+        config_spec.loader.exec_module(config_module)
+    copied_list = []
+    for key_str, value in vars(config_module).items():
+        if key_str.isupper() and not hasattr(design_module_in, key_str):
+            setattr(design_module_in, key_str, value)
+            copied_list.append(key_str)
+    return sorted(copied_list)
+
+
 # FUNCTION: LOAD A DESIGN FILE INTO A NAMED MODULE
 def get_file_design_module(file_path_str_in):
     """
-    Executes the file into sys.modules under a stable name so a pickled design class can be found on resume.
+    Executes the file into sys.modules under a stable name so a pickled design class can be found on resume, and
+    copies missing uppercase constants from a sibling config.py so spawned workers read the same constants as the
+    parent (audit M4-02).
 
     Args:
         file_path_str_in (str): Path of design.py
@@ -364,9 +400,14 @@ def get_file_design_module(file_path_str_in):
     sys.modules[module_name_str] = module
     # THE MODULE'S TOP-LEVEL CODE IS DESIGN CODE; IT MAY NOT CHANGE SHARED MODULES
     module_snapshot_dict = get_module_snapshot_dict()
-    with design_code_guard():
-        spec.loader.exec_module(module)
-    check_module_snapshot(module_snapshot_dict, f"while importing {abs_path_str}")
+    try:
+        with design_code_guard():
+            spec.loader.exec_module(module)
+        copy_design_config_constant_list(module, abs_path_str)
+        check_module_snapshot(module_snapshot_dict, f"while importing {abs_path_str}")
+    except Exception:
+        sys.modules.pop(module_name_str, None)
+        raise
     return module
 
 

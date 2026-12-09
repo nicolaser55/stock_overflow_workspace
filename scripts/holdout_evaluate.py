@@ -38,7 +38,8 @@ print("Only Nicolas may run scripts/holdout_evaluate.py. Agents must not.")
 def load_design_module(design_folder_str_in):
     """
     Loads <folder>/design.py and copies uppercase constants from <folder>/config.py onto it when the design does not
-    already define them (the trial log and the design hash read those constants).
+    already define them (the trial log, the design hash, the parent and the spawned workers must read the same
+    constants; audit M4-02). Preflights and guards both files like run_development.py.
 
     Args:
         design_folder_str_in (str): Experiment folder
@@ -46,20 +47,20 @@ def load_design_module(design_folder_str_in):
     Returns:
         module: The design
     """
-    # LOAD design.py
+    # THE PREFLIGHT RUNS BEFORE ANY DESIGN CODE; THE IMPORT RUNS BEHIND THE FILE GUARD AND MAY NOT CHANGE so.*
+    from so.runner.preflight import check_design_file
+    from so.runner.guard import design_code_guard, get_module_snapshot_dict, check_module_snapshot
+    from so.runner.run import copy_design_config_constant_list
     design_path_str = os.path.join(design_folder_str_in, "design.py")
+    check_design_file(design_path_str)
+    module_snapshot_dict = get_module_snapshot_dict()
     design_spec = importlib.util.spec_from_file_location("holdout_design", design_path_str)
     design_module = importlib.util.module_from_spec(design_spec)
-    design_spec.loader.exec_module(design_module)
-    # COPY MISSING CONSTANTS FROM config.py
-    config_path_str = os.path.join(design_folder_str_in, "config.py")
-    if os.path.isfile(config_path_str):
-        config_spec = importlib.util.spec_from_file_location("holdout_design_config", config_path_str)
-        config_module = importlib.util.module_from_spec(config_spec)
-        config_spec.loader.exec_module(config_module)
-        for key_str, value in vars(config_module).items():
-            if key_str.isupper() and not hasattr(design_module, key_str):
-                setattr(design_module, key_str, value)
+    with design_code_guard():
+        design_spec.loader.exec_module(design_module)
+    # COPY MISSING CONSTANTS FROM config.py VIA THE SHARED HELPER (AUDIT M4-02)
+    copy_design_config_constant_list(design_module, design_path_str)
+    check_module_snapshot(module_snapshot_dict, f"while importing {design_folder_str_in}")
     # RETURN THE DESIGN
     return design_module
 
