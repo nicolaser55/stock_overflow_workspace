@@ -48,6 +48,8 @@ under "explained by the declared change" instead of DIFFERENT. Every other line 
 "pre-research-2026-11-14" (the verdict labels pass / fail, the "beats buy-and-hold" return rule, the reported 90% flag,
 calendar years and cash-rate row; project doc claude/DESIGN_2026-11-14_pre_research_fixes.md). The second is
 "b9-part2b-2026-12-02" (the reported-only bar_quarter_excess_sharpe, and three intraday counts in intraday reports).
+The third is "pr-j2-2026-12-09" (lower_tier_dict, view_stamp_dict.manifest_sha256, and random-timing draw fields of
+fractional designs).
 
 Tolerance (decided by Nicolas on 2026-11-23, for the reruns on so-vm, a different operating system and build of the
 same package versions): with --tolerance the exact comparison runs first and prints in full, as without it; when it is
@@ -128,6 +130,21 @@ DECLARED_CHANGE_DICT = {
         r"baseline_dict\.random_timing_non_base_session_count: only in the new run",
         r"baseline_dict\.random_timing_spell_count: only in the new run",
         r"baseline_dict\.random_timing_intraday_skip_count: only in the new run",
+    ],
+    # PR-J2 (DECLARED 2026-12-09, BEFORE ANY RUN; PROJECT DOC claude/PLAN_2026-12-09_pr_j2.md): THE LOWER TIER
+    # (D2, D9), THE VIEW MANIFEST HASH (M5-04), AND THE RANDOM-TIMING DRAWS OF FRACTIONAL DESIGNS (M4-01). OUTCOMES
+    # (failed_list, label_str, verdict_pass_bool, grade_dict) AND EVERY OTHER NUMBER STAY EXACT
+    "pr-j2-2026-12-09": [
+        r"lower_tier_dict: only in the new run",
+        r"view_stamp_dict\.manifest_sha256: only in the new run",
+        r"baseline_dict\.random_timing_return_list\[\d+\]: \S+ -> \S+",
+        r"baseline_dict\.random_timing_beaten_count: \S+ -> \S+",
+        r"baseline_dict\.random_timing_beaten_share: \S+ -> \S+",
+        r"baseline_dict\.random_pass_bool: \S+ -> \S+",
+        r"baseline_dict\.random_timing_switch_count: \S+ -> \S+",
+        r"multiple_testing_dict\.random_timing_p: \S+ -> \S+",
+        r"multiple_testing_dict\.random_pass_bool: \S+ -> \S+",
+        r"multiple_testing_dict\.random_timing_tail_dict\.(at_or_above_count|draw_count|p|stopped_early_bool|extension_bool|pass_bool): \S+ -> \S+",
     ],
 }
 
