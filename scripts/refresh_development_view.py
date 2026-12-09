@@ -1242,7 +1242,8 @@ def build_development_view_list(view_root_str_in, quarantine_root_str_in, start_
             written_bool = False
             if action_str == "copy":
                 os.makedirs(os.path.dirname(dest_path_str), exist_ok=True)
-                shutil.copy2(source_path_str, dest_path_str)
+                # USE copyfile SO NEW VIEW FILES TAKE DEFAULT PERMISSIONS (THE RAW MOUNT'S FILES ARE 0400)
+                shutil.copyfile(source_path_str, dest_path_str)
                 written_bool = True
                 copy_count += 1
             elif action_str == "cut":

@@ -957,6 +957,55 @@ def test_refresh_timing_and_projection():
         shutil.rmtree(timing_view_str, ignore_errors=True)
         shutil.rmtree(timing_quarantine_str, ignore_errors=True)
 
+# FUNCTION: TEST COPY FROM A 0400 SOURCE PRODUCES A WRITABLE AND REPLACEABLE VIEW FILE
+def test_copy_mode_from_0400_source():
+    """
+    A source file of mode 0400 copied into the view is writable by the owner and replaceable on a later build when
+    the source changes. Skipped on Windows.
+
+    Returns:
+        None
+    """
+    # POSIX PERMISSION BITS ONLY
+    if os.name == "nt":
+        passed("copy mode from 0400 source (skipped on Windows)")
+        return
+    import stat
+    from refresh_development_view import build_development_view_list, write_manifest_file
+    tmp_view_str = tempfile.mkdtemp(prefix="so_mode_view_")
+    tmp_q_str = tempfile.mkdtemp(prefix="so_mode_q_")
+    saved_view_str = os.environ["SO_DATA_PATH"]
+    saved_q_str = os.environ["SO_QUARANTINE_PATH"]
+    src_path_str = os.path.join(tmp_q_str, "store01_rawzone", "ibkr_spy_1min", "ohlcv_data_2023.csv")
+    try:
+        os.environ["SO_DATA_PATH"] = tmp_view_str
+        os.environ["SO_QUARANTINE_PATH"] = tmp_q_str
+        session_list = get_session_date_list("2023-01-03", "2023-01-04")
+        start_date = pd.Timestamp("2024-01-16").date()
+        first_bytes = write_raw_csv_bytes(src_path_str, session_list[:1])
+        os.chmod(src_path_str, 0o400)
+        record_list = build_development_view_list(tmp_view_str, tmp_q_str, start_date, session_list)
+        write_manifest_file(tmp_view_str, start_date, record_list)
+        dest_path_str = os.path.join(tmp_view_str, "store01_rawzone", "ibkr_spy_1min", "ohlcv_data_2023.csv")
+        assert os.path.isfile(dest_path_str)
+        assert bool(os.stat(dest_path_str).st_mode & stat.S_IWUSR), "view file is not owner-writable"
+        assert Path_read_bytes(dest_path_str) == first_bytes
+        # UPDATE THE SOURCE (STILL 0400) AND REBUILD: THE VIEW FILE MUST BE REPLACED
+        os.chmod(src_path_str, 0o600)
+        second_bytes = write_raw_csv_bytes(src_path_str, session_list)
+        os.chmod(src_path_str, 0o400)
+        build_development_view_list(tmp_view_str, tmp_q_str, start_date, session_list)
+        assert Path_read_bytes(dest_path_str) == second_bytes
+    finally:
+        if os.path.isfile(src_path_str):
+            os.chmod(src_path_str, 0o600)
+        os.environ["SO_DATA_PATH"] = saved_view_str
+        os.environ["SO_QUARANTINE_PATH"] = saved_q_str
+        shutil.rmtree(tmp_view_str, ignore_errors=True)
+        shutil.rmtree(tmp_q_str, ignore_errors=True)
+    passed("copy mode from 0400 source: view file is owner-writable and replaceable on a second build")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     # RUN EVERY CHECK, THEN REMOVE THE TEMPORARY FOLDERS
@@ -970,6 +1019,7 @@ if __name__ == "__main__":
         test_run_pipeline_command_and_env()
         slid_tree_dict = test_slide_moves_sessions_and_fills_labels(tree_dict)
         test_planted_file_fails_scan(slid_tree_dict)
+        test_copy_mode_from_0400_source()
         test_refresh_timing_and_projection()
         # THE REAL REGISTRY IS UNCHANGED
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL
