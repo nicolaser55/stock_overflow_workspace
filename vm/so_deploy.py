@@ -49,6 +49,21 @@ NICO_ACCOUNT_STR = "nico"
 RECORDED_AUTOCRLF_STR = "true"
 DEPLOYED_REF_STR = "refs/deployed"
 COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+# RECORD FILES WRITTEN BY vm/setup_vm.sh AND vm/backup/install_backup.sh (2026-12-09, M10-08 FOLLOW-UP)
+SETUP_RECORD_STR = "/etc/so/setup_commit.txt"
+BACKUP_RECORD_STR = "/etc/so/backup_install_commit.txt"
+NO_INSTALL_PATH_SET = {
+    "vm/so_deploy.py",
+    "vm/so_queue.py",
+    "vm/so_brief.py",
+    "vm/check_hashes.py",
+    "vm/data_manifest.py",
+    "vm/README.md",
+}
+BACKUP_UNIT_PATH_SET = {
+    "vm/systemd/so-backup.service",
+    "vm/systemd/so-backup.timer",
+}
 # THE WATCH MUST LOG ITS START WITHIN THIS TIME
 WATCH_START_WAIT_SECONDS = 60
 # THE JUDGE HASH OF A COMMIT FROM ITS GIT OBJECTS, AS IN deploy_runner.ps1 (RUN AS so_runner WITH THE RUNNER'S PYTHON,
@@ -161,6 +176,103 @@ def get_judge_output_dict(line_list_in):
         else:
             output_dict[key_str] = value_str
     return output_dict
+
+
+# FUNCTION: PARSE A KEY=VALUE INSTALL RECORD FILE (2026-12-09, M10-08 FOLLOW-UP)
+def get_record_dict(text_str_in):
+    """
+    Parse key=value lines from a setup or backup install record file.
+
+    Args:
+        text_str_in (str): File contents.
+
+    Returns:
+        dict: Parsed key-value pairs, or {} when 'commit' is missing or not 40 lowercase hex characters.
+    """
+    # PARSE KEY=VALUE LINES
+    record_dict = {}
+    for line_str in text_str_in.splitlines():
+        stripped_str = line_str.strip()
+        if not stripped_str or "=" not in stripped_str:
+            continue
+        key_str, value_str = stripped_str.split("=", 1)
+        record_dict[key_str.strip()] = value_str.strip()
+    if not COMMIT_PATTERN.match(record_dict.get("commit", "")):
+        return {}
+    return record_dict
+
+
+# FUNCTION: SPLIT CHANGED PATHS INTO SETUP, BACKUP, AND NO-INSTALL BUCKETS (2026-12-09, M10-08 FOLLOW-UP)
+def get_setup_need_dict(path_list_in):
+    """
+    Classify changed paths into those requiring no install, backup installer rerun, or setup_vm.sh rerun.
+
+    Args:
+        path_list_in (list[str]): Repository-relative paths from git diff.
+
+    Returns:
+        dict: Lists under keys "none_list", "backup_list", and "setup_list".
+    """
+    # SPLIT EACH PATH INTO ITS BUCKET
+    none_list, backup_list, setup_list = [], [], []
+    for path_str in path_list_in:
+        if path_str in NO_INSTALL_PATH_SET:
+            none_list.append(path_str)
+        elif path_str.startswith("vm/backup/") or path_str in BACKUP_UNIT_PATH_SET:
+            backup_list.append(path_str)
+        elif path_str.startswith("vm/") or path_str == "docs/agents/FILE_FORMATS.md":
+            setup_list.append(path_str)
+    return {"none_list": none_list, "backup_list": backup_list, "setup_list": setup_list}
+
+
+# FUNCTION: PRINT WHETHER setup_vm.sh OR install_backup.sh NEEDS A RERUN (2026-12-09, M10-08 FOLLOW-UP)
+def print_install_state(target_str_in):
+    """
+    Compare /etc/so/setup_commit.txt and /etc/so/backup_install_commit.txt against the deployed commit.
+    Information only: never stops the deploy and never restores HEAD.
+
+    Args:
+        target_str_in (str): The deployed target commit SHA.
+
+    Returns:
+        None
+    """
+    # CHECK EACH RECORD FILE AGAINST THE RUNNER CLONE'S GIT HISTORY
+    print("install state:")
+    check_list = [
+        (SETUP_RECORD_STR, "vm/setup_vm.sh", "SETUP_RERUN_NEEDED", "setup_list"),
+        (BACKUP_RECORD_STR, "vm/backup/install_backup.sh", "BACKUP_INSTALL_NEEDED", "backup_list"),
+    ]
+    for record_path_str, command_str, flag_str, list_key_str in check_list:
+        try:
+            with open(record_path_str, "r", encoding="utf-8") as record_file:
+                record_dict = get_record_dict(record_file.read())
+        except OSError:
+            record_dict = {}
+        if not record_dict:
+            print(f"  {flag_str}=yes ({record_path_str}: no record: run {command_str})")
+            continue
+        recorded_commit_str = record_dict["commit"]
+        if record_dict.get("dirty") == "yes":
+            print(f"  WARNING: {record_path_str} recorded dirty=yes (utc={record_dict.get('utc', 'unknown')})")
+        resolved_str = runner_git_line_str(["rev-parse", "--verify", "--quiet", f"{recorded_commit_str}^{{commit}}"])
+        if not resolved_str:
+            print(f"  {flag_str}=yes ({record_path_str} commit {recorded_commit_str[:8]} not found in runner clone: "
+                  f"run {command_str})")
+            continue
+        diff_result = runner_git_list(["diff", "--name-only", "--no-renames", "-z", resolved_str, target_str_in,
+                                       "--", "vm", "docs/agents/FILE_FORMATS.md"], check_bool_in=False)
+        if diff_result.returncode != 0:
+            print(f"  {flag_str}=yes (could not diff {recorded_commit_str[:8]}..{target_str_in[:8]}: run {command_str})")
+            continue
+        changed_list = [name for name in diff_result.stdout.split("\0") if name]
+        need_list = get_setup_need_dict(changed_list)[list_key_str]
+        if need_list:
+            print(f"  {flag_str}=yes (since {recorded_commit_str[:8]}):")
+            for path_str in need_list:
+                print(f"    {path_str}")
+        else:
+            print(f"  {flag_str}=no (since {recorded_commit_str[:8]}, utc={record_dict.get('utc', 'unknown')})")
 
 
 # FUNCTION: RUN A COMMAND; ITS EXIT CODE DECIDES
@@ -383,6 +495,7 @@ def deploy(expect_str_in, data_str_in, input_func_in=input):
             print(f"{SERVICE_STR} restarted: watch started, pid {pid_str}")
         else:
             print(f"{SERVICE_STR} is '{enabled_str}', not enabled: nothing restarted")
+        print_install_state(target_str)
         print(f"STOP is still set. When jobs may start: rm {os.path.join(data_str_in, 'control', 'STOP')}")
         return target_str
     except KeyboardInterrupt:

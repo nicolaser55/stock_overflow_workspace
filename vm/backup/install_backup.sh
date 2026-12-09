@@ -116,6 +116,26 @@ systemctl daemon-reload
 systemd-analyze verify /etc/systemd/system/so-backup.service /etc/systemd/system/so-backup.timer \
     || die "systemd-analyze rejected the units"
 info "installed; timer $(systemctl is-enabled so-backup.timer 2>/dev/null || true)"
+# Record the commit that installed the backup (2026-12-09, audit M10-08 follow-up; outside /etc/so/backup so nico reads it)
+backup_commit_str="$(git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+if [[ "$backup_commit_str" =~ ^[0-9a-f]{40}$ ]]; then
+    backup_status_str="$(git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" status --porcelain -- vm/backup 'vm/systemd/so-backup.*' 2>/dev/null || echo unknown)"
+    if [ "$backup_status_str" = "unknown" ]; then
+        backup_dirty_str="unknown"
+    elif [ -n "$backup_status_str" ]; then
+        backup_dirty_str="yes"
+    else
+        backup_dirty_str="no"
+    fi
+    backup_utc_str="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    install -d -m 755 -o root -g root /etc/so
+    printf 'commit=%s\ndirty=%s\nutc=%s\n' "$backup_commit_str" "$backup_dirty_str" "$backup_utc_str" > /etc/so/backup_install_commit.txt.new
+    chown root:root /etc/so/backup_install_commit.txt.new && chmod 644 /etc/so/backup_install_commit.txt.new
+    mv /etc/so/backup_install_commit.txt.new /etc/so/backup_install_commit.txt
+    info "recorded backup install commit $backup_commit_str (dirty=$backup_dirty_str) in /etc/so/backup_install_commit.txt"
+else
+    info "could not read git HEAD in $REPO_DIR ($backup_commit_str); /etc/so/backup_install_commit.txt not written"
+fi
 echo
 echo "Public key for the NAS SFTP account (TrueNAS: Credentials > Users > the SFTP user > Authorized Keys, add a line):"
 cat "$CONFIG_DIR/id_ed25519.pub"

@@ -2294,6 +2294,18 @@ def test_vm_tools():
     deploy_src_str = Path(WORKSPACE_PATH_STR, "vm", "so_deploy.py").read_text(encoding="utf-8")
     deploy_body_str = deploy_src_str.split("def deploy(", 1)[1].split('if __name__ == "__main__":', 1)[0]
     assert "except KeyboardInterrupt:" in deploy_body_str
+    # INSTALL STATE RECORDS AND BUCKETING (M10-08 FOLLOW-UP, 2026-12-09)
+    good_rec_dict = so_deploy.get_record_dict(f"commit={'a' * 40}\ndirty=no\nutc=2026-12-09T12:00:00Z\n")
+    assert good_rec_dict == {"commit": "a" * 40, "dirty": "no", "utc": "2026-12-09T12:00:00Z"}
+    assert so_deploy.get_record_dict("commit=abcd1234\ndirty=no\n") == {}
+    assert so_deploy.get_record_dict("") == {}
+    need_dict = so_deploy.get_setup_need_dict([
+        "vm/so_deploy.py", "vm/check_vm_access.sh", "vm/backup/sources.txt",
+        "docs/agents/FILE_FORMATS.md", "vm/README.md",
+    ])
+    assert need_dict["none_list"] == ["vm/so_deploy.py", "vm/README.md"]
+    assert need_dict["backup_list"] == ["vm/backup/sources.txt"]
+    assert need_dict["setup_list"] == ["vm/check_vm_access.sh", "docs/agents/FILE_FORMATS.md"]
     # THE IMPORT SCAN: THIRD-PARTY ONLY, sklearn AND scipy SUBMODULES AS WRITTEN, THE SCIPY MODULES ALWAYS
     tree_str = tempfile.mkdtemp(prefix="so_vm_imports_")
     for rel_str, text_str in [("so/core/a.py", "import os\nimport numpy as np\nfrom so.core import b\nfrom . import c\n"),
@@ -2313,6 +2325,8 @@ def test_vm_tools():
     assert " libgomp1 " in apt_line_str + " ", apt_line_str
     assert "\nSO_QUEUE_JOB_TIMEOUT_HOURS=48\n" in setup_str
     assert "disable --quiet so-queue-runner" not in setup_str and "disable so-queue-runner" not in setup_str
+    assert "/etc/so/setup_commit.txt" in setup_str
+    assert setup_str.index('step "13. Access check"') < setup_str.index("> /etc/so/setup_commit.txt.new")
     # THE VM BACKUP (2026-11-29): restic PINNED WITH A HASH, THE TOKEN AND THE BACKUP'S OWN SECRETS EXCLUDED, THE TIMER NOT
     # ENABLED BY THE INSTALLER, EVERY SOURCE AN ABSOLUTE PATH
     import re
