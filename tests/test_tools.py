@@ -2776,6 +2776,48 @@ def test_check_experiment_ready_account():
            "refuses so_planner even with USER=nico (exit 2), falls back to USER when pwd.getpwuid raises")
 
 
+# FUNCTION: TEST THE CLOSURE-BY-REACH CHECK (AUDIT R-2)
+def test_closure_by_reach():
+    """
+    Protected code reaches only protected or frozen files; dropping any reached glob reports it; test strings are not
+    edges; frozen helpers come from registered_versions.csv.
+
+    Returns:
+        None
+    """
+    # REAL LIST: NO UNPROTECTED, UNFROZEN FILE REACHED; REACHED FROZEN HELPERS REPORTED
+    from check_protected_paths import (get_closure_dict, get_frozen_helper_file_set, get_unprotected_closure_list)
+    unprotected_list = get_unprotected_closure_list()
+    assert unprotected_list == [], unprotected_list
+    closure_dict = get_closure_dict()
+    assert "so/features/barrier_labels.py" in closure_dict["frozen_list"], closure_dict["frozen_list"]
+    assert "so/features/view_history.py" in closure_dict["frozen_list"], closure_dict["frozen_list"]
+    # REMOVING EACH REACHED ENTRY FROM THE REAL GLOB LIST REPORTS THE EXPECTED FILE
+    real_glob_list = read_protected_dict()["glob_list"]
+    case_list = [
+        ("so/features/context_features.py", "so/features/context_features.py"),
+        ("scripts/execute_notebook.py", "scripts/execute_notebook.py"),
+        ("scripts/check_experiment_ready.py", "scripts/check_experiment_ready.py"),
+        ("tests/fractional_exposure_reference.py", "tests/fractional_exposure_reference.py"),
+        ("experiments/_template/**", "experiments/_template/design.py"),
+    ]
+    for drop_glob_str, expect_path_str in case_list:
+        reduced_list = [glob_str for glob_str in real_glob_list if glob_str != drop_glob_str]
+        missing_list = get_unprotected_closure_list(reduced_list)
+        assert expect_path_str in missing_list, f"dropping {drop_glob_str}: {missing_list}"
+    # EMPTY FROZEN SET REPORTS REACHED FROZEN HELPERS
+    unfrozen_list = get_unprotected_closure_list(frozen_set_in=set())
+    assert "so/features/barrier_labels.py" in unfrozen_list, unfrozen_list
+    # A PATH IN A TEST'S STRING IS NOT AN EDGE
+    assert "tests/test_experiments.py" not in closure_dict["unprotected_list"], closure_dict["unprotected_list"]
+    assert "tests/test_experiments.py" not in closure_dict["via_dict"], sorted(closure_dict["via_dict"])
+    # THE FROZEN HELPER SET COVERS ALL THREE REGISTERED HELPER FILES
+    frozen_set = get_frozen_helper_file_set()
+    for path_str in ["so/features/rule_design.py", "so/features/view_history.py", "so/features/barrier_labels.py"]:
+        assert path_str in frozen_set, sorted(frozen_set)
+    passed("closure by reach (real list clean, notebook/join/string/bare/template edges caught, frozen set honoured, test strings ignored)")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -2801,6 +2843,7 @@ if __name__ == "__main__":
     test_queue_worktree_and_results_rows()
     test_email_outbox_and_smtp()
     test_protected_paths()
+    test_closure_by_reach()
     test_notebooks_without_outputs()
     test_environment_lock()
     test_ledger_outside_repository()
