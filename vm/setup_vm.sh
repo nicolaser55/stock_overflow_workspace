@@ -47,7 +47,8 @@
 #       replace, with its instruction folders locked (2026-12-02, roadmap R5; the planner also gets the file formats).
 #   12. needrestart rule, the runner service (installed; its enabled state kept) and /etc/so/runner.env (with the
 #       job timeout of 48 hours, decision 1 of 2026-11-24); chrony's step rule (2026-12-03: the clock is stepped
-#       whenever it is more than 1 second off, so a pause while the host sleeps leaves no slow clock behind).
+#       whenever it is more than 1 second off, so a pause while the host sleeps leaves no slow clock behind);
+#       the status watcher (so-status, so-watch.service, so-watch.timer, /etc/profile.d/so-status.sh, /var/lib/so_watch).
 #   13. vm/check_vm_access.sh; when it passes, records the commit in /etc/so/setup_commit.txt (2026-12-09, M10-08).
 set -euo pipefail
 umask 022
@@ -650,6 +651,22 @@ if ! cmp -s "$VM_DIR/chrony/so-vm-makestep.conf" /etc/chrony/conf.d/so-vm-makest
     info "chrony: step rule installed (makestep 1 -1), chrony restarted"
 else
     info "chrony: step rule unchanged (makestep 1 -1)"
+fi
+# Status watcher (2026-12-10, R-5): /usr/local/lib/so/so-status, watch units, login notice, /var/lib/so_watch
+install -d -m 755 -o root -g root /usr/local/lib/so
+install -m 755 -o root -g root "$VM_DIR/so_status.py" /usr/local/lib/so/so-status
+install -m 644 -o root -g root "$VM_DIR/systemd/so-watch.service" /etc/systemd/system/so-watch.service
+install -m 644 -o root -g root "$VM_DIR/systemd/so-watch.timer" /etc/systemd/system/so-watch.timer
+install -m 644 -o root -g root "$VM_DIR/profile/so-status.sh" /etc/profile.d/so-status.sh
+install -d -m 750 -o root -g nico /var/lib/so_watch
+systemctl daemon-reload
+systemd-analyze verify /etc/systemd/system/so-watch.service /etc/systemd/system/so-watch.timer \
+    || die "systemd-analyze rejected the watch units"
+if [ "$CI_MODE" -eq 0 ]; then
+    systemctl enable --now so-watch.timer
+    info "so-watch.timer enabled and started"
+else
+    info "so-watch.timer installed (not enabled in CI)"
 fi
 
 # -------------------------------------------------------------------------------------------------------------------

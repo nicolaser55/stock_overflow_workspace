@@ -839,6 +839,27 @@ if [ "$CI_MODE" -eq 0 ]; then
     [ "$sync_str" = "yes" ] && ok "clock synchronized" || fail "clock not synchronized (timedatectl; see vm/README.md, the clock)"
 fi
 grep -q "^SO_SMTP_USER\|^SO_SMTP_PASSWORD" /etc/so/runner.env && fail "/etc/so/runner.env holds SMTP login values" || ok "/etc/so/runner.env has no SMTP login"
+# Status watcher (2026-12-10, R-5)
+cmp -s "$REPO_DIR/vm/so_status.py" /usr/local/lib/so/so-status && ok "/usr/local/lib/so/so-status matches vm/so_status.py" || fail "/usr/local/lib/so/so-status missing or differs from vm/so_status.py"
+watch_owner_str="$(stat -c '%U' /usr/local/lib/so/so-status 2>/dev/null || true)"
+watch_perm_str="$(stat -c '%a' /usr/local/lib/so/so-status 2>/dev/null || true)"
+if [ "$watch_owner_str" = "root" ] && [ -n "$watch_perm_str" ] && [ "$(( 8#$watch_perm_str & 022 ))" -eq 0 ]; then
+    ok "/usr/local/lib/so/so-status owned by root, mode $watch_perm_str"
+else
+    fail "/usr/local/lib/so/so-status owner=${watch_owner_str:-missing} mode=${watch_perm_str:-missing}"
+fi
+cmp -s "$REPO_DIR/vm/systemd/so-watch.service" /etc/systemd/system/so-watch.service && ok "so-watch.service matches repo" || fail "so-watch.service missing or differs"
+cmp -s "$REPO_DIR/vm/systemd/so-watch.timer" /etc/systemd/system/so-watch.timer && ok "so-watch.timer matches repo" || fail "so-watch.timer missing or differs"
+watch_dir_stat_str="$(stat -c '%U:%G %a' /var/lib/so_watch 2>/dev/null || true)"
+[ "$watch_dir_stat_str" = "root:nico 750" ] && ok "/var/lib/so_watch is root:nico 750" || fail "/var/lib/so_watch is '${watch_dir_stat_str:-missing}', expected 'root:nico 750'"
+for user_str in so_agent so_planner so_runner; do
+    expect denied "$user_str" list:/var/lib/so_watch "/var/lib/so_watch"
+done
+if [ "$CI_MODE" -eq 0 ]; then
+    systemctl is-enabled --quiet so-watch.timer && ok "so-watch.timer enabled" || fail "so-watch.timer not enabled"
+    systemctl is-active --quiet so-watch.timer && ok "so-watch.timer active" || fail "so-watch.timer not active"
+fi
+/usr/local/lib/so/so-status --watch --dry-run > /dev/null && ok "so-status --watch --dry-run exited 0" || fail "so-status --watch --dry-run failed"
 if [ "$CI_MODE" -eq 0 ]; then
     dpkg-query -W -f='${Status}' snapd 2>/dev/null | grep -q "install ok installed" && fail "snapd is installed" || ok "snapd not installed"
     [ "$(hostname)" = "so-vm" ] && ok "host so-vm" || fail "host is $(hostname)"
