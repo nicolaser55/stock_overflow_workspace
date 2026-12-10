@@ -22,7 +22,7 @@ not what we observed. Where a source was not checked, the entry says so.*
   → C3 → R2 → M1 → I3; C1 and V1 deferred (2026-11-17, 2026-11-18). A literature screen of every remaining idea
   (2026-11-18) found none that clearly passes the two criteria below: the published edges are mostly in being invested
   at good times, which buy-and-hold already captures, not in being out at bad times. Re-checked when the next idea is picked.
-  Added 2026-12-10 for cycle 3: C6 (promise low; purpose: pipeline learning).
+  Added 2026-12-10 for cycle 3: C6 (selected, exp18; promise low; purpose: pipeline learning).
 - **Choosing among eligible ideas (decided by Nicolas on 2026-11-17):** prefer ideas that trade rarely and stay
   invested most of the time (costs removed exp14's small gross gain), and ideas whose effect was replicated out of
   sample (other periods, other markets) over a single large reported effect. Re-check the suggested order against
@@ -161,7 +161,7 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 - *Caveats:* no evidence after 2008 found; weekly options since then may have changed the pattern.
 
 **C6. Earnings-season cycle: out after weak season openers** · key `C:earnings_season_cycle` · **Promise: low**
-- *Status (2026-12-10):* **eligible** (proposed for cycle 3; purpose: pipeline learning)
+- *Status (2026-12-10):* **selected: exp18_season_opener_exit v1.0 (plan P-20261210-03, cycle 3 of R6)**
 - *Mechanism:* each quarter's first earnings reports come in January, April, July and October (the "season
   openers"), so those months bring fresh earnings news and the other eight mostly repeat it. Investors extrapolate
   that news too far: the market tends to keep going the same way in the other eight months, and to turn around in the
