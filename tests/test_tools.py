@@ -2025,6 +2025,23 @@ def test_check_equivalence():
     used_v_dict["multiple_testing_dict"]["trial_sharpe_variance"] = 0.02          # THE V THE VERDICT USES STILL COUNTS
     assert not check_equivalence.get_equivalence_dict(make_run_str("live_base2", live_base_dict, [1.0, 0.0]),
                                                       make_run_str("used_v", used_v_dict, [1.0, 0.0]))["equivalent_bool"]
+    # M6-02: A SMALLER N IS ALWAYS A DIFFERENCE (WITHOUT AND WITH --expect-n); EACH LINE APPEARS ONCE
+    smaller_n_dict = copy.deepcopy(report_dict)
+    smaller_n_dict["multiple_testing_dict"].update({"design_count": 298, "dsr_value": 0.42})
+    smaller_n_str = make_run_str("smaller_n", smaller_n_dict, [1.0, 0.0])
+    smaller_outcome_dict = check_equivalence.get_equivalence_dict(baseline_str, smaller_n_str)
+    assert not smaller_outcome_dict["equivalent_bool"], smaller_outcome_dict
+    assert smaller_outcome_dict["n_difference_list"] == [], smaller_outcome_dict
+    assert any("N fell from 300 to 298 (N only grows)" in line_str for line_str in smaller_outcome_dict["scoring_difference_list"])
+    assert len(smaller_outcome_dict["scoring_difference_list"]) == len(set(smaller_outcome_dict["scoring_difference_list"]))
+    smaller_expect_dict = check_equivalence.get_equivalence_dict(baseline_str, smaller_n_str, expect_n_in=298)
+    assert not smaller_expect_dict["equivalent_bool"], smaller_expect_dict
+    assert smaller_expect_dict["n_difference_list"] == [], smaller_expect_dict
+    assert len(smaller_expect_dict["scoring_difference_list"]) == len(set(smaller_expect_dict["scoring_difference_list"]))
+    smaller_wrong_expect_dict = check_equivalence.get_equivalence_dict(baseline_str, smaller_n_str, expect_n_in=300)
+    assert not smaller_wrong_expect_dict["equivalent_bool"], smaller_wrong_expect_dict
+    assert smaller_wrong_expect_dict["n_difference_list"] == [], smaller_wrong_expect_dict
+    assert len(smaller_wrong_expect_dict["scoring_difference_list"]) == len(set(smaller_wrong_expect_dict["scoring_difference_list"]))
     passed("equivalence check (identities ignored, any scoring number, decision or candidate difference fails, N changes "
            "explained except an outcome or a V input; --expect-n; a changed V input is named and fails (V frozen); the trial "
            "log's own count is information; a declared change explains only its own lines, B9 part 2b's included)")
@@ -3444,6 +3461,248 @@ def test_so_status():
     passed("vm/so_status.py: all 15 checks, confirmation, mail, host_status validation and text checks")
 
 
+# FUNCTION: TEST THAT N ONLY GROWS IN THE QUEUE (M6-02)
+def test_design_count_only_grows():
+    """
+    Tests get_recorded_design_count_max_int, get_count_problem_str, the queue pre-job check, watch_queue emailing once
+    per reason, post-job rejection on a lower report N (without leaking the count to visible/status/), and recovered
+    jobs staying in running/ while there is a problem.
+
+    Returns:
+        None
+    """
+    import csv
+    import so.core.multiple_testing as mt_module
+    zone_str = tempfile.mkdtemp(prefix="so_count_", dir=os.environ["SO_DATA_PATH"])
+    path_dict = run_queue.get_queue_path_dict(zone_str)
+    run_queue.make_runner_folder_list(path_dict)
+    # 1. RECORDED MAXIMUM: MISSING, NO COLUMN, EMPTY CELLS, 277, 277.0, BAD CELL
+    assert run_queue.get_recorded_design_count_max_int(path_dict) is None
+    with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
+        csv.writer(index_file).writerow(["run_id", "status"])
+        csv.writer(index_file).writerow(["r1", "done"])
+    assert run_queue.get_recorded_design_count_max_int(path_dict) is None
+    with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
+        writer = csv.writer(index_file)
+        writer.writerow(["run_id", "design_count"])
+        writer.writerow(["r1", ""])
+    assert run_queue.get_recorded_design_count_max_int(path_dict) is None
+    with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
+        writer = csv.writer(index_file)
+        writer.writerow(["run_id", "design_count"])
+        writer.writerow(["r1", ""])
+        writer.writerow(["r2", "277"])
+        writer.writerow(["r3", "277.0"])
+    assert run_queue.get_recorded_design_count_max_int(path_dict) == 277
+    with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
+        writer = csv.writer(index_file)
+        writer.writerow(["run_id", "design_count"])
+        writer.writerow(["r1", "277.5"])
+    try:
+        run_queue.get_recorded_design_count_max_int(path_dict)
+        raise AssertionError("bad design_count did not raise ValueError")
+    except ValueError:
+        pass
+    # 2. PROBLEM TEXT: EQUAL/HIGHER OK; LOWER N, LOWER REPORT N, MISSING INDEX WITH DESIGNS, BAD CELL
+    orig_count_func = mt_module.get_tried_design_count_dict
+    fake_n_list = [277]
+    mt_module.get_tried_design_count_dict = lambda *args_in, **kwargs_in: {"total_count": fake_n_list[0]}
+    try:
+        with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
+            writer = csv.writer(index_file)
+            writer.writerow(["run_id", "design_count"])
+            writer.writerow(["r1", "277"])
+        assert run_queue.get_count_problem_str(path_dict) == ""
+        fake_n_list[0] = 280
+        assert run_queue.get_count_problem_str(path_dict) == ""
+        assert run_queue.get_count_problem_str(path_dict, 280) == ""
+        fake_n_list[0] = 270
+        problem_str = run_queue.get_count_problem_str(path_dict)
+        assert problem_str.startswith("the count of designs tried fell") and "277" in problem_str and "270" in problem_str
+        fake_n_list[0] = 280
+        report_problem_str = run_queue.get_count_problem_str(path_dict, 275)
+        assert report_problem_str.startswith("the count of designs tried fell") and "277" in report_problem_str and "275" in report_problem_str
+        # MISSING INDEX WITH DESIGNS IN TRIAL LOG
+        os.remove(path_dict["run_index"])
+        missing_problem_str = run_queue.get_count_problem_str(path_dict)
+        assert missing_problem_str.startswith("the run index is missing") and "280" in missing_problem_str
+        # BAD CELL FAILS CLOSED
+        with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
+            writer = csv.writer(index_file)
+            writer.writerow(["run_id", "design_count"])
+            writer.writerow(["r1", "bad"])
+        bad_problem_str = run_queue.get_count_problem_str(path_dict)
+        assert bad_problem_str.startswith("the count of designs tried cannot be checked (ValueError)")
+        # 3. QUEUE: WITH A PROBLEM NO JOB STARTS AND IT STAYS IN pending/; watch_queue EMAILS ONCE OVER 3 LOOPS
+        with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
+            writer = csv.writer(index_file)
+            writer.writerow(run_queue.RUN_INDEX_COLUMN_LIST)
+            row_dict = {col_str: "" for col_str in run_queue.RUN_INDEX_COLUMN_LIST}
+            row_dict.update({"run_id": "r_prev", "design_count": "277", "status": "done"})
+            writer.writerow([row_dict[col_str] for col_str in run_queue.RUN_INDEX_COLUMN_LIST])
+        fake_n_list[0] = 270
+        pending_dict = run_queue.add_job_dict(path_dict, DESIGN_STR, "waits on count", git_func_in=CLEAN_GIT_FUNC)
+        called_list, guard_mail_list = [], []
+        def run_func(job_dict_in, run_id_str_in, log_path_str_in):
+            called_list.append(job_dict_in["note"])
+            return get_fake_run_func(path_dict, False)(job_dict_in, run_id_str_in, log_path_str_in)
+        send_func = lambda *args_in: {"sent_bool": True, "detail": ""}
+        guard_send_func = lambda *args_in: guard_mail_list.append(args_in[2]) or {"sent_bool": True, "detail": ""}
+        assert run_fake_queue_list(path_dict, run_func, send_func) == [] and called_list == []
+        assert os.path.isfile(os.path.join(path_dict["pending"], f"{pending_dict['job_id']}.json"))
+        assert run_queue.watch_queue(path_dict, 0, 3, run_func, send_func, judge_func_in=lambda: FAKE_JUDGE_STR,
+                                     git_func_in=fake_accepting_git_func, prepare_func_in=lambda job_in: FAKE_RUN_COMMIT_STR,
+                                     guard_send_func_in=guard_send_func) == 0
+        assert len(guard_mail_list) == 1 and "the count of designs tried fell" in guard_mail_list[0]
+        # 4. RECOVERED JOB STAYS IN running/ WHILE THERE IS A PROBLEM
+        rec_job_dict = {**pending_dict, "job_id": "20261210000000000001_abcdef_exp_rec", "run_id": "exp_rec_1",
+                        "judge_commit": FAKE_JUDGE_STR}
+        rec_path_str = os.path.join(path_dict["running"], f"{rec_job_dict['job_id']}.json")
+        run_queue.write_job_file(rec_path_str, rec_job_dict)
+        assert run_fake_queue_list(path_dict, run_func, send_func) == []
+        assert os.path.isfile(rec_path_str)
+        os.remove(rec_path_str)
+        # 5. ONCE FIXED IT RUNS
+        fake_n_list[0] = 277
+        def ok_run_func(job_dict_in, run_id_str_in, log_path_str_in):
+            result_dict = get_fake_run_func(path_dict, False)(job_dict_in, run_id_str_in, log_path_str_in)
+            report_path_str = os.path.join(path_dict["runs"], run_id_str_in, "report.json")
+            report_dict = run_queue.read_json(report_path_str)
+            report_dict["multiple_testing_dict"] = {"design_count": 280}
+            run_queue.write_json_atomic(report_path_str, report_dict)
+            return result_dict
+        result_list = run_fake_queue_list(path_dict, ok_run_func, send_func)
+        assert [r["status"] for r in result_list] == ["done"]
+        # 6. POST-JOB REJECTION WHEN REPORT N IS LOWER THAN RECORDED MAX (280): FILED IN failed/, NO LEAK IN visible/status
+        fake_n_list[0] = 280
+        low_job_dict = run_queue.add_job_dict(path_dict, DESIGN_STR, "low report N", git_func_in=CLEAN_GIT_FUNC)
+        def low_report_run_func(job_dict_in, run_id_str_in, log_path_str_in):
+            result_dict = get_fake_run_func(path_dict, False)(job_dict_in, run_id_str_in, log_path_str_in)
+            report_path_str = os.path.join(path_dict["runs"], run_id_str_in, "report.json")
+            report_dict = run_queue.read_json(report_path_str)
+            report_dict["multiple_testing_dict"] = {"design_count": 275}
+            run_queue.write_json_atomic(report_path_str, report_dict)
+            return result_dict
+        low_result_list = run_fake_queue_list(path_dict, low_report_run_func, send_func)
+        assert len(low_result_list) == 1 and low_result_list[0]["status"] == "failed"
+        assert low_result_list[0]["count_problem"] and "275" in low_result_list[0]["count_problem"]
+        assert os.path.isfile(os.path.join(path_dict["failed"], f"{low_job_dict['job_id']}.json"))
+        status_text_str = Path(path_dict["visible_status"], f"{low_job_dict['job_id']}.json").read_text(encoding="utf-8")
+        assert "count" not in status_text_str.lower() and "280" not in status_text_str and "275" not in status_text_str
+    finally:
+        mt_module.get_tried_design_count_dict = orig_count_func
+    passed("design count only grows (recorded max, problem text, pre-job block, watch emails once, recovered job waits, post-job reject without visible leak)")
+
+
+# FUNCTION: TEST THE PLAN LINE, CANDIDATE CHECK AND so_queue PLAN VERIFICATION (M11-01)
+def test_plan_line():
+    """
+    Tests that check_experiment_ready.get_plan_line_dict and vm/so_queue.get_plan_line_tuple agree on all cases,
+    get_plan_candidate_dict on tables and lists, vm/so_queue.get_plan_bytes, get_readiness_command_list, and that the
+    template PROTOCOL.md has exactly one Plan: line.
+
+    Returns:
+        None
+    """
+    import csv
+    import hashlib
+    import importlib.util
+    ready_spec = importlib.util.spec_from_file_location("so_ready_plan_test",
+                                                        os.path.join(WORKSPACE_PATH_STR, "scripts", "check_experiment_ready.py"))
+    ready_mod = importlib.util.module_from_spec(ready_spec)
+    ready_spec.loader.exec_module(ready_mod)
+    queue_spec = importlib.util.spec_from_file_location("so_queue_plan_test",
+                                                        os.path.join(WORKSPACE_PATH_STR, "vm", "so_queue.py"))
+    so_queue = importlib.util.module_from_spec(queue_spec)
+    queue_spec.loader.exec_module(so_queue)
+    # 1. BOTH PARSERS AGREE ON ALL CASES
+    sha_ok_str = "a" * 64
+    case_list = [
+        (f"Plan: P-20261215-01_X1.md sha256 {sha_ok_str}\n", "plan", "P-20261215-01_X1.md", sha_ok_str),
+        ("Plan: none\n", "none", "", ""),
+        ("No plan line here\n", "missing", "", ""),
+        (f"Plan: none\nPlan: P-20261215-01_X1.md sha256 {sha_ok_str}\n", "invalid", "", ""),
+        ("Plan: P-20261215-01_X1.md sha256 abcdef\n", "invalid", "", ""),
+        (f"Plan: P-20261215-01_X1.md sha256 {'A' * 64}\n", "invalid", "", ""),
+        (f"Plan: dir/P-20261215-01_X1.md sha256 {sha_ok_str}\n", "invalid", "", ""),
+        (f"Plan: P-20261215-01_X1.md sha256 {sha_ok_str} extra\n", "invalid", "", ""),
+    ]
+    for text_str, exp_kind_str, exp_file_str, exp_sha_str in case_list:
+        q_tuple = so_queue.get_plan_line_tuple(text_str)
+        assert q_tuple == (exp_kind_str, exp_file_str, exp_sha_str), (text_str, q_tuple)
+        r_dict = ready_mod.get_plan_line_dict(text_str)
+        if exp_kind_str == "missing":
+            assert r_dict is None, (text_str, r_dict)
+        else:
+            assert (r_dict["kind"], r_dict["file"], r_dict["sha256"]) == (exp_kind_str, exp_file_str, exp_sha_str), (text_str, r_dict)
+    # 2. get_plan_candidate_dict: TABLE, BACKTICKS, # COLUMN, MISSING/EXTRA/REPEATED, AMENDED, LIST, WHOLE-WORD, NO SEC 4
+    table_plan_str = "## 4. Candidates\n| # | Candidate | Rule |\n|---|---|---|\n| 1 | `A` | x |\n| 2 | `B` | y |\n## 5. End\n"
+    assert ready_mod.get_plan_candidate_dict(table_plan_str, ["A", "B"])["mark"] == ready_mod.PASS_STR
+    assert ready_mod.get_plan_candidate_dict(table_plan_str, ["v1.1|A", "v1.1|B"])["mark"] == ready_mod.PASS_STR
+    assert ready_mod.get_plan_candidate_dict(table_plan_str, ["A"])["mark"] == ready_mod.FAIL_STR
+    assert ready_mod.get_plan_candidate_dict(table_plan_str, ["A", "B", "C"])["mark"] == ready_mod.FAIL_STR
+    assert ready_mod.get_plan_candidate_dict(table_plan_str, ["A", "A", "B"])["mark"] == ready_mod.FAIL_STR
+    dup_plan_str = "## 4. Candidates\n| Name |\n|---|\n| A |\n| A |\n"
+    assert ready_mod.get_plan_candidate_dict(dup_plan_str, ["A"])["mark"] == ready_mod.FAIL_STR
+    list_plan_str = "## 4. Candidates\n- alpha_one: first\n- beta_two: second\n## 5. End\n"
+    assert ready_mod.get_plan_candidate_dict(list_plan_str, ["alpha_one", "beta_two"])["mark"] == ready_mod.HAND_STR
+    assert ready_mod.get_plan_candidate_dict(list_plan_str, ["alpha"])["mark"] == ready_mod.FAIL_STR
+    assert ready_mod.get_plan_candidate_dict("## 3. Data\ntext\n", ["A"])["mark"] == ready_mod.FAIL_STR
+    # 3. get_plan_bytes: ACCEPTED WITH ROW, REFUSED FOR WRONG HASH, MISSING ROW, SYMLINK (POSIX), OVER LIMIT
+    approved_dir_str = tempfile.mkdtemp(prefix="so_approved_", dir=os.environ["SO_DATA_PATH"])
+    plan_name_str = "P-20261215-01_X1.md"
+    plan_bytes = b"# Plan\n## 4. Candidates\n- A\n"
+    plan_sha_str = hashlib.sha256(plan_bytes).hexdigest()
+    Path(approved_dir_str, plan_name_str).write_bytes(plan_bytes)
+    with open(os.path.join(approved_dir_str, "APPROVALS.csv"), "w", encoding="utf-8", newline="") as csv_file:
+        writer = csv.writer(csv_file)
+        writer.writerow(["approved_utc", "plan", "file", "sha256", "planner_sha256", "edited", "workspace_commit"])
+        writer.writerow(["2026-12-10T00:00:00Z", "P-20261215-01", plan_name_str, plan_sha_str, plan_sha_str, "no", "a" * 40])
+    assert so_queue.get_plan_bytes(plan_name_str, plan_sha_str, approved_dir_str) == plan_bytes
+    for bad_args in [(plan_name_str, "b" * 64), ("P-20261215-02_X1.md", plan_sha_str)]:
+        try:
+            so_queue.get_plan_bytes(bad_args[0], bad_args[1], approved_dir_str)
+            raise AssertionError(f"get_plan_bytes accepted {bad_args}")
+        except so_queue.QueueStop:
+            pass
+    # MISSING ROW FOR A REAL FILE
+    other_name_str = "P-20261215-02_X1.md"
+    Path(approved_dir_str, other_name_str).write_bytes(plan_bytes)
+    try:
+        so_queue.get_plan_bytes(other_name_str, plan_sha_str, approved_dir_str)
+        raise AssertionError("get_plan_bytes accepted file without APPROVALS.csv row")
+    except so_queue.QueueStop:
+        pass
+    # FILE OVER LIMIT
+    big_name_str = "P-20261215-03_X1.md"
+    big_bytes = b"x" * (so_queue.PLAN_MAX_BYTES + 1)
+    Path(approved_dir_str, big_name_str).write_bytes(big_bytes)
+    try:
+        so_queue.get_plan_bytes(big_name_str, hashlib.sha256(big_bytes).hexdigest(), approved_dir_str)
+        raise AssertionError("get_plan_bytes accepted file over limit")
+    except so_queue.QueueStop:
+        pass
+    # SYMLINK (POSIX ONLY)
+    if os.name == "posix":
+        link_name_str = "P-20261215-04_X1.md"
+        os.symlink(os.path.join(approved_dir_str, plan_name_str), os.path.join(approved_dir_str, link_name_str))
+        try:
+            so_queue.get_plan_bytes(link_name_str, plan_sha_str, approved_dir_str)
+            raise AssertionError("get_plan_bytes accepted symlink")
+        except so_queue.QueueStop:
+            pass
+    # 4. get_readiness_command_list: DEFAULT UNCHANGED, --plan-stdin LAST WHEN ASKED
+    cmd_default_list = so_queue.get_readiness_command_list("/opt/so/py", "experiments/exp01_a", "/srv/so/data")
+    assert "--plan-stdin" not in cmd_default_list
+    cmd_plan_list = so_queue.get_readiness_command_list("/opt/so/py", "experiments/exp01_a", "/srv/so/data", True)
+    assert cmd_plan_list[:-1] == cmd_default_list and cmd_plan_list[-1] == "--plan-stdin"
+    # 5. TEMPLATE PROTOCOL.md HAS EXACTLY ONE LINE STARTING "Plan:"
+    template_text_str = Path(WORKSPACE_PATH_STR, "experiments", "_template", "PROTOCOL.md").read_text(encoding="utf-8")
+    template_plan_list = [line_str for line_str in template_text_str.splitlines() if line_str.strip().lower().startswith("plan:")]
+    assert len(template_plan_list) == 1, template_plan_list
+    passed("plan line (parsers agree, candidate check on tables and lists, so_queue get_plan_bytes and command, template Plan: line)")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -3488,4 +3747,6 @@ if __name__ == "__main__":
     test_write_json_atomic()
     test_atomic_csv_cache_write()
     test_check_experiment_ready_account()
+    test_design_count_only_grows()
+    test_plan_line()
     print("\nAll tool tests passed ✅")
