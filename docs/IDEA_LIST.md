@@ -279,14 +279,18 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 #### Short-term reversal (R)
 
 **R1. Short-term overbought step-aside** · key `R:index_reversal` · **Promise: low-medium**
-- *Status (2026-10-29):* **eligible**
+- *Status (2026-12-10):* **selected: exp17_index_reversal v1.0 (plan P-20261210-02, cycle 2 of R6)**
 - *Mechanism:* as index products grew, daily index autocorrelation turned from positive to negative (−0.040 in the last
-  five years to 2013; Baltussen, van Bekkum & Da, 2016 working paper as summarized by CXO). <!-- nicolas-only -->For SPY 1993-2026, lag-1 autocorrelation is −0.081.<!-- /nicolas-only -->
+  five years to 2013; Baltussen, van Bekkum & Da, 2016 working paper as summarized by CXO; published in *JFE* 2019). <!-- nicolas-only -->For SPY 1993-2026, lag-1 autocorrelation is −0.081.<!-- /nicolas-only -->
   A 2026 preprint finds that SPY's daily reversal is about the size of moves, not their direction; a small directional reversal appears at lag 3
   (Portnaya, arXiv preprint, 2026).
 - *Rule sketch:* invested by default; out for 1-3 days after k consecutive up days or a large 3-day rise. Variants: k,
   holding days.
+- *Evidence:* Baltussen, van Bekkum & Da (*JFE* 2019; 20 indexes in 15 countries, to 2016): negative serial dependence
+  across markets since about 2000, by the authors' own tests; traded both ways, perhaps not exploitable after costs. No
+  out-of-sample test of a direction or streak rule found (research brief, 2026-12-10).
 - *Caveats:* direction-based evidence is weak; costs per trade matter.
+- *Research brief:* `docs/research_briefs/R1_RESEARCH_BRIEF.md`
 
 **R2. RSI(2) dip-buying (Connors)** · key `R:rsi2_dip` · **Promise: low**
 - *Status (2026-10-29):* **eligible**
