@@ -60,3 +60,23 @@ Status: started 2026-12-02; first entries 2026-12-06 (from the R5 bake-off revie
 - Cause and fix: the docstring named the sources it does not read. Refer to the protocol's data-sources section instead.
 - Applies to: experiment folders with a "no source X" test; Revisit when: the test is changed to skip comments
 
+### L-20261210-04: a stateless design must recompute a kept weight with the price it was decided with
+- Situation: exp18 keeps a weight set at a month-end decision (decided with P_t, the decision-bar close, because the month
+  was not finished) through the next two months; the design recomputes it at every session instead of keeping state.
+- Evidence: `tests/test_experiments.py::test_exp18_reference_on_random_paths`: the first version differed from the
+  stateful reference for the sessions after a month end where P and the official close fall on different sides of the
+  threshold.
+- Cause and fix: the first version recomputed the opener's return with the finished month's official close, which the
+  plan's schedule never does for the kept weight (the plan keeps the weight; the official close enters only the
+  signals of later openers). The design now takes the opener being decided from the decision-bar price of its
+  month-end session and the earlier openers from official closes. Write the independent stateful reference first,
+  and compare on random paths with P different from the official close.
+- Applies to: stateless designs of a rule kept between decisions; Revisit when: the runner passes state to a design
+
+### L-20261210-05: a six-year synthetic stream through the runner takes about three minutes; run it in the background
+- Situation: exp18's reference test runs three candidates over 2005-2010 minute bars (more than the 1000-session look-back).
+- Evidence: `SO_TEST_EXPERIMENT=exp18 python tests/test_experiments.py` took about three minutes; the shell tool moved it to
+  the background after two minutes.
+- Cause and fix: nothing wrong: use `run_in_background` and wait for the notice (L-20261206-02), do not start a second copy.
+- Applies to: experiment tests with long synthetic streams; Revisit when: the synthetic generator or the loop gets faster
+

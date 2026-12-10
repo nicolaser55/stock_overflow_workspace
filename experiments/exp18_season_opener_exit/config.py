@@ -1,0 +1,80 @@
+# IMPORT THE SHARED CONFIGURATION
+from so import config
+
+"""
+Experiment Configuration: exp18_season_opener_exit (PROTOCOL.md of this folder, plan P-20261210-03)
+
+Every constant specific to this experiment. Shared constants are READ from so.config, never copied. The trial-log
+configuration hash covers both files (so.core.trial_log.get_config_hash_str).
+
+Rule: once the first validation run exists, any change to a constant below is a new protocol version, recorded in
+PROTOCOL.md.
+"""
+
+"""
+Experiment
+"""
+
+# DEFINE THE EXPERIMENT NAME (TRIAL LOG AND DATA FOLDER) AND THE PROTOCOL VERSION
+EXPERIMENT_NAME = "exp18_season_opener_exit"
+PROTOCOL_VERSION = "1.0"
+
+"""
+Candidates (plan section 4): name -> (signal kind, theta; weak when signal < theta - WEAK_TOLERANCE_FLOAT)
+"""
+
+# DEFINE THE THREE CANDIDATES IN THE PLAN'S ORDER
+CANDIDATE_LIST = ["C6_S4_0", "C6_S4_M5", "C6_S1_0"]
+# DEFINE HOW MANY COUNTED SEASON OPENERS EACH CANDIDATE'S SIGNAL SUMS (S4: FOUR, PLAIN SUM; S1: THE LAST ONE)
+CANDIDATE_OPENER_COUNT_DICT = {"C6_S4_0": 4, "C6_S4_M5": 4, "C6_S1_0": 1}
+# DEFINE THE FIXED THRESHOLD OF EACH CANDIDATE (A DESIGN NUMBER THAT READS NO DATA)
+CANDIDATE_THETA_DICT = {"C6_S4_0": 0.0, "C6_S4_M5": -0.05, "C6_S1_0": 0.0}
+
+"""
+Rule constants (plan section 3)
+"""
+
+# DEFINE THE SEASON OPENER MONTHS (CALENDAR MONTHS 1-12): JANUARY, APRIL, JULY, OCTOBER
+OPENER_MONTH_LIST = [1, 4, 7, 10]
+# DEFINE THE TOLERANCE OF THE WEAK TEST: A SIGNAL X IS WEAK WHEN X < THETA - TOLERANCE (EXACTLY THETA IS NOT WEAK)
+WEAK_TOLERANCE_FLOAT = 1e-9
+# DEFINE HOW MANY EARLIER SESSIONS A DECISION READS (ABOUT FOUR YEARS: FAR MORE THAN FOUR OPENERS NEED)
+LOOKBACK_SESSION_COUNT_INT = 1000
+
+# DEFINE THE BARS BETWEEN THE DECISION BAR AND THE LAST BAR OF A SESSION (READ FROM THE SHARED CONFIG; 1 = 15:58 ON A FULL DAY)
+DECISION_BAR_OFFSET_FROM_END = config.DECISION_BAR_OFFSET_FROM_END
+
+"""
+Calendar (month-end sessions; scheduled NYSE holidays only, as in exp16, copied not imported)
+"""
+
+# DEFINE THE FIRST YEAR OF THE JUNETEENTH HOLIDAY
+JUNETEENTH_FIRST_YEAR_INT = 2022
+
+"""
+Engine
+"""
+
+# DEFINE THE DEAD BAND (0/1 TARGETS; ANY CHANGE REBALANCES)
+DEAD_BAND = 0.0
+# DEFINE THE STARTING WEIGHT (INVESTED BY DEFAULT)
+INITIAL_WEIGHT = 1.0
+
+"""
+Schedule And Selection (shared conventions)
+"""
+
+# DEFINE THE EMBARGO BETWEEN WINDOWS (SESSIONS; THE LABEL HORIZON, READ FROM THE SHARED CONFIG)
+EMBARGO_TRADING_DAYS = config.LABEL_HORIZON_SESSIONS
+# DEFINE THE FOLD-SCHEDULE TRAINING LENGTH (YEARS): THE SMALLEST VALUE THE WARM-UP ALLOWS (PLAN SECTION 3)
+FOLD_TRAIN_WINDOW_YEARS = 1
+# DEFINE HOW MANY COMPLETED QUARTERS ARE POOLED WHEN A CANDIDATE IS CHOSEN
+SELECTION_POOLED_QUARTER_COUNT = config.CANDIDATE_SELECTION_POOLED_QUARTERS_DEFAULT
+
+"""
+Holdout
+"""
+
+# THE DEVELOPMENT BOUNDARY IS NOT A DATE IN THIS FILE
+# It is the session an embargo before the active holdout start (so.core.holdout.get_development_end_date).
+# Holdout evaluation is run only by Nicolas (PROTOCOL.md, "Holdout evaluation").
