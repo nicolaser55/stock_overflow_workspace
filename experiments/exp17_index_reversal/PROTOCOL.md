@@ -27,12 +27,9 @@ sessions after an up streak of four sessions or a sharp four-session rise, beat 
 costs?
 
 **Why this idea.** Since about 1999 daily index returns show negative serial dependence, which the literature links to
-index products (Baltussen, van Bekkum and Da, *JFE* 2019). A long-only rule can gain only by being in cash on sessions
-that would have lost, so the three candidates stay invested most of the time and trade rarely (Nicolas's criteria of
-2026-11-17).
+index products (Baltussen, van Bekkum and Da, *JFE* 2019). A long-only rule can gain only if SPY's total return over the sessions it skips is below the interest cash earns, after trading costs. The candidates are invested by default and out for one or three sessions after a trigger; how often they trade is not known before the run.
 
-**Identity.** The path beats buy-and-hold only if the sessions spent in cash lose more, in total-return terms, than
-cash earns (T-bill), by more than the round-trip costs of each step-aside.
+**Identity.** The path beats buy-and-hold only if SPY's total return over the sessions spent in cash is below what cash earns (T-bill) by more than the round-trip costs of each step-aside.
 
 **Overlap and limits of the evidence (facts from `RESEARCH_BRIEF.md`).**
 - Our development data runs from 2005. The Baltussen et al. sample (to 2016) and the CXO Advisory sample (to mid-2016)
