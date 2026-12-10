@@ -1,0 +1,12 @@
+# /etc/systemd/system/so-watch.timer (vm/systemd/so-watch.timer, 2026-12-10): runs so-watch.service 10 minutes
+# after boot and every 15 minutes thereafter.
+[Unit]
+Description=Stock Overflow: 15-minute health watcher timer for so-vm
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

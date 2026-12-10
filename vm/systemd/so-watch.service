@@ -1,0 +1,16 @@
+# /etc/systemd/system/so-watch.service (vm/systemd/so-watch.service, 2026-12-10): 15-minute watcher of so-vm
+# (/usr/local/lib/so/so-status --watch as root). Started by so-watch.timer; by hand: sudo systemctl start so-watch.service.
+# Leaves setgid privileges intact so postqueue (setgid postdrop) can run.
+[Unit]
+Description=Stock Overflow: 15-minute health watcher for so-vm
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/so/so-status --watch
+TimeoutStartSec=5min
+Nice=10
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/so_watch
+ProtectHome=yes
