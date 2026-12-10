@@ -40,8 +40,9 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
 2. Write `PROTOCOL.md` from the template before looking at any result: question, success criteria, data and sources,
    rules, the complete candidate list, selection rule, baselines, stopping rule, limitations, trial budget, the
    "Derived from:" line, the "Family:" line (`Family: C, idea C1, variant 1 of 5`; a variant is a protocol version,
-   at most 5 per idea) and the "Designed by:" line (every model that shaped the rules with its training cutoff, from
-   `records/designing_models.csv`; roadmap R5 decision 5, 2026-12-02), about 3-5 candidates, the prediction line
+   at most 5 per idea), the "Designed by:" line (every model that shaped the rules with its training cutoff, from
+   `records/designing_models.csv`; roadmap R5 decision 5, 2026-12-02) and the "Plan:" line (`Plan: <file> sha256 <64 hex>`
+   or `Plan: none`; M11-01, 2026-12-10), about 3-5 candidates, the prediction line
    of section 1 (expected direction, the part of the verdict most likely to fail), the plan's `Purpose:` line, and the
    `Scored span:` and `Power:` lines of section 5 (`docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 10: a rule design
    sets `FOLD_TRAIN_WINDOW_YEARS` to the smallest value its warm-up allows, the template's 1). A required section may be a heading at any level

@@ -100,7 +100,7 @@ in its home. The rules both agents share are `vm/claude/managed-CLAUDE.md` (`/et
   status and the row in `records/family_ledger.csv`), merged before you start; (1) a pull request with the tests (and
   the draft folder), merged and deployed; (2) one commit that touches only `experiments/` (the folder and its registry
   line), subject starting `preregister expNN`; (3) Nicolas queues it. `PROTOCOL.md` carries the "Derived from:",
-  "Family:" and "Designed by:" lines; the research brief from the plan is copied unchanged as `RESEARCH_BRIEF.md`.
+  "Family:", "Designed by:" and "Plan:" lines; the research brief from the plan is copied unchanged as `RESEARCH_BRIEF.md`.
   Before each review run the checklist of `experiments/README.md` and paste its output: no FAIL line may remain, and
   SKIPPED lines need the trial log, which you cannot read: never report them as passed. A design may not import from
   another experiment's folder. Any change after a run is a new protocol version (`experiments/README.md`); the runner
