@@ -35,6 +35,7 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `check_imports.py` | (run from a clone) | Every third-party module of `so/`, `experiments/` and `scripts/` imports as so_runner (found from the import statements; run by `check_vm_access.sh`) |
 | `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `backup/records.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; `/srv/so/data` whole since 2026-12-09 (store01-03, the development view, store04, control; M9-01), the runner clone's `.git`, `/etc/so` (not the agent token), and since 2026-12-02 the planner's folder (brief, lessons, plans) and the plan inbox `/srv/so/plans` (`_evidence` until 2026-12-01). `restore-test --records` verifies every path in `records.txt` and appends to `/var/lib/so_backup/restore_tests.log` (M12-04). Installed by `install_backup.sh` (no judge stop); a failed night emails |
 | `so_raw.sh` | `/usr/local/lib/so/so-raw`, settings in `/etc/so/smb/` | The raw share (2026-11-30; replaces the nightly quarantine push): nicodesktop's raw zone mounted read-only on demand at `/srv/so/quarantine/store01_rawzone` for the view refresh and holdout evaluation (`set-credentials`, `mount`, `check`, `umount`, `status`); the Windows side is `stock_overflow_infra/vm_share/` |
+| `so_status.py`, `systemd/so-watch.service`, `systemd/so-watch.timer`, `profile/so-status.sh` | `/usr/local/lib/so/so-status`, `/etc/systemd/system/`, `/etc/profile.d/so-status.sh` | One-screen status command for nico (`python3 -I vm/so_status.py`) and 15-minute root health watcher (`--watch`, state in `/var/lib/so_watch`, email alerts and interactive login notice for nico; R-5, 2026-12-10). Reads metadata, counts, times and exit codes only; never opens results or `state.json` |
 | `needrestart/so.conf`, `apt/no-snapd.pref` | `/etc/needrestart/conf.d/`, `/etc/apt/preferences.d/` | Never auto-restart the runner; snapd and hwctl stay removed |
 
 Accounts: `so_runner` (the judge; design code runs as its child), `so_agent` (the coder: Claude Code since 2026-12-02,
@@ -132,3 +133,20 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   copy of 2026-11-22 was moved aside to `/srv/so/quarantine/_raw_copy_20261122/` before the first mount and compared
   with the share (`data_manifest.py`), then deleted. The link runs at about 5-8 MB/s (gotcha #112): `so-raw check
   --time-read` measures it.
+- **What the watcher watches (2026-12-10, R-5).** `so-watch.timer` runs `/usr/local/lib/so/so-status --watch` as root
+  every 15 minutes (starting 10 minutes after boot), writing `/var/lib/so_watch/status.json` and `alerts.txt`
+  (readable by `nico` via `/etc/profile.d/so-status.sh` on interactive logins, and by `python3 -I vm/so_status.py`).
+  Checks: `runner` (enabled runner not active), `runner_restarts` (`NRestarts` jumped by 3+ since last run),
+  `heartbeat` (`state.json` mtime >30 min old or >5 min ahead, unless STOP is set and nothing is running), `waiting`
+  (STOP and oldest pending job both >2 h old), `services` (`postfix`, `chrony`, `nftables`, and the three `so-proxy@`
+  units active), `mail_queue` (Postfix message queued >1 h), `outbox` (`.txt` file in `queue/outbox` <7 days old),
+  `backup` (`so-backup.timer` enabled and `last_result.txt` exit 0 within 36 h), `restore_test` (`exit 0 records` in
+  `restore_tests.log` within 100 days), `host_status` (`host_status.json` valid and received within 60 min),
+  `update_pause` (all three Windows Update pause ends present and >=7 days away, no restart pending, no host errors),
+  `token` (agent token expiry date at least 14 days away — when renewing the agent token, also update
+  `AGENT_TOKEN_EXPIRY_DATE_STR` in `vm/so_status.py`), `clock` (NTP synchronized), `memory` (`MemAvailable` >=5%), and
+  `disk` (`/` and `/srv` <=90% used). Checks that can look stale right after host sleep require confirmation across two
+  runs at most 60 minutes apart before alerting; once confirmed, a key stays confirmed across longer gaps until it
+  returns to ok. `unknown` collector failures also require confirming. Status mode and the login notice
+  warn if `status.json` is missing or over 60 minutes old. **Known limit:** a watcher on so-vm cannot report that so-vm
+  itself is off. Check its logs with `journalctl -u so-watch.service`.
