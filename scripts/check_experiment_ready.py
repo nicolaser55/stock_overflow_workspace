@@ -1,5 +1,6 @@
 import argparse
 import ast
+import hashlib
 import importlib.util
 import os
 import re
@@ -33,6 +34,8 @@ copy them, and it decides nothing: the runner's check inside the run still decid
     python scripts/check_experiment_ready.py experiments/expNN_<name> --reviewed <commit>
                                                     # also prints what changed in the folder since the reviewed commit
                                                     # (the third review: only the DRAFT marker may change)
+    python scripts/check_experiment_ready.py experiments/expNN_<name> --plan-stdin
+                                                    # reads the approved plan's bytes from standard input (vm/so_queue.py)
     python scripts/check_experiment_ready.py --lint-unregistered                 # CI: the protocol lint of every
                                                                                  # version not in registered_versions.csv
 
@@ -56,7 +59,11 @@ trial log), HAND (a person compares) or INFO:
                               records/designing_models.csv (roadmap R5 decision 5, 2026-12-02; this check only, the
                               runner does not read the line); PENDING with --draft, INFO for a registered rerun; not
                               in --lint-unregistered (CI cannot tell a version logged only in the trial log, exp15)
-    candidates                CANDIDATE_LIST printed (hand check against the protocol's table; about 3-5 per version)
+    Plan line                 the approved plan file and sha256 (M11-01; --plan-stdin from vm/so_queue.py, else
+                              /srv/so/plans/approved/<file>); INFO for a registered rerun
+    candidates                CANDIDATE_LIST printed (hand check against the protocol's table; about 3-5 per version),
+                              and compared against the approved plan's section 4 when the Plan line passed (shows which
+                              plan was used and that the names match, not that the code follows the rules)
     versions                  the version against records/legacy/registered_versions.csv (and the trial log when
                               readable): a registered version may rerun only with a folder hash already logged; a new
                               one counts against the limit of RUNNER_MAX_PROTOCOL_VERSION_COUNT per experiment and per
@@ -108,6 +115,11 @@ DESIGNED_BY_PREFIX_STR = "designed by:"
 DESIGNED_BY_ROLE_LIST = ["planner", "coder", "chat"]
 DESIGNED_BY_PERSON_STR = "Nicolas"
 DESIGNED_BY_ENTRY_PATTERN = re.compile(r"^(planner|coder|chat)\s+([a-z0-9][a-z0-9.-]*)\s+\(trained to (\d{4}-\d{2})\)$")
+# THE "Plan:" LINE (M11-01): LINKS PROTOCOL.md TO AN APPROVED PLAN FILE AND ITS SHA-256
+PLAN_PREFIX_STR = "plan:"
+PLAN_MAX_BYTES = 100000
+APPROVED_PLANS_DIR_STR = "/srv/so/plans/approved"
+PLAN_LINE_PATTERN = re.compile(r"^Plan: (P-\d{8}-\d{2}_[A-Z]\d+\.md) sha256 ([0-9a-f]{64})\Z")
 
 
 # FUNCTION: THE ACCOUNT RUNNING THIS PROCESS
@@ -256,6 +268,116 @@ def get_designed_by_dict(protocol_text_in, model_dict_in):
             "clean_from": get_clean_from_str(max(cutoff_list)) if cutoff_list else ""}
 
 
+# FUNCTION: THE "Plan:" LINE OF A PROTOCOL, PARSED (M11-01)
+def get_plan_line_dict(protocol_text_in):
+    """
+    Args:
+        protocol_text_in (str): PROTOCOL.md content
+
+    Returns:
+        dict | None: kind ('plan', 'none' or 'invalid'), file, sha256, problem; None when there is no such line
+    """
+    # COLLECT EVERY LINE STARTING WITH "plan:" (ANY CASE)
+    line_list = [raw_str.strip() for raw_str in str(protocol_text_in).splitlines()
+                 if raw_str.strip().lower().startswith(PLAN_PREFIX_STR)]
+    if not line_list:
+        return None
+    if len(line_list) > 1:
+        return {"kind": "invalid", "file": "", "sha256": "",
+                "problem": f"found {len(line_list)} Plan: lines (expected exactly one)"}
+    line_str = line_list[0]
+    if line_str == "Plan: none":
+        return {"kind": "none", "file": "", "sha256": "", "problem": ""}
+    match = PLAN_LINE_PATTERN.match(line_str)
+    if match is None:
+        return {"kind": "invalid", "file": "", "sha256": "",
+                "problem": f"invalid Plan: line {line_str!r}"}
+    return {"kind": "plan", "file": match.group(1), "sha256": match.group(2), "problem": ""}
+
+
+# FUNCTION: COMPARE CANDIDATE_LIST AGAINST SECTION 4 OF THE APPROVED PLAN (M11-01)
+def get_plan_candidate_dict(plan_text_in, candidate_list_in):
+    """
+    Args:
+        plan_text_in (str): Approved plan markdown text
+        candidate_list_in (list): CANDIDATE_LIST from the design
+
+    Returns:
+        dict: mark (PASS, FAIL or HAND) and detail
+    """
+    # EXTRACT SECTION 4 (FROM "## 4. " UP TO THE NEXT "## ")
+    section_line_list = []
+    in_section_bool = False
+    for line_str in str(plan_text_in).splitlines():
+        if line_str.startswith("## "):
+            if in_section_bool:
+                break
+            if line_str.startswith("## 4. "):
+                in_section_bool = True
+            continue
+        if in_section_bool:
+            section_line_list.append(line_str)
+    section_text_str = "\n".join(section_line_list).strip()
+    if not section_text_str:
+        return {"mark": FAIL_STR, "detail": "plan has no section 4 ('## 4. ') or it is empty"}
+    # NON-STRING CANDIDATES ARE COMPARED BY HAND
+    if any(not isinstance(candidate, str) for candidate in candidate_list_in):
+        return {"mark": HAND_STR, "detail": "CANDIDATE_LIST holds a non-string candidate; compare against section 4 by hand"}
+    code_name_list = [candidate.rsplit("|", 1)[-1].strip() for candidate in candidate_list_in]
+    # LOOK FOR A MARKDOWN TABLE WITH A "candidate" (OR "name") COLUMN
+    plan_name_list = None
+    index_int = 0
+    while index_int < len(section_line_list):
+        if not section_line_list[index_int].strip().startswith("|"):
+            index_int += 1
+            continue
+        block_list = []
+        while index_int < len(section_line_list) and section_line_list[index_int].strip().startswith("|"):
+            block_list.append(section_line_list[index_int].strip())
+            index_int += 1
+        if len(block_list) < 2:
+            continue
+        sep_cell_list = [cell.strip() for cell in block_list[1].strip("|").split("|")]
+        if not sep_cell_list or not all(re.fullmatch(r":?-{2,}:?", cell) for cell in sep_cell_list):
+            continue
+        header_list = [cell.strip().strip("`*").strip() for cell in block_list[0].strip("|").split("|")]
+        col_int = next((i for i, cell in enumerate(header_list) if "candidate" in cell.lower()), None)
+        if col_int is None:
+            col_int = next((i for i, cell in enumerate(header_list) if cell.lower() == "name"), None)
+        if col_int is None:
+            continue
+        plan_name_list = []
+        for row_str in block_list[2:]:
+            row_cell_list = [cell.strip().strip("`*").strip() for cell in row_str.strip("|").split("|")]
+            if col_int < len(row_cell_list):
+                plan_name_list.append(row_cell_list[col_int])
+        break
+    # TABLE FOUND: SETS MUST BE EQUAL AND NEITHER SIDE MAY REPEAT A NAME
+    if plan_name_list is not None:
+        problem_list = []
+        plan_dup_list = sorted({name for name in plan_name_list if plan_name_list.count(name) > 1})
+        code_dup_list = sorted({name for name in code_name_list if code_name_list.count(name) > 1})
+        missing_list = sorted(set(plan_name_list) - set(code_name_list))
+        extra_list = sorted(set(code_name_list) - set(plan_name_list))
+        if missing_list:
+            problem_list.append(f"missing from CANDIDATE_LIST: {missing_list}")
+        if extra_list:
+            problem_list.append(f"extra in CANDIDATE_LIST: {extra_list}")
+        if plan_dup_list:
+            problem_list.append(f"repeated in plan table: {plan_dup_list}")
+        if code_dup_list:
+            problem_list.append(f"repeated in CANDIDATE_LIST: {code_dup_list}")
+        if problem_list:
+            return {"mark": FAIL_STR, "detail": "; ".join(problem_list)}
+        return {"mark": PASS_STR, "detail": f"{len(code_name_list)} candidate(s) match the plan's section 4 table"}
+    # NO TABLE: EVERY NAME MUST APPEAR AS A WHOLE WORD IN SECTION 4
+    missing_list = [name_str for name_str in code_name_list
+                    if not re.search(r"(?<![\w-])" + re.escape(name_str) + r"(?![\w-])", section_text_str)]
+    if missing_list:
+        return {"mark": FAIL_STR, "detail": f"not found in plan section 4: {missing_list}"}
+    return {"mark": HAND_STR, "detail": "every name is in the plan's section 4; compare the number of candidates by hand"}
+
+
 # FUNCTION: A LITERAL STRING ASSIGNED AT MODULE LEVEL IN A PYTHON FILE (NO CODE IS RUN)
 def get_literal_assignment_str(file_path_in, name_str_in):
     """
@@ -401,7 +523,7 @@ def get_version_state_dict(design_module_in, folder_path_in, experiment_str_in, 
 
 # FUNCTION: THE READINESS CHECK OF ONE EXPERIMENT FOLDER
 def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_log_bool_in=False, base_str_in="origin/main",
-                            reviewed_str_in=None):
+                            reviewed_str_in=None, plan_bytes_in=None):
     """
     Args:
         folder_str_in (str): Experiment folder (relative to the workspace, or absolute inside it)
@@ -411,6 +533,7 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
         require_trial_log_bool_in (bool): A trial log that cannot be read is a FAIL (Nicolas before queueing)
         base_str_in (str): Base of the "only experiments/" diff
         reviewed_str_in (str | None): The commit the second review saw; prints what changed in the folder since
+        plan_bytes_in (bytes | None): Approved plan bytes from --plan-stdin (None = read /srv/so/plans/approved/<file>)
 
     Returns:
         ReadyReport: The lines
@@ -532,7 +655,40 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
         clean_str = (f"\ndata no designing model saw starts {designed_dict['clean_from']}" if designed_dict["clean_from"]
                      else "\nno model named")
         report.add(PASS_STR, "Designed by line", f"{designed_dict['line']}{clean_str}")
-    # 7. THE CANDIDATES (HAND CHECK AGAINST THE PROTOCOL'S TABLE)
+    # 6d. THE "Plan:" LINE (M11-01; LINKS PROTOCOL.md TO AN APPROVED PLAN AND ITS SHA-256; A FIRST-RUN CHECK)
+    plan_dict = get_plan_line_dict(protocol_text_str)
+    plan_ok_bool = False
+    plan_bytes = plan_bytes_in
+    if registered_rerun_bool:
+        report.add(INFO_STR, "Plan line", f"not applied: {experiment_str} {version_str} is a registered version and "
+                                          f"this is a rerun of its code")
+    elif plan_dict is None or plan_dict["kind"] == "invalid":
+        reason_str = "missing" if plan_dict is None else plan_dict["problem"]
+        report.add(PENDING_STR if draft_bool_in else FAIL_STR, "Plan line",
+                   f"{reason_str}; expected 'Plan: P-YYYYMMDD-NN_<idea>.md sha256 <64 lower-case hex>' or 'Plan: none'")
+    elif plan_dict["kind"] == "none":
+        report.add(HAND_STR, "Plan line", "hand-designed, no approved plan: Nicolas confirms")
+    else:
+        if plan_bytes is None:
+            try:
+                plan_bytes = Path(APPROVED_PLANS_DIR_STR, plan_dict["file"]).read_bytes()
+            except OSError:
+                plan_bytes = None
+        if plan_bytes is None:
+            if require_trial_log_bool_in:
+                report.add(FAIL_STR, "Plan line", f"plan {plan_dict['file']} is not available; queue with vm/so_queue.py")
+            else:
+                report.add(SKIPPED_STR, "Plan line", f"plan {plan_dict['file']} is not available")
+        else:
+            actual_sha_str = hashlib.sha256(plan_bytes).hexdigest()
+            if actual_sha_str != plan_dict["sha256"]:
+                report.add(FAIL_STR, "Plan line",
+                           f"sha256 mismatch for {plan_dict['file']}: protocol {plan_dict['sha256'][:12]} != "
+                           f"plan {actual_sha_str[:12]}")
+            else:
+                plan_ok_bool = True
+                report.add(PASS_STR, "Plan line", f"{plan_dict['file']} sha256 {plan_dict['sha256'][:12]}")
+    # 7. THE CANDIDATES (HAND CHECK AGAINST THE PROTOCOL'S TABLE, AND AGAINST THE APPROVED PLAN'S SECTION 4)
     candidate_list = []
     if design_module is not None:
         candidate_list = list(getattr(design_module, "CANDIDATE_LIST", []) or [])
@@ -545,6 +701,9 @@ def run_folder_check_report(folder_str_in, draft_bool_in=False, require_trial_lo
             report.add(HAND_STR, "candidates vs the protocol's table",
                        f"{len(candidate_list)} in CANDIDATE_LIST: " + ", ".join(repr(candidate) for candidate in candidate_list[:20])
                        + (" ..." if len(candidate_list) > 20 else "") + size_note_str)
+            if plan_ok_bool:
+                plan_cand_dict = get_plan_candidate_dict(plan_bytes.decode("utf-8", errors="replace"), candidate_list)
+                report.add(plan_cand_dict["mark"], "candidates vs the plan", plan_cand_dict["detail"])
     # 8. THE TRIAL LOG (READ ABOVE)
     if trial_path_str:
         report.add(PASS_STR, "trial log", trial_dict["reason_str"])
@@ -719,6 +878,8 @@ def main(argv_list_in=None):
     parser.add_argument("--require-trial-log", action="store_true", help="A trial log that cannot be read is a failure (nico)")
     parser.add_argument("--base", default="origin/main", help="Base of the 'only experiments/' diff (default origin/main)")
     parser.add_argument("--reviewed", default=None, help="Commit of the second review: print the changes since")
+    parser.add_argument("--plan-stdin", action="store_true",
+                        help="Read the approved plan's bytes from standard input (vm/so_queue.py)")
     parser.add_argument("--lint-unregistered", action="store_true",
                         help="Lint PROTOCOL.md of every version not in registered_versions.csv (CI; any account)")
     arg_dict = parser.parse_args(argv_list_in)
@@ -737,8 +898,15 @@ def main(argv_list_in=None):
             print(f"STOP: run this check as {' or '.join(ALLOWED_ACCOUNT_LIST)} (this process runs as {account_str or 'unknown'})",
                   flush=True)
             sys.exit(2)
+        # READ ALL PLAN BYTES FROM STDIN BEFORE LOADING ANY DESIGN CODE
+        plan_bytes = None
+        if arg_dict.plan_stdin:
+            plan_bytes = sys.stdin.buffer.read(PLAN_MAX_BYTES + 1)
+            if len(plan_bytes) > PLAN_MAX_BYTES:
+                print(f"STOP: --plan-stdin input exceeds {PLAN_MAX_BYTES} bytes", flush=True)
+                sys.exit(2)
         final_report = run_folder_check_report(arg_dict.folder, arg_dict.draft, arg_dict.require_trial_log, arg_dict.base,
-                                               arg_dict.reviewed)
+                                               arg_dict.reviewed, plan_bytes)
     # THE SUMMARY AND THE EXIT CODE
     fail_int = final_report.get_count_int(FAIL_STR)
     print(f"\nsummary: {fail_int} FAIL, {final_report.get_count_int(PENDING_STR)} PENDING, "
