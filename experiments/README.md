@@ -33,6 +33,7 @@ Results: `docs/RESULTS_LOG.md` (one row per run). All rows below are protocol 1.
 | `exp14_last_half_hour_exit` | Sell before the last half-hour when the first half-hour or the rest of the day is below −x; buy back at 15:59. Run 2026-11-16: fail (gain disappears after costs) | daily, fractional, one intraday call at 15:30 |
 | `exp15_pre_tom_exit` | Out of SPY on the pre-turn-of-month selling days (T-8..T-4 or T-5..T-4, fixed or shifted per settlement era), invested otherwise. Run 2026-11-18: fail (behind buy-and-hold even at zero slippage; random timing at the median) | daily, fractional, 0/1 weights |
 | `exp16_near_52w_high` | Invested by default; checked once a month, out of SPY only when the close is far below its 52-week high (10, 15 or 20 percent) while that high is also near the highest close in the data (control: no condition on the latter) | daily, fractional, 0/1 weights |
+| `exp18_season_opener_exit` | Invested by default; out for the two non-opener months of a quarter (Feb-Mar, May-Jun, Aug-Sep, Nov-Dec) when the sum of the last four season-opener months' (Jan, Apr, Jul, Oct) price returns, or the last one alone, is below a fixed threshold | daily, fractional, 0/1 weights |
 
 ## Adding an experiment
 

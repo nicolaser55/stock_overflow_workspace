@@ -1,5 +1,5 @@
 """
-Workspace Tests: the experiment designs on the runner (exp01 minute; exp02-exp07, exp12-exp17 daily) and their shared helpers
+Workspace Tests: the experiment designs on the runner (exp01 minute; exp02-exp07, exp12-exp18 daily) and their shared helpers
 
 Run from the workspace root:   python tests/test_experiments.py   (or python tests/run_all_tests.py)
 Synthetic data only (about 3 years of minute bars, synthetic VIX and VIX3M daily closes). The data root is a temporary
@@ -26,6 +26,11 @@ What is verified:
        edges, the decision bar on a full and a half day, the holding rule without state against the plan's out_until
        counter on planted and random paths, the warm-up, no look-ahead, the first scored quarter with a one-year
        window, and every candidate on the runner.
+   10. exp18: the interface (SPY minute bars only), the month-end calendar and the half-day decision bar, the weak
+       threshold at, above and below theta, S4 a plain sum and S1 the last opener, the schedule (openers always in,
+       the spell from the fourth opener's decision to the third month's decision) against the plan's stateful
+       schedule on planted and random paths, the warm-up from January 2005, no look-ahead, the first scored quarter
+       with a one-year window, and every candidate on the runner.
 
 One experiment only (python tests/run_all_tests.py --experiment expNN, which sets SO_TEST_EXPERIMENT=expNN): its own
 test_expNN_* functions, every candidate of its design (from DESIGN_LIST) on the runner, and the runner's look-ahead
@@ -98,6 +103,9 @@ from experiments.exp16_near_52w_high import design as exp16_design
 from experiments.exp16_near_52w_high import calendar_rules as exp16_cal
 from experiments.exp17_index_reversal import config as exp17_config
 from experiments.exp17_index_reversal import design as exp17_design
+from experiments.exp18_season_opener_exit import config as exp18_config
+from experiments.exp18_season_opener_exit import design as exp18_design
+from experiments.exp18_season_opener_exit import calendar_rules as exp18_cal
 from datetime import date as date_cls
 from types import SimpleNamespace
 
@@ -106,7 +114,7 @@ REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
 paths.HOLDOUT_WINDOWS_FILE_PATH_STR = os.path.join(TEMP_ROOT_STR, "holdout_windows.csv")
 # EVERY DAILY DESIGN
 DESIGN_LIST = [exp02_design, exp03_design, exp04_design, exp05_design, exp06_design, exp07_design, exp12_design,
-               exp13_design, exp14_design, exp15_design, exp16_design, exp17_design]
+               exp13_design, exp14_design, exp15_design, exp16_design, exp17_design, exp18_design]
 
 
 # FUNCTION: PRINT A PASSED TEST
@@ -1741,6 +1749,499 @@ def test_exp17_no_lookahead():
     passed("exp17 no look-ahead: later bars, a session's own official close and a mid-session bar do not move its decision; its P and earlier closes do; an earlier session is judged by its own P")
 
 
+# FUNCTION: SYNTHETIC MINUTE BARS WITH ONE PLANTED LEVEL PER CALENDAR MONTH (P = C = THE MONTH'S LEVEL), OPTIONAL SESSION OVERRIDES
+def get_exp18_planted_pdf(date1_str_in, date2_str_in, month_level_list_in, session_override_dict_in=None):
+    """
+    Args:
+        date1_str_in (str): First day
+        date2_str_in (str): Last day
+        month_level_list_in (list): Level of each calendar month from the first day's month (the last value repeats)
+        session_override_dict_in (dict | None): session position -> (P, C) replacing the month's level
+
+    Returns:
+        tuple: (pd.DataFrame bars, list of session dates)
+    """
+    # THE SESSION DATES OF THE SYNTHETIC SCHEDULE, THEN ONE (P, C) PER SESSION FROM ITS MONTH
+    _, session_date_list = get_exp17_planted_pdf(date1_str_in, date2_str_in, [(100.0, 100.0)])
+    first_month_idx = session_date_list[0].year * 12 + session_date_list[0].month - 1
+    pc_list = []
+    for session_date in session_date_list:
+        month_offset = min(session_date.year * 12 + session_date.month - 1 - first_month_idx, len(month_level_list_in) - 1)
+        pc_list.append((float(month_level_list_in[month_offset]), float(month_level_list_in[month_offset])))
+    for session_idx, pc_tuple in (session_override_dict_in or {}).items():
+        pc_list[int(session_idx)] = (float(pc_tuple[0]), float(pc_tuple[1]))
+    return get_exp17_planted_pdf(date1_str_in, date2_str_in, pc_list)
+
+
+# FUNCTION: THE MONTHLY LEVELS OF A PATH WHOSE SEASON OPENERS RETURN GIVEN VALUES AND WHOSE OTHER MONTHS STAY FLAT
+def get_exp18_level_list(first_month_int_in, opener_return_list_in, month_count_int_in, swing_dict_in=None):
+    """
+    Args:
+        first_month_int_in (int): Calendar month (1-12) of the first level
+        opener_return_list_in (list): Return of each opener month in turn (January, April, July, October)
+        month_count_int_in (int): Number of monthly levels
+        swing_dict_in (dict | None): month offset -> level replacing a NON-opener month's level (a swing; the next month goes back)
+
+    Returns:
+        list: One level per month, the first 100.0
+    """
+    # AN OPENER MONTH MOVES BY ITS RETURN; EVERY OTHER MONTH KEEPS THE LEVEL (OR TAKES ITS SWING)
+    level_list = [100.0]
+    base_float = 100.0
+    opener_iter = iter(opener_return_list_in)
+    for offset_int in range(1, int(month_count_int_in)):
+        month_int = (int(first_month_int_in) - 1 + offset_int) % 12 + 1
+        if month_int in (1, 4, 7, 10):
+            base_float = base_float * (1.0 + float(next(opener_iter)))
+            level_list.append(base_float)
+        elif swing_dict_in and offset_int in swing_dict_in:
+            level_list.append(float(swing_dict_in[offset_int]))
+        else:
+            level_list.append(base_float)
+    return level_list
+
+
+# FUNCTION: THE PLAN'S SCHEDULE WRITTEN AGAIN MONTH BY MONTH WITH STATE (INDEPENDENT OF design.py)
+def get_exp18_reference_list(date_list_in, p_list_in, c_list_in, candidate_str_in):
+    """
+    The month-end session is the last session of its month in the list (the list is the whole stream here; the last
+    session of the stream is never a month end, its weight is dropped by the caller).
+
+    Args:
+        date_list_in (list): Session dates
+        p_list_in (list): Decision-bar price of every session
+        c_list_in (list): Official close of every session
+        candidate_str_in (str): Candidate name
+
+    Returns:
+        list: The weight returned at every session, from the plan's table
+    """
+    # THE PLAN'S TABLE
+    count_int, theta_float = {"C6_S4_0": (4, 0.0), "C6_S4_M5": (4, -0.05), "C6_S1_0": (1, 0.0)}[candidate_str_in]
+    month_close_dict = {}
+    counted_list = []
+    weight_float = 1.0
+    weight_list = []
+    for t, day in enumerate(date_list_in):
+        month_idx = day.year * 12 + day.month - 1
+        last_of_month_bool = t + 1 < len(date_list_in) and (date_list_in[t + 1].year * 12 + date_list_in[t + 1].month - 1) != month_idx
+        if last_of_month_bool:
+            if day.month in (1, 4, 7, 10):
+                # THE MONTH IS NOT FINISHED: P TAKES THE PLACE OF M; AN OPENER WITHOUT THE PREVIOUS MONTH-END IS NOT COUNTED
+                signal_list = list(counted_list)
+                if month_idx - 1 in month_close_dict:
+                    signal_list.append(p_list_in[t] / month_close_dict[month_idx - 1] - 1.0)
+                weight_float = 1.0
+                if len(signal_list) >= count_int and sum(signal_list[-count_int:]) < theta_float - 1e-9:
+                    weight_float = 0.0
+                if month_idx - 1 in month_close_dict:
+                    counted_list.append(c_list_in[t] / month_close_dict[month_idx - 1] - 1.0)
+            elif day.month in (3, 6, 9, 12):
+                weight_float = 1.0
+            month_close_dict[month_idx] = c_list_in[t]
+        weight_list.append(weight_float)
+    return weight_list
+
+
+# FUNCTION: THE WEIGHT DECIDED AT EVERY SESSION BY A CANDIDATE ON PLANTED BARS, THROUGH THE RUNNER LOOP
+def get_exp18_weight_list(ohlcv_pdf_in, candidate_str_in):
+    """
+    Args:
+        ohlcv_pdf_in (pd.DataFrame): Planted minute bars
+        candidate_str_in (str): Candidate name
+
+    Returns:
+        list: Target weight of each session but the last, in date order
+    """
+    # ONE RUNNER STREAM OVER EVERY SESSION (THE LAST SESSION HAS NO FILL AFTER IT: ITS WEIGHT IS NaN)
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf_in)
+    date1, date2 = ohlcv_array_dict["session_date_list"][0], ohlcv_array_dict["session_date_list"][-1]
+    result_dict = run_daily_dict(exp18_design.get_candidate_design(candidate_str_in), ohlcv_array_dict, date1, date2,
+                                 initial_weight_in=1.0, dead_band_in=0.0)
+    assert len(result_dict["decision_dict_list"]) == len(ohlcv_array_dict["session_date_list"])
+    weight_list = [float(decision_dict["target_weight"]) for decision_dict in result_dict["decision_dict_list"]]
+    assert np.isnan(weight_list[-1]) and not np.any(np.isnan(weight_list[:-1]))
+    return weight_list[:-1]
+
+
+# FUNCTION: THE DAYS OF A STREAM OF PLANTED BARS (THE SESSION DATES)
+def get_exp18_date_list(ohlcv_pdf_in):
+    """
+    Args:
+        ohlcv_pdf_in (pd.DataFrame): Planted minute bars
+
+    Returns:
+        list: Session dates in order
+    """
+    # THE SAME DATES THE RUNNER USES
+    return list(get_ohlcv_array_dict(ohlcv_pdf_in)["session_date_list"])
+
+
+# FUNCTION: THE PRICES (P, C) OF EVERY SESSION OF PLANTED BARS
+def get_exp18_price_tuple(ohlcv_pdf_in):
+    """
+    Args:
+        ohlcv_pdf_in (pd.DataFrame): Planted bars with one P and one C per session
+
+    Returns:
+        tuple: (list of P, list of C) from the second-to-last and last bar of each session
+    """
+    # THE DECISION BAR IS THE SECOND-TO-LAST BAR OF A SESSION, THE OFFICIAL CLOSE THE LAST
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf_in)
+    start_arr = np.asarray(ohlcv_array_dict["session_start_idx_arr"]).astype(np.int64)
+    last_idx_arr = np.append(start_arr[1:] - 1, len(ohlcv_array_dict["close_arr"]) - 1)
+    close_arr = np.asarray(ohlcv_array_dict["close_arr"], dtype=float)
+    return list(close_arr[last_idx_arr - 1]), list(close_arr[last_idx_arr])
+
+
+# THE SESSION POSITION OF A DATE IN A LIST
+def get_exp18_position_int(date_list_in, day_str_in):
+    """
+    Args:
+        date_list_in (list): Session dates
+        day_str_in (str): Day
+
+    Returns:
+        int: Position of that session
+    """
+    # ONE MATCH
+    return date_list_in.index(pd.Timestamp(day_str_in).date())
+
+
+# FUNCTION: INTERFACE, SOURCES, IMPORTS
+def test_exp18_interface():
+    """
+    Returns:
+        None
+    """
+    # THE FILE PASSES THE PREFLIGHT AND DECLARES WHAT THE PLAN SAYS
+    check_design_file(exp18_design.__file__)
+    assert exp18_design.EXPERIMENT_NAME == "exp18_season_opener_exit" and exp18_design.PROTOCOL_VERSION == "1.0"
+    assert exp18_design.CANDIDATE_LIST == ["C6_S4_0", "C6_S4_M5", "C6_S1_0"]
+    assert exp18_design.ENGINE_NAME == "fractional" and exp18_design.DEAD_BAND == 0.0 and exp18_design.INITIAL_WEIGHT == 1.0
+    assert exp18_design.DATA_SOURCE_LIST == ["SPY_1MIN"]
+    assert exp18_design.PERIOD_RULE["train_years"] == [1] and exp18_config.FOLD_TRAIN_WINDOW_YEARS == 1
+    assert exp18_config.CANDIDATE_OPENER_COUNT_DICT == {"C6_S4_0": 4, "C6_S4_M5": 4, "C6_S1_0": 1}
+    assert exp18_config.CANDIDATE_THETA_DICT == {"C6_S4_0": 0.0, "C6_S4_M5": -0.05, "C6_S1_0": 0.0}
+    assert exp18_config.OPENER_MONTH_LIST == [1, 4, 7, 10] and exp18_config.WEAK_TOLERANCE_FLOAT == 1e-9
+    with _expect_raises(ValueError):
+        exp18_design.get_candidate_design("nope")
+    # NO TSSEG, TSDAY, VIX OR VIX3M ANYWHERE IN THE FOLDER'S CODE, AND NO IMPORT FROM ANOTHER EXPERIMENT
+    folder_str = os.path.dirname(exp18_design.__file__)
+    for file_str in ["design.py", "config.py", "calendar_rules.py"]:
+        text_str = open(os.path.join(folder_str, file_str), encoding="utf-8").read()
+        for word_str in ["TSSEG", "TSDAY", "VIX"]:
+            assert word_str not in text_str, (file_str, word_str)
+        for line_str in text_str.splitlines():
+            if line_str.startswith(("from experiments", "import experiments")):
+                assert "exp18_season_opener_exit" in line_str, line_str
+    # A SOURCE THE DESIGN DID NOT DECLARE IS REFUSED BY THE VIEW, WHATEVER ITS NAME
+    ohlcv_pdf, _ = get_exp18_planted_pdf("2021-03-01", "2021-03-31", [100.0])
+    view = get_exp17_view(get_ohlcv_array_dict(ohlcv_pdf), 8)
+    for source_str in ["TSDAY", "TSSEG", "VIX_DAILY", "VIX3M_DAILY"]:
+        with _expect_raises(Exception):
+            view.get(source_str)
+    passed("exp18 interface: three candidates in the plan's order, fractional 0/1, SPY_1MIN only, no TSSEG/TSDAY/VIX, own-folder imports only")
+
+
+# FUNCTION: THE FIRST SCORED QUARTER WITH A ONE-YEAR FOLD WINDOW
+def test_exp18_scored_span():
+    """
+    The quarter grid is anchored on the registered holdout start, which this suite does not have (its registry is a
+    temporary file), so a stand-in start is patched in. The exact first quarter and its first day (the plan says on or
+    about 2006-04-18) depend on the real window and calendar: Nicolas checks them; this test checks the quarter.
+
+    Returns:
+        None
+    """
+    # AN APPROXIMATE NYSE CALENDAR FROM 2005 (US FEDERAL HOLIDAYS; THE REAL SESSION LIST IS NOT READABLE HERE)
+    from unittest import mock
+    from pandas.tseries.holiday import USFederalHolidayCalendar
+    import so.core.holdout as holdout_module
+    day_arr = pd.bdate_range("2005-01-03", "2026-06-30", freq="C", holidays=USFederalHolidayCalendar().holidays("2005-01-01", "2026-12-31"))
+    day_list = [day.date() for day in day_arr]
+    with mock.patch.object(holdout_module, "get_active_holdout_window_dict", lambda *args, **kwargs: {"start": "2025-05-01"}):
+        fold_pdf = get_development_fold_pdf(day_list, exp18_design.PERIOD_RULE["embargo_sessions"], exp18_design.PERIOD_RULE["train_years"])
+    first_row = fold_pdf.iloc[0]
+    assert exp18_design.PERIOD_RULE["embargo_sessions"] == 20 and bool(first_row["fits_1y"])
+    assert pd.Timestamp(first_row["train_start_1y"]).date() >= day_list[0]
+    # THE FIRST VALIDATION QUARTER STARTS IN THE SECOND QUARTER OF 2006
+    assert pd.Timestamp("2006-04-01") <= pd.Timestamp(first_row["valid_start"]) < pd.Timestamp("2006-07-01"), first_row["valid_start"]
+    # THE S4 WARM-UP ENDS IN JANUARY 2006 (FOUR COUNTED OPENERS: APRIL, JULY, OCTOBER 2005 AND JANUARY 2006), BEFORE THAT QUARTER
+    assert pd.Timestamp(first_row["valid_start"]) > pd.Timestamp("2006-01-31")
+    passed("exp18 scored span: a one-year window and the 20-session embargo give a first validation quarter in 2006 Q2, after the S4 warm-up (stand-in holdout start; the exact first day follows the registered window)")
+
+
+# FUNCTION: THE MONTH-END CALENDAR AND THE DECISION BAR
+def test_exp18_calendar():
+    """
+    Returns:
+        None
+    """
+    # THE MONTH-END SESSION: A FRIDAY, A MONTH WHOSE LAST WEEKDAY IS A HOLIDAY (2021-05-31 IS MEMORIAL DAY), A MONTH ENDING ON A WEEKEND
+    assert exp18_cal.is_month_end_session_bool(date_cls(2021, 4, 30)) and not exp18_cal.is_month_end_session_bool(date_cls(2021, 4, 29))
+    assert not exp18_cal.is_design_session_bool(date_cls(2021, 5, 31))
+    assert exp18_cal.is_month_end_session_bool(date_cls(2021, 5, 28)) and not exp18_cal.is_month_end_session_bool(date_cls(2021, 5, 27))
+    assert exp18_cal.is_month_end_session_bool(date_cls(2013, 11, 29)) and exp18_cal.is_month_end_session_bool(date_cls(2021, 12, 31))
+    # THE LAST WEEKDAY OF DECEMBER 2010 IS A FRIDAY; NEW YEAR'S DAY 2011 FELL ON A SATURDAY AND WAS NOT OBSERVED ON DEC 31
+    assert exp18_cal.is_month_end_session_bool(date_cls(2010, 12, 31))
+    # THE DESIGN AND THE REAL SCHEDULE AGREE ON THE LAST SESSION OF EVERY MONTH OF THE SYNTHETIC SCHEDULE (2013 HAS A HALF DAY AT A MONTH END)
+    ohlcv_pdf = get_synthetic_ohlcv_pdf("2013-01-02", "2013-12-31", start_price_in=100.0, minute_vol_in=0.0, seed_in=3)
+    date_list = get_exp18_date_list(ohlcv_pdf)
+    for t, day in enumerate(date_list[:-1]):
+        assert exp18_cal.is_month_end_session_bool(day) == (date_list[t + 1].month != day.month), day
+    # A MONTH ENDING ON A HALF DAY: 2013-11-29 CLOSES AT 13:00, ITS DECISION BAR IS THE 12:58 BAR, ITS LAST BAR 12:59
+    for column_str in ["open", "high", "low", "close"]:
+        ohlcv_pdf[column_str] = 100.0
+    set_exp14_bar(ohlcv_pdf, "2013-11-29 12:58", 90.0)
+    set_exp14_bar(ohlcv_pdf, "2013-11-29 12:59", 130.0)
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf)
+    half_idx = get_exp14_session_idx(ohlcv_array_dict, "2013-11-29")
+    decision_idx_arr = get_session_decision_idx_dict(ohlcv_array_dict)["decision_idx_arr"]
+    stamp_arr = ohlcv_array_dict["timestamp_index"].tz_convert("America/New_York").strftime("%H:%M")
+    assert stamp_arr[int(decision_idx_arr[half_idx])] == "12:58"
+    view = get_exp17_view(ohlcv_array_dict, half_idx)
+    assert float(view.get_bar_array_dict()["close_arr"][view.decision_bar_idx]) == 90.0
+    passed("exp18 calendar: month-end sessions with a holiday at the month end, a weekend, a half day; the decision bar of a half day is the 12:58 bar")
+
+
+# FUNCTION: THE THRESHOLD AND THE SIGNALS ON PLAIN ARITHMETIC
+def test_exp18_signals_and_thresholds():
+    """
+    Returns:
+        None
+    """
+    # EXACTLY THETA IS NOT WEAK; THETA - 1e-6 IS; THETA + 1e-6 IS NOT
+    for theta_float in [0.0, -0.05]:
+        assert not exp18_design.get_weak_bool(theta_float, theta_float)
+        assert exp18_design.get_weak_bool(theta_float - 1e-6, theta_float)
+        assert not exp18_design.get_weak_bool(theta_float + 1e-6, theta_float)
+    assert not exp18_design.get_weak_bool(float("nan"), 0.0)
+    # FLOATING-POINT ROUNDING AT THE BOUNDARY DOES NOT MAKE A SIGNAL WEAK: SUMS THAT ARE 0 OR -0.05 UP TO ROUNDING
+    for return_list in [[0.1, 0.2, -0.3, 0.0], [-0.1, -0.2, 0.3, 0.0], [0.3, -0.2, -0.1, 0.0]]:
+        assert not exp18_design.get_weak_bool(exp18_design.get_signal_float(return_list, 4), 0.0), return_list
+    for return_list in [[-0.0125] * 4, [-0.01, -0.02, -0.015, 0.005], [-0.1, 0.03, 0.01, 0.01]]:
+        assert not exp18_design.get_weak_bool(exp18_design.get_signal_float(return_list, 4), -0.05), return_list
+    # S4 IS A PLAIN SUM OF THE LAST FOUR (NOT COMPOUNDED); S1 IS THE LAST ONE ONLY; FEWER THAN NEEDED GIVES NaN
+    assert exp18_design.get_signal_float([0.1, 0.1, 0.1, 0.1], 4) == 0.1 + 0.1 + 0.1 + 0.1
+    assert abs(exp18_design.get_signal_float([0.1, 0.1, 0.1, 0.1], 4) - 0.4) < 1e-12 and abs(1.1 ** 4 - 1.0 - 0.4) > 0.06
+    assert abs(exp18_design.get_signal_float([5.0, 0.5, -0.4, 0.0, 0.0], 4) - 0.1) < 1e-12
+    assert exp18_design.get_signal_float([-0.9, -0.5, 0.02], 1) == 0.02
+    assert np.isnan(exp18_design.get_signal_float([-0.5, -0.5, -0.5], 4)) and np.isnan(exp18_design.get_signal_float([], 1))
+    # OPENER RETURNS FROM MONTH-END CLOSES: ONLY OPENERS WITH THE PREVIOUS MONTH PRESENT COUNT; NON-OPENER MONTHS ARE NOT READ
+    base_idx = 2005 * 12
+    close_dict = {base_idx + 0: 100.0, base_idx + 1: 150.0, base_idx + 2: 60.0, base_idx + 3: 66.0, base_idx + 4: 10.0, base_idx + 5: 99.0,
+                  base_idx + 6: 99.0, base_idx + 9: 90.0, base_idx + 10: 200.0}
+    # JANUARY (NO DECEMBER), APRIL (+10% ON MARCH), JULY (0 ON JUNE), OCTOBER (NO SEPTEMBER: NOT COUNTED)
+    return_list = exp18_design.get_opener_return_list(close_dict, base_idx + 10)
+    assert len(return_list) == 2 and abs(return_list[0] - 0.1) < 1e-12 and abs(return_list[1]) < 1e-12, return_list
+    assert exp18_design.get_opener_return_list(close_dict, base_idx + 2) == []
+    passed("exp18 signals: exact theta, theta -/+ 1e-6 and rounding at the boundary, S4 a plain sum, S1 the last opener, uncounted openers")
+
+
+# FUNCTION: THE PLAN'S MECHANICS ON A PLANTED PATH
+def test_exp18_mechanics():
+    """
+    Returns:
+        None
+    """
+    # EIGHTEEN MONTHS FROM DECEMBER 2020: EVERY OPENER FALLS 2% (JANUARY 2021 IS COUNTED: DECEMBER 2020 IS IN THE DATA); OTHER MONTHS FLAT
+    level_list = get_exp18_level_list(12, [-0.02] * 6, 18)
+    ohlcv_pdf, date_list = get_exp18_planted_pdf("2020-12-01", "2022-05-31", level_list)
+    weight_dict = {name_str: get_exp18_weight_list(ohlcv_pdf, name_str) for name_str in exp18_design.CANDIDATE_LIST}
+    month_end_dict = {}
+    for t, day in enumerate(date_list[:-1]):
+        if date_list[t + 1].month != day.month:
+            month_end_dict[(day.year, day.month)] = t
+    # OPENERS ALWAYS IN: EVERY SESSION OF A JANUARY, APRIL, JULY OR OCTOBER BEFORE ITS MONTH-END SESSION HAS WEIGHT 1, FOR ALL THREE CANDIDATES
+    checked_int = 0
+    for t, day in enumerate(date_list[:-1]):
+        if day.month in (1, 4, 7, 10) and t < month_end_dict[(day.year, day.month)]:
+            for name_str in exp18_design.CANDIDATE_LIST:
+                assert weight_dict[name_str][t] == 1.0, (name_str, day)
+            checked_int += 1
+    assert checked_int > 80
+    # FOUR WEAK OPENERS PUT C6_S4_0 AT 0 FROM THE DECISION AT THE END OF OCTOBER 2021 TO THE DECISION AT THE END OF DECEMBER 2021, THEN BACK TO 1
+    out_first = month_end_dict[(2021, 10)]
+    out_last = month_end_dict[(2021, 12)]
+    for name_str in ["C6_S4_0", "C6_S4_M5"]:
+        expected_list = [0.0 if out_first <= t < out_last else 1.0 for t in range(len(date_list) - 1)]
+        # THE FIRST FOUR OPENERS ARE JAN, APR, JUL, OCT 2021; THE NEXT SPELL (JANUARY 2022 IS THE FIFTH) RUNS FROM THE END OF JANUARY 2022 TO THE END OF MARCH 2022
+        for t in range(month_end_dict[(2022, 1)], month_end_dict[(2022, 3)]):
+            expected_list[t] = 0.0
+        # APRIL 2022 IS THE SIXTH: OUT FROM ITS MONTH END TO THE END OF THE DATA (MAY 2022 IS THE FIRST NON-OPENER MONTH)
+        for t in range(month_end_dict[(2022, 4)], len(date_list) - 1):
+            expected_list[t] = 0.0
+        assert weight_dict[name_str] == expected_list, name_str
+    # THE WEIGHT DOES NOT CHANGE AT THE END OF THE FIRST NON-OPENER MONTH
+    assert weight_dict["C6_S4_0"][month_end_dict[(2021, 11)] - 1] == 0.0 == weight_dict["C6_S4_0"][month_end_dict[(2021, 11)]] == weight_dict["C6_S4_0"][month_end_dict[(2021, 11)] + 1]
+    assert weight_dict["C6_S4_0"][month_end_dict[(2021, 12)]] == 1.0 and weight_dict["C6_S4_0"][month_end_dict[(2021, 12)] - 1] == 0.0
+    # S1 IS WEAK AT THE END OF EVERY OPENER FROM JANUARY 2021: OUT FOR FEBRUARY AND MARCH, MAY AND JUNE, AND SO ON
+    spell_list = [(2021, 1), (2021, 4), (2021, 7), (2021, 10), (2022, 1), (2022, 4)]
+    s1_list = [0.0 if any(month_end_dict[opener] <= t < month_end_dict.get((opener[0], opener[1] + 2), len(date_list)) for opener in spell_list) else 1.0
+               for t in range(len(date_list) - 1)]
+    assert weight_dict["C6_S1_0"] == s1_list
+    # THE WHOLE PATH EQUALS THE STATEFUL REFERENCE; EVERY CANDIDATE HAS A SPELL OUT AND A FORCED RE-ENTRY ON THIS PATH
+    p_list, c_list = get_exp18_price_tuple(ohlcv_pdf)
+    for name_str in exp18_design.CANDIDATE_LIST:
+        assert weight_dict[name_str] == get_exp18_reference_list(date_list, p_list, c_list, name_str)[:-1], name_str
+        assert any(weight_dict[name_str][t] == 0.0 and weight_dict[name_str][t + 1] == 1.0 for t in range(len(date_list) - 2)), name_str
+    # S4 AS A PLAIN SUM: +50%, -40%, 0, 0 SUMS TO +0.1 (COMPOUNDED IT WOULD BE -0.1): NOT WEAK AT THE END OF OCTOBER 2021
+    sum_pdf, sum_date_list = get_exp18_planted_pdf("2020-12-01", "2021-12-31", get_exp18_level_list(12, [0.5, -0.4, 0.0, 0.0], 13))
+    sum_weight_list = get_exp18_weight_list(sum_pdf, "C6_S4_0")
+    assert sum_weight_list == [1.0] * len(sum_weight_list)
+    # A SIGNAL THAT IS NOT WEAK LEAVES THE WEIGHT AT 1 ALL QUARTER, WHATEVER THE NON-OPENER MONTHS DO
+    # S4 AT THE END OF OCTOBER: -0.02 -0.02 -0.02 +0.07 IS POSITIVE
+    mixed_pdf, _ = get_exp18_planted_pdf("2020-12-01", "2021-12-31", get_exp18_level_list(12, [-0.02, -0.02, -0.02, 0.07], 13))
+    assert get_exp18_weight_list(mixed_pdf, "C6_S4_0") == [1.0] * len(get_exp18_weight_list(mixed_pdf, "C6_S4_0"))
+    # NON-OPENER MONTHS' RETURNS NEVER CHANGE EITHER SIGNAL: FEBRUARY, MAY, AUGUST AND NOVEMBER SWING WILDLY (MARCH, JUNE, SEPTEMBER AND DECEMBER GO BACK)
+    flat_list = get_exp18_level_list(12, [-0.02] * 6, 18)
+    swing_list = get_exp18_level_list(12, [-0.02] * 6, 18, {2: 300.0, 5: 30.0, 8: 250.0, 11: 20.0, 14: 400.0, 17: 40.0})
+    assert flat_list != swing_list
+    swing_pdf, _ = get_exp18_planted_pdf("2020-12-01", "2022-05-31", swing_list)
+    for name_str in exp18_design.CANDIDATE_LIST:
+        assert get_exp18_weight_list(swing_pdf, name_str) == weight_dict[name_str], name_str
+    passed("exp18 mechanics: openers always in, spell from the fourth opener's decision to the third month's decision, no change after the first non-opener month, plain sum, non-openers never move a signal, equal to the plan's schedule")
+
+
+# FUNCTION: THE THRESHOLDS ON A PLANTED PATH (EXACTLY THETA IS NOT WEAK; THETA - 1e-6 IS)
+def test_exp18_threshold_paths():
+    """
+    Returns:
+        None
+    """
+    # FOUR OPENERS OF -0.0125 SUM TO -0.05 (UP TO ROUNDING): NOT WEAK FOR C6_S4_M5; -0.0125 - 2.5e-7 EACH IS WEAK; + 2.5e-7 IS NOT
+    for shift_float, weak_bool in [(0.0, False), (-2.5e-7, True), (2.5e-7, False)]:
+        pdf, date_list = get_exp18_planted_pdf("2020-12-01", "2021-12-31", get_exp18_level_list(12, [-0.0125 + shift_float] * 4, 13))
+        weight_list = get_exp18_weight_list(pdf, "C6_S4_M5")
+        end_oct = max(t for t, day in enumerate(date_list[:-1]) if day.month == 10 and day.year == 2021)
+        assert (weight_list[end_oct] == 0.0) == weak_bool, (shift_float, weight_list[end_oct])
+    # A SIGNAL OF EXACTLY 0 FOR C6_S1_0: AN OPENER THAT ENDS AT THE PREVIOUS MONTH'S LEVEL IS NOT WEAK; ONE TICK BELOW IS
+    for opener_return_float, weak_bool in [(0.0, False), (-1e-6, True), (1e-6, False)]:
+        pdf, date_list = get_exp18_planted_pdf("2020-12-01", "2021-03-31", get_exp18_level_list(12, [opener_return_float], 4))
+        weight_list = get_exp18_weight_list(pdf, "C6_S1_0")
+        end_jan = max(t for t, day in enumerate(date_list[:-1]) if day.month == 1)
+        assert (weight_list[end_jan] == 0.0) == weak_bool, (opener_return_float, weight_list[end_jan])
+    passed("exp18 threshold paths: exactly 0 and exactly -0.05 are not weak, theta - 1e-6 is, theta + 1e-6 is not, on planted paths through the runner")
+
+
+# FUNCTION: THE DESIGN EQUALS THE STATEFUL REFERENCE ON RANDOM PATHS (INCLUDING THE START OF THE DATA AND THE LOOK-BACK WINDOW)
+def test_exp18_reference_on_random_paths():
+    """
+    Returns:
+        None
+    """
+    # FROM 2005-01-03: JANUARY 2005 IS NOT COUNTED; SIX YEARS ARE MORE THAN THE 1000-SESSION LOOK-BACK, SO THE WINDOW CUT IS EXERCISED
+    ohlcv_pdf, date_list = get_exp17_planted_pdf("2005-01-03", "2010-12-31", [(100.0, 100.0)])
+    rng = np.random.default_rng(18)
+    c_arr = 100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.012, len(date_list))))
+    p_arr = c_arr * np.exp(rng.normal(0.0, 0.004, len(date_list)))
+    random_pdf, _ = get_exp17_planted_pdf("2005-01-03", "2010-12-31", list(zip(p_arr.tolist(), c_arr.tolist())))
+    assert len(date_list) > 1400
+    out_count_dict = {}
+    for name_str in exp18_design.CANDIDATE_LIST:
+        weight_list = get_exp18_weight_list(random_pdf, name_str)
+        assert weight_list == get_exp18_reference_list(date_list, p_arr.tolist(), c_arr.tolist(), name_str)[:-1], name_str
+        out_count_dict[name_str] = int(sum(1 for weight in weight_list if weight == 0.0))
+    # THE PATH IS RANDOM AND SHORT OF A REAL ONE: IT ONLY HAS TO HAVE BOTH WEIGHTS FOR THE COMPARISON TO MEAN SOMETHING
+    assert all(0 < out_count_dict[name_str] < len(date_list) for name_str in out_count_dict), out_count_dict
+    passed("exp18 reference: the stateless design equals the plan's stateful schedule on a six-year random path from 2005-01-03 (3 candidates)")
+
+
+# FUNCTION: WARM-UP: THE FIRST JANUARY IS NOT COUNTED; S4 NEEDS FOUR COUNTED OPENERS, S1 ONE
+def test_exp18_warmup():
+    """
+    Returns:
+        None
+    """
+    # DATA FROM 2005-01-03: EVERY OPENER FALLS 2% FROM THE MONTH BEFORE; JANUARY 2005 HAS NO DECEMBER 2004
+    level_list = [100.0, 100.0, 100.0, 98.0, 98.0, 98.0, 96.04, 96.04, 96.04, 94.1192, 94.1192, 94.1192, 92.2368, 92.2368, 92.2368, 90.3921]
+    pdf, date_list = get_exp18_planted_pdf("2005-01-03", "2006-06-30", level_list)
+    month_end_dict = {}
+    for t, day in enumerate(date_list[:-1]):
+        if date_list[t + 1].month != day.month:
+            month_end_dict[(day.year, day.month)] = t
+    s1_list = get_exp18_weight_list(pdf, "C6_S1_0")
+    s4_list = get_exp18_weight_list(pdf, "C6_S4_0")
+    # JANUARY 2005 IS NOT COUNTED, SO S1 HAS NO SIGNAL AT ITS END; APRIL 2005 IS THE FIRST (WEAK) ONE
+    assert s1_list[:month_end_dict[(2005, 4)]] == [1.0] * month_end_dict[(2005, 4)]
+    assert s1_list[month_end_dict[(2005, 4)]] == 0.0 and s1_list[month_end_dict[(2005, 6)] - 1] == 0.0 and s1_list[month_end_dict[(2005, 6)]] == 1.0
+    # S4 HAS ITS FIRST SIGNAL AT THE END OF JANUARY 2006 (APRIL, JULY, OCTOBER 2005, JANUARY 2006): WEIGHT 1 BEFORE, 0 AFTER
+    assert s4_list[:month_end_dict[(2006, 1)]] == [1.0] * month_end_dict[(2006, 1)]
+    assert s4_list[month_end_dict[(2006, 1)]] == 0.0 and s4_list[month_end_dict[(2006, 3)] - 1] == 0.0 and s4_list[month_end_dict[(2006, 3)]] == 1.0
+    # THE VIEW OF THE FIRST SESSION IS ALSO WEIGHT 1 (NO EARLIER CLOSE AT ALL)
+    view = get_exp17_view(get_ohlcv_array_dict(pdf), 0)
+    assert exp18_design.get_candidate_design("C6_S1_0").decide(view) == 1.0
+    passed("exp18 warm-up: January 2005 is not counted, S1 starts with April 2005, S4 with January 2006, weight 1 before")
+
+
+# FUNCTION: NO LOOK-AHEAD: THE MONTH-END DECISION READS P_t AND EARLIER CLOSES; A FINISHED OPENER USES ITS OFFICIAL CLOSE
+def test_exp18_no_lookahead():
+    """
+    Returns:
+        None
+    """
+    # JANUARY 2021 FALLS 2% (P = C = 98); THE SESSION POSITIONS OF ITS MONTH END AND OF THE NEXT SESSIONS
+    level_list = get_exp18_level_list(12, [-0.02], 3)
+    ohlcv_pdf, date_list = get_exp18_planted_pdf("2020-12-01", "2021-03-31", level_list)
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf)
+    end_jan = get_exp18_position_int(date_list, "2021-01-29")
+    design_obj = exp18_design.get_candidate_design("C6_S1_0")
+    assert design_obj.decide(get_exp17_view(ohlcv_array_dict, end_jan)) == 0.0
+    # A SESSION'S OWN BARS AFTER THE DECISION BAR (ITS OFFICIAL CLOSE, THE LAST BAR) AND EVERY LATER SESSION DO NOT MOVE ITS DECISION
+    def get_changed_dict(mask_arr_in, price_float_in):
+        changed_pdf = ohlcv_pdf.copy()
+        for column_str in ["open", "high", "low", "close"]:
+            changed_pdf.loc[mask_arr_in, column_str] = price_float_in
+        return get_ohlcv_array_dict(changed_pdf)
+    day_arr = ohlcv_pdf["timestamp"].dt.tz_convert("America/New_York").dt.date.to_numpy()
+    stamp_arr = ohlcv_pdf["timestamp"].dt.tz_convert("America/New_York").dt.strftime("%H:%M").to_numpy()
+    end_day = date_list[end_jan]
+    close_mask_arr = (day_arr == end_day) & (stamp_arr == "15:59")
+    later_mask_arr = day_arr > end_day
+    decision_mask_arr = (day_arr == end_day) & (stamp_arr == "15:58")
+    for price_float in [50.0, 98.0, 200.0]:
+        assert design_obj.decide(get_exp17_view(get_changed_dict(close_mask_arr, price_float), end_jan)) == 0.0
+        assert design_obj.decide(get_exp17_view(get_changed_dict(close_mask_arr | later_mask_arr, price_float), end_jan)) == 0.0
+        assert design_obj.decide(get_exp17_view(get_changed_dict(close_mask_arr, price_float), end_jan, leak_bool_in=True)) == 0.0
+    # P_t ITSELF DOES MOVE IT: THE 15:58 BAR AT 101 MAKES THE OPENER +1% (NOT WEAK); AT 99.5 IT STAYS -0.5%
+    assert design_obj.decide(get_exp17_view(get_changed_dict(decision_mask_arr, 101.0), end_jan)) == 1.0
+    assert design_obj.decide(get_exp17_view(get_changed_dict(decision_mask_arr, 99.5), end_jan)) == 0.0
+    # THE EARLIER MONTH-END CLOSE (DECEMBER 2020) MOVES IT: A BASE OF 90 MAKES THE OPENER A GAIN
+    dec_day = date_list[get_exp18_position_int(date_list, "2020-12-31")]
+    assert design_obj.decide(get_exp17_view(get_changed_dict(day_arr == dec_day, 90.0), end_jan)) == 1.0
+    # THE WEIGHT SET AT THE MONTH END IS KEPT: THE FINISHED MONTH'S OFFICIAL CLOSE DOES NOT CHANGE IT (IT WAS DECIDED WITH P)
+    feb_first = end_jan + 1
+    end_feb = get_exp18_position_int(date_list, "2021-02-26")
+    assert design_obj.decide(get_exp17_view(ohlcv_array_dict, feb_first)) == 0.0 and design_obj.decide(get_exp17_view(ohlcv_array_dict, end_feb)) == 0.0
+    for price_float in [105.0, 98.0]:
+        changed_dict = get_changed_dict(close_mask_arr, price_float)
+        assert design_obj.decide(get_exp17_view(changed_dict, feb_first)) == 0.0, price_float
+        assert design_obj.decide(get_exp17_view(changed_dict, end_feb)) == 0.0, price_float
+    # THE DECISION-BAR PRICE OF THE FINISHED MONTH-END SESSION KEEPS ITS PLACE IN THE KEPT WEIGHT: 101 MAKES THE OPENER A GAIN, WEIGHT 1 ALL QUARTER
+    p_changed_dict = get_changed_dict(decision_mask_arr, 101.0)
+    assert design_obj.decide(get_exp17_view(p_changed_dict, feb_first)) == 1.0 and design_obj.decide(get_exp17_view(p_changed_dict, end_feb)) == 1.0
+    # AT THE NEXT OPENERS' DECISIONS THE FINISHED JANUARY USES ITS OFFICIAL CLOSE (THE LAST BAR): S4 AT THE END OF OCTOBER SUMS FOUR OPENERS
+    four_level_list = get_exp18_level_list(12, [-0.02] * 4, 11)
+    four_pdf, four_date_list = get_exp18_planted_pdf("2020-12-01", "2021-10-31", four_level_list)
+    four_array_dict = get_ohlcv_array_dict(four_pdf)
+    end_oct = get_exp18_position_int(four_date_list, "2021-10-29")
+    s4_obj = exp18_design.get_candidate_design("C6_S4_0")
+    assert s4_obj.decide(get_exp17_view(four_array_dict, end_oct)) == 0.0
+    four_day_arr = four_pdf["timestamp"].dt.tz_convert("America/New_York").dt.date.to_numpy()
+    four_stamp_arr = four_pdf["timestamp"].dt.tz_convert("America/New_York").dt.strftime("%H:%M").to_numpy()
+    jan_end_day = four_date_list[get_exp18_position_int(four_date_list, "2021-01-29")]
+    for column_str, mask_arr, price_float, expected_float in [("close", (four_day_arr == jan_end_day) & (four_stamp_arr == "15:59"), 130.0, 1.0),
+                                                              ("close", (four_day_arr == jan_end_day) & (four_stamp_arr == "15:58"), 130.0, 0.0)]:
+        changed_pdf = four_pdf.copy()
+        for price_column_str in ["open", "high", "low", "close"]:
+            changed_pdf.loc[mask_arr, price_column_str] = price_float
+        assert s4_obj.decide(get_exp17_view(get_ohlcv_array_dict(changed_pdf), end_oct)) == expected_float, (column_str, price_float)
+    # THE END OF MARCH RETURNS TO 1 WHATEVER THE SIGNAL WAS
+    assert design_obj.decide(get_exp17_view(ohlcv_array_dict, get_exp18_position_int(date_list, "2021-03-31"))) == 1.0
+    passed("exp18 no look-ahead: a later bar, the session's own official close and later sessions do not move a month-end decision; P_t and the earlier month-end close do; the kept weight keeps P; a later opener's signal uses the finished month's official close")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     try:
@@ -1773,6 +2274,15 @@ if __name__ == "__main__":
         test_exp17_holding_equals_counter()
         test_exp17_warmup()
         test_exp17_no_lookahead()
+        test_exp18_interface()
+        test_exp18_scored_span()
+        test_exp18_calendar()
+        test_exp18_signals_and_thresholds()
+        test_exp18_mechanics()
+        test_exp18_threshold_paths()
+        test_exp18_reference_on_random_paths()
+        test_exp18_warmup()
+        test_exp18_no_lookahead()
         print("Generating synthetic data...", flush=True)
         synthetic_ohlcv_array_dict = get_ohlcv_array_dict(get_synthetic_ohlcv_pdf("2021-01-04", "2023-12-29", minute_vol_in=0.0007, seed_in=23))
         synthetic_daily_pdf = get_daily_feature_pdf(synthetic_ohlcv_array_dict)
