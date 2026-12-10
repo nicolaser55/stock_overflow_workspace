@@ -1,6 +1,6 @@
 # Stock Overflow: roadmap of the agentic system
 
-*The living plan for `docs/AGENTIC_DESIGN.md` (revised 2026-10-28). Anyone continuing the work starts here: find the
+*The living plan for `docs/AGENTIC_DESIGN.md` (revised 2026-10-28). Read `docs/START_HERE.md` first; then here, find the
 first step that is not done, read its "done when", and continue. Update the status in the same pull request that
 finishes a step. Status: `[x]` done, `[~]` in progress, `[ ]` not started. Labels as in the design: decided /
 proposed / open.*
@@ -640,40 +640,58 @@ blocks the first cycle; no reset before the flip.*
 - [x] **Audit AUD-20261207** (2026-12-07/08, project document `claude/AUDIT_AUD-20261207_IMPROVEMENT_REPORT.md`): all
   seven strategic recommendations R-1 to R-7 adopted by Nicolas on 2026-12-08. R-1's rules are in the stage-1 plan
   (section 1.1); the readiness check runs as so_runner (M10-03); plans reach the coder without grades (M10-01).
-- [ ] The rest of the audit's work, in the report's order (section 9): the non-scoring judge pull request (PR-J1), the
-  scoring one (PR-J2: `lower_tier_dict`, the random-timing draws), R-2 to R-5 and R-7, then R-6 with R7.
+- [~] The rest of the audit's work (2026-12-10): done are the non-scoring judge pull requests (PR-J1, with R-2), the
+  scoring one (PR-J2), the data pipeline (R-3), the first half of R-4, and the start page, runbooks and watcher (R-5).
+  Left: the second half of R-4, the specification pages of R-5, R-7's corrections to the README and
+  `docs/RUNNER_DESIGN.md`, and R-6 with R7.
 
 **Done when** several cycles ran with no integrity problem.
 
 ## R7. Before stage 2 (unattended); all required
 
-- [ ] **A4 sandbox under so_design** (design 3.2): no network, no data root, no records, no secrets; rows fed point in
-  time by the runner; decisions back. Also closes a channel R4 leaves: design code running as so_runner could copy
-  numbers into `visible\` (R4, 2026-11-03).
-- [ ] Accounts: so_agent renamed so_code; so_web created (no code execution); per-account firewall rules for the
-  target roles (the no-internet rule for code-running agents comes earlier, R5); NTFS quotas.
-- [x] Setup scripts reproduce the machine. **Rewritten 2026-11-04** to the allow-list model the machine has had since
-  it was rebuilt by hand on 2026-10-26 (`claude/STATE_2026-10-26.md`), checked against an inventory of nicodesktop the
-  same day: root inheritance removed, no write denies anywhere (a partial deny broke Python twice: 2026-10-26 and
-  2026-11-04), full denies only on the quarantine and the holdout, base Python read and run, clone ownership, the
-  `control` folder's own list, the batch-logon right; the runner script re-registers the task only with
-  `-RegisterTask` and asks for SMTP settings only when given; both scripts read everything back. **Run on nicodesktop
-  2026-11-05**: every read-back passed, the agent access check (53 checks) and the runner check (37 checks) passed.
-- [x] The queue's own output is written to a log file (decided 2026-11-04; **changed 2026-11-05**: `run_queue.py watch`
-  writes its own log, `queue\logs\runner_watch.log`, every line time-stamped, rotated to `.1` past 5 MB, so the
-  scheduled task is not changed or re-registered). The agent cannot read `queue\logs\` (the access check samples
-  `*.log`).
-- [~] Windows CI for the setup scripts (decided 2026-11-05, its own package; **built 2026-11-08**): CI job
-  `windows-setup` (`.github/ci/windows_setup_check.ps1`) creates throwaway so_runner and so_agent accounts and a fake
-  tree on `windows-latest`, runs each setup script twice (create, then after the first logon, so a rerun is checked
-  too), starts the queue task once (state.json and the watch log must appear), and runs the access check as both
-  accounts through scheduled tasks; job `windows-tests` runs the fast suite on Windows. The setup scripts gained
-  `-AccountPassword` (CI only) and the agent script `-Owner`. The access-check sample list now goes in
-  `<data root>\control\access_samples.txt`, outside every clone (it was left in the agent's clone until 2026-11-08), and
-  is ignored by git. Still to do: both jobs green on `main`.
-- [ ] GitHub machine account and rulesets re-enabled (design 10.3).
-- [ ] NAS backups of trial log, run index, manifests, summaries.
-- [ ] Base Python moved out of Nicolas's profile.
+*Rewritten 2026-12-10 for so-vm (audit AUD-20261207, R-7 and M2-04). The Windows items (NTFS quotas, the Windows CI and
+setup scripts, base Python in Nicolas's profile) are gone with the Windows judge; their text is in the git history.
+"Done" means built and deployed; the next audit checks it in code.*
+
+**Open:**
+
+- [ ] **The A4 sandbox under so_design** (design 3.2; audit R-6, with M4-03): design code in its own account, with no
+  network, data root, records or secrets; rows fed point in time by the runner, decisions back. Also closes two
+  channels: design code running as so_runner could copy numbers into `visible/` (2026-11-03) and can write
+  `store04_experiments/judge/`. One judge change with a full equivalence rerun that includes a minute design.
+- [ ] **The plan bound to what is built** (M11-01): the approved plan's hash in the protocol, checked by the readiness
+  check; with it, N may only grow (M6-02). Second half of R-4.
+- [ ] **The queued path tested end to end** (M8-02): one slow-set test on synthetic data, from a queued job to the
+  ledger row, in a real child process.
+- [ ] **An alert when so-vm itself is off.** The watcher runs on so-vm and cannot report that. It needs a second
+  place, and a channel other than so-vm's own mail relay (M12-01).
+- [ ] **A rebuild rehearsal** (M9-06): `docs/RUNBOOKS.md` section 3.3 done once on a scratch machine, timed, and the
+  file restore of section 3.2 tried.
+- [ ] **Memory headroom** for the heaviest planned design: exp01 comes close to the VM's 48 GB; a heavier minute design
+  would be killed, resumed twice and filed as failed.
+- [ ] **A copy of the records in a second place** (M2-03): today every copy is on one NAS at one site. Nicolas chooses.
+- [ ] **What STOP means when nobody is watching** (M13-01): today it is the kill switch, the deploy lock and the sign
+  that no agent works. Stage 2 needs at least the last one separate.
+- [ ] **The coder's model endpoint** (M10-04): accepted for stage 1 (R5 decision 3). For stage 2, either the system's
+  own API key with the web tools switched off for the organization (R5 decision 2), or an explicit acceptance.
+
+**Done:**
+
+- [x] The audit's S2 findings: code the coder writes never runs as nico (M10-03, PR #97); the scrubber (M10-02) and the
+  results-log refusal (M6-04, PR #98); everything the judge reaches is protected, tests included (M5-01, M8-01,
+  PR #100); grades never reach the coder through a plan (M10-01, PR #110).
+- [x] GitHub: the required checks are pinned to GitHub Actions and code-owner review is required (M6-08, M6-09); the
+  agent has its own GitHub account. (The optional `agent/**` ruleset is in R5.)
+- [x] The nightly backup on the NAS, with the development view since 2026-12-09 (M9-01), and a logged restore test of
+  the records (M12-04).
+- [x] The watcher and the status command, with the token's expiry on the alert list (M12-01, M13-02, PR #111).
+- [x] Setup reproduces the machine (`vm/setup_vm.sh`, run twice by every CI run), and no extra instruction files reach
+  the coder (M10-05).
+- [x] A start page and failure runbooks, the agents' failure modes included (M3-04, M11-03): `docs/START_HERE.md`,
+  `docs/RUNBOOKS.md`.
+
+**Later, with the target roles (R9), not needed for stage 2:** so_agent renamed so_code, so_web created, and their own
+network rules.
 
 ## R8. Stage 2 and 3
 

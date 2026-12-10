@@ -1,5 +1,7 @@
 # Stock Overflow: research workspace
 
+**New here, or back after a while? `docs/START_HERE.md`. Something broke? `docs/RUNBOOKS.md`.**
+
 Can a long-only, unlevered strategy on **SPY** (1-minute IBKR bars, 2005 onward) beat **buy-and-hold's return**
 after realistic costs, out of sample? Returns are total returns on both sides (roadmap R4b, 2026-11-09): SPY dividends
 are credited at the ex-date open and cash earns the 3-month T-bill rate, for the strategy, buy-and-hold and every
