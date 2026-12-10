@@ -30,7 +30,8 @@ the judge hash (`so/runner/judge_identity.py` hashes protected `.py` files under
 | `systemd/so-queue-runner.service` | `/etc/systemd/system/` | The judge on the VM: **enabled since the switch of 2026-11-29**; `setup_vm.sh` keeps its enabled state |
 | `so_deploy.py` | (run from nico's clone) | Deploy main to the judge (port of `scripts/deploy_runner.ps1`): STOP set and no job running required, mirror and runner clone to the expected commit, judge hash before and after with changed, added and removed judge files (typed confirmation when the hash changes), `refs/deployed`, service restart, `install state:` block (whether `setup_vm.sh` or `install_backup.sh` must rerun), and safe `KeyboardInterrupt` handling (before step 4 nothing changed; before `update-ref` HEAD moves back; after `update-ref` rerun the same command); STOP stays set |
 | `so_queue.py` | (run from nico's clone) | Queue one run at the deployed commit (port of `scripts/nico_queue.ps1`): HEAD = origin/main = `refs/deployed` = the runner clone's HEAD, the readiness check with the trial log **run as so_runner in the runner clone with a clean environment** (sudo asks for nico's password; audit M10-03, 2026-12-08), typed experiment name, `run_queue.py add` |
-| `so_brief.py` | (run from nico's clone) | The planner's numbers-free brief (2026-12-02, roadmap R5): builds `IDEAS.md` (the idea list without its nicolas-only blocks, in the idea-entry format), `FAMILIES.md` and `FAMILY_LEDGER.csv`, `RUNS.md` (every graded run in words), the research briefs and a README into `~/brief_stage`, with a diff, a scan for result-like text and a hash; `--apply --expect-hash` installs that build in `/home/so_planner/planner/brief/`. `PLANNER_LESSONS.md` there is Nicolas's (created once, never rewritten). No STOP needed; the judge is not touched |
+| `so_brief.py` | (run from nico's clone) | The planner's numbers-free brief (2026-12-02, roadmap R5): builds `IDEAS.md` (the idea list without its nicolas-only blocks, in the idea-entry format), `FAMILIES.md` and `FAMILY_LEDGER.csv`, `RUNS.md` (every graded run in words), the research briefs and a README into `~/brief_stage`, with a diff, a scan for result-like text and a hash; `--apply --expect-hash` installs that build in `/home/so_planner/planner/brief/`. `PLANNER_LESSONS.md` there is Nicolas's (created once, never rewritten; scanned for result numbers since 2026-12-10, M11-05). No STOP needed; the judge is not touched |
+| `so_plan.py` | (run from nico's clone) | Check and approve a planner plan for the coder (2026-12-10, audit M11-06 and M10-01): reads `/home/so_planner/planner/plans/<name>` (or `--edited <path>`) safely, checks the header, sections, idea status, family ledger and designing models, strips section 1, scans the approved text for grades, run ids and result-like text, stages it in `~/plan_stage/` with `PLAN_HASH=`; `--approve --expect-hash` installs that exact hash into `/srv/so/plans/approved/` (mode 0640, no overwrite) and appends one row to `/srv/so/plans/approved/APPROVALS.csv`. No STOP needed |
 | `check_imports.py` | (run from a clone) | Every third-party module of `so/`, `experiments/` and `scripts/` imports as so_runner (found from the import statements; run by `check_vm_access.sh`) |
 | `backup/so-backup.sh`, `backup/install_backup.sh`, `backup/sources.txt`, `backup/excludes.txt`, `backup/records.txt`, `systemd/so-backup.service`, `systemd/so-backup.timer` | `/usr/local/lib/so/so-backup`, `/etc/so/backup/`, `/etc/systemd/system/` | The VM's nightly NAS backup (2026-11-29): restic over SFTP to its own repository, as root, at 03:40; `/srv/so/data` whole since 2026-12-09 (store01-03, the development view, store04, control; M9-01), the runner clone's `.git`, `/etc/so` (not the agent token), and since 2026-12-02 the planner's folder (brief, lessons, plans) and the plan inbox `/srv/so/plans` (`_evidence` until 2026-12-01). `restore-test --records` verifies every path in `records.txt` and appends to `/var/lib/so_backup/restore_tests.log` (M12-04). Installed by `install_backup.sh` (no judge stop); a failed night emails |
 | `so_raw.sh` | `/usr/local/lib/so/so-raw`, settings in `/etc/so/smb/` | The raw share (2026-11-30; replaces the nightly quarantine push): nicodesktop's raw zone mounted read-only on demand at `/srv/so/quarantine/store01_rawzone` for the view refresh and holdout evaluation (`set-credentials`, `mount`, `check`, `umount`, `status`); the Windows side is `stock_overflow_infra/vm_share/` |
@@ -77,16 +78,22 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   order in `chrony.conf` and the sync. Timestamps written while the clock was slow (run ids, `started_ts`, mail) are
   labels and stay as written. No result depends on the VM's clock (designs see market timestamps); the checks that do
   read it fail safe: a slow clock makes the host status look ahead of it, so the update guard refuses jobs.
-- **Approving a plan (2026-12-02, roadmap R5 decision 6).** The planner writes `~/planner/plans/P-YYYYMMDD-NN_<idea>.md`
-  (format: `docs/agents/FILE_FORMATS.md`). Nicolas reads it, edits it if needed (with an "Edited by Nicolas:" line),
-  and approves it by copying it into the inbox the coder reads, as nico, **without its section 1** (the grades of
-  earlier runs are for Nicolas only; audit M10-01, 2026-12-08). With the plan's file name in `P` (for example
-  `P=P-20261208-01_X2.md`):
-  `awk '/^## 1\. /{s=1;next} /^## 2\. /{s=0} !s' /home/so_planner/planner/plans/$P > ~/plan_to_approve.md`, then
-  `grep -n -i -E 'grade|passed all checks|failed:|not better than buy-and-hold|gain disappears|inconsistent over time|could be luck|technical problem' ~/plan_to_approve.md`
-  must print nothing (else edit `~/plan_to_approve.md`), then `install -m 640 ~/plan_to_approve.md /srv/so/plans/approved/$P`
-  and `rm ~/plan_to_approve.md`. Only nico writes
-  `/srv/so/plans/approved/` (nico:so_agent 2750, under root-owned `/srv/so/plans`); so_agent only reads it.
+- **Approving a plan (2026-12-02, roadmap R5 decision 6; scripted 2026-12-10, audit M11-06 and M10-01).** The planner
+  writes `/home/so_planner/planner/plans/P-YYYYMMDD-NN_<idea>.md` (format: `docs/agents/FILE_FORMATS.md`). Section 1
+  (grades of earlier runs) is for Nicolas only and never reaches the coder. Run `vm/so_plan.py` as nico from a clean
+  clone at `origin/main`:
+  1. Check: `python3 -I vm/so_plan.py P-YYYYMMDD-NN_<idea>.md` (add `--edited <path>` for an edited copy, which must
+     have the same base name and an `Edited by Nicolas:` header line when its approved text differs from the planner's).
+     It reads the file safely (no symlink, regular file, size limit, strict UTF-8, no control characters), checks the
+     header, sections 1-10, research brief path, idea status, family ledger and `records/designing_models.csv`, strips
+     section 1, scans the approved text (per line and per wrapped paragraph) for grades, grade sentences, run ids and
+     result-like text, and writes the approved text to `~/plan_stage/<name>` with `PLAN_HASH=`.
+  2. Merge and pull the selection pull request first (idea status `selected` for this plan, ledger row present, research
+     brief in the clone), then approve the exact hash read:
+     `python3 -I vm/so_plan.py P-YYYYMMDD-NN_<idea>.md --approve --expect-hash <first 12 characters>` (with `--edited
+     <path>` if used). It re-runs all checks in approve mode, installs the file into `/srv/so/plans/approved/` (mode
+     0640, never overwriting a different file), and appends one row to `/srv/so/plans/approved/APPROVALS.csv`. Only nico
+     writes `/srv/so/plans/approved/` (nico:so_agent 2750, under root-owned `/srv/so/plans`); so_agent only reads it.
 - **Never run code an agent wrote as nico (audit M10-03, 2026-12-08).** nico reads the quarantine and the holdout and
   has sudo. The queue's readiness check already runs as so_runner. To run an agent pull request's tests yourself, run
   them as so_agent in the coder's clone, at the pull request's branch: `sudo -iu so_agent`, then
@@ -99,7 +106,8 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   `python3 -I vm/so_brief.py --apply --expect-hash <first 12 characters>`. A PROBLEM line stops the build (for example
   our run numbers outside a nicolas-only block of `docs/IDEA_LIST.md`); a NOTE line is for reading. Accepted planner
   lessons go into `/home/so_planner/planner/brief/PLANNER_LESSONS.md` by hand (`nano` as nico); the script never
-  rewrites that file.
+  rewrites that file, and since 2026-12-10 (audit M11-05) scans it on both dry run and `--apply` for result-like text,
+  percentages, decimals, counts and metric numbers (reporting the line number and reasons only, never the line's text).
   `--apply` checks, before and after writing, that the brief folder and `research/` carry setgid and everything in them
   has the folder's group (so_planner); it no longer chmods a new folder (a chmod by nico, who is not in so_planner,
   dropped setgid and the planner could not read `research/`, 2026-12-07). A failed check prints the `sudo` repair line.
