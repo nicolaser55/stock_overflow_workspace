@@ -896,6 +896,7 @@ def run_plan_action(name_str_in, approve_bool_in, expect_hash_str_in, edited_str
     row_line_str = ",".join(row_dict[col_str] for col_str in APPROVALS_HEADER_LIST)
     row_state_str = "appended" if install_dict["row_added_bool"] else "already recorded"
     print(f"APPROVALS.csv ({row_state_str}): {row_line_str}")
+    print(f"Plan: {name_str_in} sha256 {install_dict['sha256_str']}")
     return 0
 
 

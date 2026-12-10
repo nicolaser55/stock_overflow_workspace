@@ -24,9 +24,12 @@ that the job's commit is HEAD. With STOP set the job waits in pending/ until you
 """
 
 import argparse
+import csv
+import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +38,11 @@ from pathlib import Path
 DATA_STR = "/srv/so/data"
 RUNNER_WORKSPACE_STR = "/srv/so/runner_workspace"
 PYTHON_STR = "/opt/so/venvs/main/bin/python"
+APPROVED_STR = "/srv/so/plans/approved"
+APPROVALS_FILE_STR = "APPROVALS.csv"
+PLAN_MAX_BYTES = 100000
+PLAN_PREFIX_STR = "plan:"
+PLAN_LINE_PATTERN = re.compile(r"^Plan: (P-\d{8}-\d{2}_[A-Z]\d+\.md) sha256 ([0-9a-f]{64})\Z")
 NICO_ACCOUNT_STR = "nico"
 RUNNER_ACCOUNT_STR = "so_runner"
 RUNNER_HOME_STR = "/home/so_runner"
@@ -88,8 +96,93 @@ def get_commit_problem_str(head_str_in, origin_main_str_in, deployed_str_in):
     return ""
 
 
+# FUNCTION: THE "Plan:" LINE OF A PROTOCOL, PARSED (SAME RULES AS scripts/check_experiment_ready.py)
+def get_plan_line_tuple(protocol_text_in):
+    """
+    Args:
+        protocol_text_in (str): PROTOCOL.md content
+
+    Returns:
+        tuple[str, str, str]: (kind, file, sha256) with kind in {'plan', 'none', 'invalid', 'missing'}
+    """
+    # COLLECT EVERY LINE STARTING WITH "plan:" (ANY CASE)
+    line_list = [raw_str.strip() for raw_str in str(protocol_text_in).splitlines()
+                 if raw_str.strip().lower().startswith(PLAN_PREFIX_STR)]
+    if not line_list:
+        return ("missing", "", "")
+    if len(line_list) > 1:
+        return ("invalid", "", "")
+    line_str = line_list[0]
+    if line_str == "Plan: none":
+        return ("none", "", "")
+    match = PLAN_LINE_PATTERN.match(line_str)
+    if match is None:
+        return ("invalid", "", "")
+    return ("plan", match.group(1), match.group(2))
+
+
+# FUNCTION: READ AN APPROVED PLAN FILE AND VERIFY ITS SHA-256 AND APPROVALS.csv ROW (M11-01)
+def get_plan_bytes(file_in, sha256_in, approved_str_in):
+    """
+    Args:
+        file_in (str): Bare plan file name
+        sha256_in (str): Expected 64-char lower-case SHA-256 hex
+        approved_str_in (str): Approved plans folder
+
+    Returns:
+        bytes: The approved plan bytes (raises QueueStop on symlink, non-regular file, size, hash or APPROVALS.csv)
+    """
+    # OPEN WITHOUT FOLLOWING SYMLINKS; CHECK REGULAR FILE AND SIZE LIMIT
+    plan_path_str = os.path.join(approved_str_in, file_in)
+    if os.path.islink(plan_path_str):
+        raise QueueStop(f"refusing symlink plan file: {plan_path_str}")
+    flag_int = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd_int = os.open(plan_path_str, flag_int)
+    except OSError as exc:
+        raise QueueStop(f"cannot open approved plan {plan_path_str}: {exc}") from exc
+    try:
+        stat_obj = os.fstat(fd_int)
+        if not stat.S_ISREG(stat_obj.st_mode):
+            raise QueueStop(f"approved plan is not a regular file: {plan_path_str}")
+        if stat_obj.st_size > PLAN_MAX_BYTES:
+            raise QueueStop(f"approved plan exceeds {PLAN_MAX_BYTES} bytes: {plan_path_str}")
+        chunk_list = []
+        total_int = 0
+        while True:
+            chunk_bytes = os.read(fd_int, 16384)
+            if not chunk_bytes:
+                break
+            total_int += len(chunk_bytes)
+            if total_int > PLAN_MAX_BYTES:
+                raise QueueStop(f"approved plan exceeds {PLAN_MAX_BYTES} bytes: {plan_path_str}")
+            chunk_list.append(chunk_bytes)
+        plan_bytes = b"".join(chunk_list)
+    finally:
+        os.close(fd_int)
+    # COMPARE SHA-256 AND CHECK APPROVALS.csv
+    actual_sha_str = hashlib.sha256(plan_bytes).hexdigest()
+    if actual_sha_str != sha256_in:
+        raise QueueStop(f"approved plan {file_in} sha256 {actual_sha_str[:12]} != protocol {sha256_in[:12]}")
+    approvals_path_str = os.path.join(approved_str_in, APPROVALS_FILE_STR)
+    if os.path.islink(approvals_path_str) or not os.path.isfile(approvals_path_str):
+        raise QueueStop(f"missing or invalid {approvals_path_str}")
+    found_bool = False
+    try:
+        with open(approvals_path_str, "r", encoding="utf-8", newline="") as csv_file:
+            for row_dict in csv.DictReader(csv_file):
+                if row_dict.get("file") == file_in and row_dict.get("sha256") == sha256_in:
+                    found_bool = True
+                    break
+    except OSError as exc:
+        raise QueueStop(f"cannot read {approvals_path_str}: {exc}") from exc
+    if not found_bool:
+        raise QueueStop(f"no row in {approvals_path_str} for {file_in} sha256 {sha256_in[:12]}")
+    return plan_bytes
+
+
 # FUNCTION: THE READINESS CHECK'S COMMAND: AS so_runner, IN A CLEAN ENVIRONMENT (AUDIT M10-03)
-def get_readiness_command_list(python_str_in, folder_str_in, data_str_in):
+def get_readiness_command_list(python_str_in, folder_str_in, data_str_in, plan_stdin_bool_in=False):
     """
     The command runs in the runner clone (cwd RUNNER_WORKSPACE_STR). sudo starts it as so_runner, which the OS keeps
     out of the quarantine, the holdout and sudo; env -i drops nico's environment, so only the variables named here
@@ -99,14 +192,18 @@ def get_readiness_command_list(python_str_in, folder_str_in, data_str_in):
         python_str_in (str): The runner's Python
         folder_str_in (str): experiments/<experiment>
         data_str_in (str): The data root
+        plan_stdin_bool_in (bool): Append --plan-stdin when the approved plan is passed on standard input
 
     Returns:
         list[str]: The command
     """
     # sudo, THEN env -i WITH THE FEW VARIABLES THE CHECK NEEDS
-    return ["sudo", "-u", RUNNER_ACCOUNT_STR, "--", "/usr/bin/env", "-i", f"HOME={RUNNER_HOME_STR}", "PATH=/usr/bin:/bin",
-            "LANG=C.UTF-8", f"SO_DATA_PATH={data_str_in}", "PYTHONDONTWRITEBYTECODE=1",
-            python_str_in, "-I", "scripts/check_experiment_ready.py", folder_str_in, "--require-trial-log"]
+    command_list = ["sudo", "-u", RUNNER_ACCOUNT_STR, "--", "/usr/bin/env", "-i", f"HOME={RUNNER_HOME_STR}", "PATH=/usr/bin:/bin",
+                    "LANG=C.UTF-8", f"SO_DATA_PATH={data_str_in}", "PYTHONDONTWRITEBYTECODE=1",
+                    python_str_in, "-I", "scripts/check_experiment_ready.py", folder_str_in, "--require-trial-log"]
+    if plan_stdin_bool_in:
+        command_list.append("--plan-stdin")
+    return command_list
 
 
 # FUNCTION: RUN A COMMAND IN THE CLONE
@@ -147,7 +244,8 @@ def get_line_str(command_list_in, cwd_str_in):
 
 
 # FUNCTION: QUEUE ONE JOB
-def queue(experiment_str_in, note_str_in, workspace_str_in, data_str_in, python_str_in, input_func_in=input):
+def queue(experiment_str_in, note_str_in, workspace_str_in, data_str_in, python_str_in, input_func_in=input,
+          approved_str_in=APPROVED_STR):
     """
     Args:
         experiment_str_in (str): expNN_name
@@ -156,6 +254,7 @@ def queue(experiment_str_in, note_str_in, workspace_str_in, data_str_in, python_
         data_str_in (str): The data root
         python_str_in (str): The runner's Python
         input_func_in (callable): Reads the typed confirmation
+        approved_str_in (str): Approved plans folder (default APPROVED_STR)
 
     Returns:
         dict: The job record run_queue.py add printed (raises QueueStop on any problem)
@@ -202,12 +301,26 @@ def queue(experiment_str_in, note_str_in, workspace_str_in, data_str_in, python_
     folder_str = f"experiments/{experiment_str_in}"
     if not os.path.isfile(os.path.join(workspace_str_in, folder_str, "design.py")):
         raise QueueStop(f"{folder_str}/design.py does not exist at {head_str[:8]}")
+    # 3b. THE APPROVED PLAN (M11-01): VERIFIED AS nico, PASSED TO so_runner ON STDIN
+    protocol_path_str = os.path.join(workspace_str_in, folder_str, "PROTOCOL.md")
+    protocol_text_str = Path(protocol_path_str).read_text(encoding="utf-8") if os.path.isfile(protocol_path_str) else ""
+    plan_kind_str, plan_file_str, plan_sha_str = get_plan_line_tuple(protocol_text_str)
+    plan_bytes = None
+    if plan_kind_str == "invalid":
+        raise QueueStop(f"invalid Plan: line in {folder_str}/PROTOCOL.md")
+    if plan_kind_str == "plan":
+        plan_bytes = get_plan_bytes(plan_file_str, plan_sha_str, approved_str_in)
+        print(f"plan             {plan_file_str} sha256 {plan_sha_str[:12]}")
     # 4. THE READINESS CHECK WITH THE TRIAL LOG, AS so_runner IN THE RUNNER CLONE (AUDIT M10-03)
     environment_dict = dict(os.environ, SO_DATA_PATH=data_str_in)
     print(f"\nreadiness check as {RUNNER_ACCOUNT_STR} in {RUNNER_WORKSPACE_STR} "
           f"(scripts/check_experiment_ready.py --require-trial-log; sudo may ask for your password):", flush=True)
-    ready_int = subprocess.run(get_readiness_command_list(python_str_in, folder_str, data_str_in),
-                               cwd=RUNNER_WORKSPACE_STR).returncode
+    ready_cmd_list = get_readiness_command_list(python_str_in, folder_str, data_str_in,
+                                                plan_stdin_bool_in=(plan_bytes is not None))
+    ready_kwargs_dict = {"cwd": RUNNER_WORKSPACE_STR}
+    if plan_bytes is not None:
+        ready_kwargs_dict["input"] = plan_bytes
+    ready_int = subprocess.run(ready_cmd_list, **ready_kwargs_dict).returncode
     if ready_int != 0:
         raise QueueStop(f"the readiness check failed (exit {ready_int}). Nothing queued")
     # 5. THE DELIBERATE ACT: N IS SPENT WHEN THE JOB RUNS
@@ -216,6 +329,8 @@ def queue(experiment_str_in, note_str_in, workspace_str_in, data_str_in, python_
     print(f"  note: {note_str_in}")
     if stop_bool:
         print("  STOP is set: the job waits in pending/ until you remove it")
+    if plan_kind_str == "none":
+        print("  HAND: no approved plan (hand-designed)")
     typed_str = input_func_in("HAND lines checked? Type the experiment name to queue it (anything else cancels): ")
     if typed_str.strip() != experiment_str_in:
         raise QueueStop("CANCELLED: nothing queued")

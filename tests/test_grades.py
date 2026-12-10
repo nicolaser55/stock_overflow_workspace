@@ -635,7 +635,7 @@ def test_lower_tier_blinding():
         out_dict = get_graded_run_func(path_dict, verdict_dict)(job_dict_in, run_id_str_in, log_path_str_in)
         run_folder = Path(path_dict["runs"]) / run_id_str_in
         report_payload_dict = {"return_dict": {"strategy_total_return": 1.25, "buy_hold_total_return": 1.10},
-                               "multiple_testing_dict": {"design_count": 274}, "judge_hash_str": FAKE_JUDGE_STR}
+                               "multiple_testing_dict": {"design_count": 1}, "judge_hash_str": FAKE_JUDGE_STR}
         if job_dict_in["note"] == "with_lt":
             report_payload_dict["lower_tier_dict"] = {"verdict_str": "reached, (c) to confirm", "reached_bool": True}
         (run_folder / "report.json").write_text(json.dumps(report_payload_dict), encoding="utf-8")

@@ -30,6 +30,11 @@ Purpose: research
 
 (Copied from the plan: `research` or `pipeline learning`, `docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 7.)
 
+Plan: P-YYYYMMDD-NN_<idea id>.md sha256 <64 hex>
+
+(Required from 2026-12-10; hash from `sha256sum /srv/so/plans/approved/<file>` or from `vm/so_plan.py --approve`; use
+`none` for a hand-designed experiment.)
+
 This folder is the runner template (`docs/RUNNER_DESIGN.md`). A new experiment copies it and fills the sections
 below. `design.py` declares the candidates, the sources, the engine and `decide(view)`. Replay, selection, baselines
 and the report live in `so.runner`. Development is `scripts/run_development.py <this folder>`. Holdout evaluation is

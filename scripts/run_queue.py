@@ -1,4 +1,5 @@
 import argparse
+import csv
 import datetime
 import fcntl
 import json
@@ -120,6 +121,13 @@ HOST_STATUS_HOST_STR (compared without case: the writer sends the Windows comput
 listed by the host, received more than HOST_STATUS_MAX_AGE_SECONDS (15 minutes) ago or more than
 HOST_STATUS_MAX_FUTURE_SECONDS (1 minute) in the future. Otherwise its two restart flags and three pause strings go
 through the same rules as on Windows (HostStatusReader). On any other platform the guard is not safe.
+
+Design-count guard (M6-02): the count of designs tried (N) only grows. Before a job starts and after a job finishes
+(before its own run-index row is appended), the runner compares the trial log's design count (and the finished report's
+design count) against the largest design_count recorded in run_index.csv; if N fell, the run index is missing while
+designs exist, or the check fails, no job starts (watch emails once per reason) and a finished run is filed as failed.
+This catches accidents and bad restores, not code that rewrites both the trial log and the run index; a crashed run's
+designs are guarded only once a later run finishes.
 """
 
 # THE NUMBER OF RECENT RESULTS IN state.json AND OF LOG LINES KEPT FOR A FAILED JOB
@@ -2116,6 +2124,74 @@ def upgrade_run_index_file(path_dict_in):
     return True
 
 
+# FUNCTION: THE LARGEST RECORDED design_count IN run_index.csv (None WHEN ABSENT OR EMPTY)
+def get_recorded_design_count_max_int(path_dict_in):
+    """
+    Args:
+        path_dict_in (dict): Queue paths
+
+    Returns:
+        int | None: Largest positive whole design_count in run_index.csv, or None when missing/empty
+    """
+    # MISSING OR EMPTY RUN INDEX HAS NO RECORDED MAXIMUM
+    index_str = path_dict_in["run_index"]
+    if not os.path.isfile(index_str):
+        return None
+    max_int = None
+    with open(index_str, "r", encoding="utf-8", newline="") as index_file:
+        reader = csv.DictReader(index_file)
+        if not reader.fieldnames or "design_count" not in reader.fieldnames:
+            return None
+        for row_dict in reader:
+            raw_str = (row_dict.get("design_count") or "").strip()
+            if not raw_str:
+                continue
+            if not re.fullmatch(r"\d+(\.0+)?", raw_str):
+                raise ValueError(f"bad design_count in run_index.csv: {raw_str!r}")
+            value_int = int(raw_str.split(".", 1)[0])
+            if value_int <= 0:
+                raise ValueError(f"bad design_count in run_index.csv: {raw_str!r}")
+            if max_int is None or value_int > max_int:
+                max_int = value_int
+    return max_int
+
+
+# FUNCTION: WHAT IS WRONG WITH THE COUNT OF DESIGNS TRIED ("" WHEN ALL IS WELL)
+def get_count_problem_str(path_dict_in, report_count_in=None):
+    """
+    Args:
+        path_dict_in (dict): Queue paths
+        report_count_in (int | str | None): design_count from report.json (None when checking before a job)
+
+    Returns:
+        str: A reason when N fell or cannot be checked, else ""
+    """
+    # FAIL CLOSED: ANY ERROR READING THE INDEX OR THE TRIAL LOG STOPS THE QUEUE
+    try:
+        from so.core.multiple_testing import get_tried_design_count_dict
+        trial_log_str = os.path.join(os.path.dirname(path_dict_in["run_index"]), "trial_log.csv")
+        count_dict = get_tried_design_count_dict(trial_log_str)
+        current_count_int = int(count_dict["current_count"])
+        total_count_int = int(count_dict["total_count"])
+        if not os.path.isfile(path_dict_in["run_index"]):
+            if current_count_int > 0:
+                return f"the run index is missing while the trial log holds {current_count_int} designs"
+            return ""
+        recorded_max_int = get_recorded_design_count_max_int(path_dict_in)
+        if recorded_max_int is None:
+            return ""
+        if total_count_int < recorded_max_int:
+            return f"the count of designs tried fell from {recorded_max_int} to {total_count_int}"
+        if report_count_in is not None and report_count_in != "":
+            report_count_int = (report_count_in if isinstance(report_count_in, int)
+                                else int(float(str(report_count_in).strip())))
+            if report_count_int < recorded_max_int:
+                return f"the count of designs tried fell from {recorded_max_int} to {report_count_int} in the report"
+        return ""
+    except Exception as error:
+        return f"the count of designs tried cannot be checked ({type(error).__name__})"
+
+
 # FUNCTION: WHAT IS WRONG WITH THE JUDGE OF A FINISHED RUN ("" WHEN NOTHING)
 def get_judge_problem_str(process_dict_in, report_judge_hash_str_in):
     """
@@ -2166,20 +2242,28 @@ def file_job_result_dict(path_dict_in, job_dict_in, run_id_str_in, log_path_str_
         row_list = [line_str[len("results_row "):] for line_str in process_dict["log_line_list"] if line_str.startswith("results_row ")]
         ok_bool = process_dict["return_code"] == 0 and manifest_dict is not None
         # THE JUDGE MUST BE THE SAME BEFORE THE RUN, IN THE REPORT AND AFTER THE RUN (ONLY WHEN THE PROCESS MEASURED IT)
-        judge_problem_str = get_judge_problem_str(process_dict, get_report_number_dict(path_dict_in, run_id_str_in)["judge_hash"]
-                                                  if ok_bool else "")
+        report_number_dict = get_report_number_dict(path_dict_in, run_id_str_in) if ok_bool else {"judge_hash": "", "design_count": ""}
+        judge_problem_str = get_judge_problem_str(process_dict, report_number_dict["judge_hash"])
         if judge_problem_str:
             ok_bool = False
             process_dict = {**process_dict, "log_line_list": list(process_dict["log_line_list"]) + [judge_problem_str]}
             with open(log_path_str_in, "a", encoding="utf-8") as log_file:
                 log_file.write(f"\n{judge_problem_str}\n")
+        # THE COUNT OF DESIGNS TRIED ONLY GROWS (M6-02; COMPARED WITH EARLIER JOBS BEFORE THIS ROW IS APPENDED)
+        count_problem_str = get_count_problem_str(path_dict_in, report_number_dict["design_count"]) if ok_bool else ""
+        if count_problem_str:
+            ok_bool = False
+            process_dict = {**process_dict, "log_line_list": list(process_dict["log_line_list"]) + [count_problem_str]}
+            with open(log_path_str_in, "a", encoding="utf-8") as log_file:
+                log_file.write(f"\n{count_problem_str}\n")
         status_str = "done" if ok_bool else ("timeout" if process_dict.get("timed_out_bool") else "failed")
         result_dict = {**job_dict_in, "run_id": run_id_str_in, "finished_ts": datetime.datetime.now().isoformat(timespec="seconds"),
                        "status": status_str, "return_code": process_dict["return_code"], "log": log_path_str_in,
                        "results_row": row_list[-1] if row_list else None, "verdict": (manifest_dict or {}).get("verdict"),
                        "run_commit": process_dict.get("run_commit") or job_dict_in.get("run_commit"), "email": None,
                        "judge_hash_before": process_dict.get("judge_hash_before"),
-                       "judge_hash_after": process_dict.get("judge_hash_after"), "judge_problem": judge_problem_str or None}
+                       "judge_hash_after": process_dict.get("judge_hash_after"), "judge_problem": judge_problem_str or None,
+                       "count_problem": count_problem_str or None}
         send_func = send_func_in or send_email_dict
         if not ok_bool:
             result_dict["log_tail"] = process_dict["log_line_list"][-FAILED_TAIL_LINE_COUNT_INT:]
@@ -2204,7 +2288,7 @@ def file_job_result_dict(path_dict_in, job_dict_in, run_id_str_in, log_path_str_
                        "run_commit": process_dict.get("run_commit") or job_dict_in.get("run_commit"), "email": None,
                        "judge_hash_before": process_dict.get("judge_hash_before"),
                        "judge_hash_after": process_dict.get("judge_hash_after"), "judge_problem": None,
-                       "reason": reason_str, "log_tail": [reason_str]}
+                       "count_problem": None, "reason": reason_str, "log_tail": [reason_str]}
         os.makedirs(path_dict_in["failed"], exist_ok=True)
         filed_path_str = os.path.join(path_dict_in["failed"], f"{job_dict_in['job_id']}.json")
         try:
@@ -2279,6 +2363,9 @@ def write_agent_view_dict(path_dict_in, result_dict_in, process_dict_in):
     elif result_dict_in.get("judge_problem"):
         status_path_str = write_status_dict(path_dict_in, result_dict_in, status_str,
                                             reason_str_in="the judge changed during the run; the run was not scored")
+    elif result_dict_in.get("count_problem"):
+        status_path_str = write_status_dict(path_dict_in, result_dict_in, status_str,
+                                            reason_str_in="the run was not accepted; Nicolas has the reason")
     elif process_dict_in.get("gave_up_bool"):
         status_path_str = write_status_dict(path_dict_in, result_dict_in, status_str,
                                             reason_str_in="the runner was interrupted too often while this job ran")
@@ -2354,10 +2441,10 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
         # INDEX ROWS A FAILED APPEND LEFT OUT (B9 PART 2a): A WARNING AGAIN IF THE INDEX STILL CANNOT BE WRITTEN
         for job_id_str in append_missing_run_index_row_list(path_dict_in):
             print(f"run-index row appended late for {job_id_str}", flush=True)
-        # THE KILL SWITCH AND THE WINDOWS UPDATE GUARD ARE CHECKED BEFORE EVERY JOB; A RECOVERED JOB STAYS IN running/
-        # UNTIL BOTH ALLOW IT
+        # THE KILL SWITCH, THE WINDOWS UPDATE GUARD AND THE DESIGN-COUNT GUARD ARE CHECKED BEFORE EVERY JOB; A
+        # RECOVERED JOB STAYS IN running/ UNTIL ALL THREE ALLOW IT
         guard_dict = get_checked_update_guard_dict()
-        if not get_stop_flag_bool(path_dict_in) and guard_dict["safe_bool"]:
+        if not get_stop_flag_bool(path_dict_in) and guard_dict["safe_bool"] and not get_count_problem_str(path_dict_in):
             for job_dict in recover_running_job_list(path_dict_in, send_func_in=send_func_in):
                 run_one_func(job_dict)
         # NEW COMMITS FIRST, SO A PENDING JOB THAT NAMES A JUST-PUSHED COMMIT IS NOT REJECTED AS MISSING
@@ -2369,6 +2456,10 @@ def run_queue_list(path_dict_in, run_func_in=None, send_func_in=None, pid_alive_
             guard_dict = get_checked_update_guard_dict()
             if not guard_dict["safe_bool"]:
                 print(f"Windows Update guard: {guard_dict['reason_str']}; no further job is started", flush=True)
+                break
+            count_problem_str = get_count_problem_str(path_dict_in)
+            if count_problem_str:
+                print(f"design count: {count_problem_str}; no further job is started", flush=True)
                 break
             # THE JUDGE OF THE NEXT JOB: THE DEPLOYED COMMIT NOW (A DEPLOY BETWEEN JOBS APPLIES TO THE NEXT ONE)
             try:
@@ -2409,6 +2500,7 @@ def watch_queue(path_dict_in, interval_seconds_in=DEFAULT_WATCH_INTERVAL_SECONDS
     # A JOB THAT FAILS DOES NOT STOP THE WATCH
     job_count_int, loop_count_int = 0, 0
     guard_reason_sent_str = None
+    count_reason_sent_str = None
     while max_loop_count_in is None or loop_count_int < int(max_loop_count_in):
         # ONE FAILED LOOP (A LOCKED FILE, A GIT ERROR) IS LOGGED AND THE WATCH GOES ON; A SECOND RUNNER STILL EXITS
         try:
@@ -2431,8 +2523,22 @@ def watch_queue(path_dict_in, interval_seconds_in=DEFAULT_WATCH_INTERVAL_SECONDS
                 write_state_dict(path_dict_in, None)
             elif has_work_bool and not get_stop_flag_bool(path_dict_in):
                 guard_reason_sent_str = None
-                job_count_int += len(run_queue_list(path_dict_in, run_func_in, send_func_in, judge_func_in=judge_func_in,
-                                                    git_func_in=git_func_in, prepare_func_in=prepare_func_in))
+                count_problem_str = get_count_problem_str(path_dict_in)
+                if count_problem_str:
+                    if count_problem_str != count_reason_sent_str:
+                        print(f"design count: {count_problem_str}; jobs wait", flush=True)
+                        stamp_str = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+                        (guard_send_func_in or send_email_dict)(
+                            path_dict_in, f"design_count_{stamp_str}", "Stock Overflow: jobs wait (the count of designs tried fell)",
+                            f"The runner on {socket.gethostname()} starts no job: {count_problem_str}.\n"
+                            "Set STOP now. Never edit trial_log.csv or run_index.csv by hand; bring this to a chat.\n")
+                        count_reason_sent_str = count_problem_str
+                    make_runner_folder_list(path_dict_in)
+                    write_state_dict(path_dict_in, None)
+                else:
+                    count_reason_sent_str = None
+                    job_count_int += len(run_queue_list(path_dict_in, run_func_in, send_func_in, judge_func_in=judge_func_in,
+                                                        git_func_in=git_func_in, prepare_func_in=prepare_func_in))
             elif not get_stop_flag_bool(path_dict_in):
                 make_runner_folder_list(path_dict_in)
                 write_state_dict(path_dict_in, None)
