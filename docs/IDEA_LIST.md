@@ -18,7 +18,7 @@ not what we observed. Where a source was not checked, the entry says so.*
   (with its experiment and result; from the agent era, 2026-12-06, experiment and version only, no grade) or "dropped"
   in the records pull request after the run. Earlier rule: in the pull request that brings the experiment's tests,
   together with the ledger row in section 4 of the plan.
-- **Suggested order** among eligible ideas: I1 (used, exp14) → C2 (used, exp15) → R1 → I2 → M2 → X1 (used, exp16)
+- **Suggested order** among eligible ideas: I1 (used, exp14) → C2 (used, exp15) → R1 (used, exp17) → I2 → M2 → X1 (used, exp16)
   → C3 → R2 → M1 → I3; C1 and V1 deferred (2026-11-17, 2026-11-18). A literature screen of every remaining idea
   (2026-11-18) found none that clearly passes the two criteria below: the published edges are mostly in being invested
   at good times, which buy-and-hold already captures, not in being out at bad times. Re-checked when the next idea is picked.
@@ -279,7 +279,7 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 #### Short-term reversal (R)
 
 **R1. Short-term overbought step-aside** · key `R:index_reversal` · **Promise: low-medium**
-- *Status (2026-12-10):* **selected: exp17_index_reversal v1.0 (plan P-20261210-02, cycle 2 of R6)**
+- *Status:* **used (exp17 v1.0)** (run 2026-12-10; plan P-20261210-02, cycle 2 of R6; agent era: no grade here)
 - *Mechanism:* as index products grew, daily index autocorrelation turned from positive to negative (−0.040 in the last
   five years to 2013; Baltussen, van Bekkum & Da, 2016 working paper as summarized by CXO; published in *JFE* 2019). <!-- nicolas-only -->For SPY 1993-2026, lag-1 autocorrelation is −0.081.<!-- /nicolas-only -->
   A 2026 preprint finds that SPY's daily reversal is about the size of moves, not their direction; a small directional reversal appears at lag 3

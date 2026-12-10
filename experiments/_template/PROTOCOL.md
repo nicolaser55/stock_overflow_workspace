@@ -76,7 +76,7 @@ This template: `Design.decide` in `design.py`. Logistic regression of `y_fwd_pos
 ## 5. Walk-forward and selection
 Candidate periods are the development validation quarters (`PERIOD_RULE` → `get_development_fold_pdf`), extended through the holdout. The embargo is the label horizon (`so.config.LABEL_HORIZON_SESSIONS`). The fold schedule's `train_years` is 1, so a validation quarter exists; it is not the model's training window. The candidates are the three training windows below. Selection pools the last 4 completed quarters. A tie takes the longer window, then the candidate name. The first period has no completed quarter and takes the first listed candidate (`6M`).
 
-Scored span: from about 2006 Q1 (FOLD_TRAIN_WINDOW_YEARS = 1, the smallest value this design's warm-up allows)
+Scored span: from 2006 Q2 (FOLD_TRAIN_WINDOW_YEARS = 1, the smallest value this design's warm-up allows)
 
 Power: at a true annual edge of 0.5 over random timing, the random-timing condition alone passes with probability about 71% over this span (`docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 10; an estimate)
 
