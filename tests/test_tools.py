@@ -3194,6 +3194,236 @@ def test_declared_change_pr_j2():
     passed("declared change pr-j2-2026-12-09: accepts declared keys/draws; refuses constant exposure, failed_list and baseline pass_bool")
 
 
+# TEST: vm/so_status.py CHECKS, CONFIRMATION, MAIL, HOST STATUS VALIDATION AND TEXT CHECKS
+def test_so_status():
+    """
+    Args:
+        None
+
+    Returns:
+        None
+    """
+    # LOAD vm/so_status.py BY PATH
+    spec = importlib.util.spec_from_file_location("so_vm_so_status", os.path.join(WORKSPACE_PATH_STR, "vm", "so_status.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    now_utc = datetime.datetime(2026, 12, 10, 12, 0, 0, tzinfo=datetime.timezone.utc)
+
+    # HELPER: BUILD AN ALL-OK SYNTHETIC FACT DICT
+    def make_ok_facts_dict():
+        return {
+            "runner_dict": {"enabled_str": "enabled", "active_str": "active"},
+            "runner_restarts_int": 2,
+            "prev_runner_restarts_int": 1,
+            "stop_bool": False,
+            "stop_mtime_utc": None,
+            "state_mtime_utc": "2026-12-10T11:55:00Z",
+            "running_count_int": 0,
+            "pending_count_int": 0,
+            "oldest_pending_mtime_utc": None,
+            "services_dict": {u: "active" for u in mod.REQUIRED_SERVICE_LIST},
+            "mail_queue_arrival_list": [now_utc.timestamp() - 600],
+            "outbox_mtime_list": ["2026-11-01T00:00:00Z"],
+            "backup_timer_enabled_str": "enabled",
+            "backup_last_utc": "2026-12-09T01:00:00Z",  # 35h old
+            "backup_last_exit_int": 0,
+            "restore_newest_utc": "2026-11-01T00:00:00Z",
+            "host_status_fact_dict": {
+                "status_str": "ok",
+                "data_dict": {
+                    "received_utc": "2026-12-10T11:50:00Z",
+                    "restart_pending_bool": False,
+                    "pause_dict": {
+                        "PauseUpdatesExpiryTime": "2026-12-20T12:00:00.1234567Z",
+                        "PauseFeatureUpdatesEndTime": "2026-12-25T12:00:00Z",
+                        "PauseQualityUpdatesEndTime": "2026-12-18T12:00:00+00:00",  # 8 days
+                    },
+                    "error_count_int": 0,
+                },
+                "error_str": "",
+            },
+            "clock_sync_str": "yes",
+            "mem_total_kb_int": 16000000,
+            "mem_avail_kb_int": 4000000,
+            "disk_used_pct_dict": {"/": 40.0, "/srv": 55.0},
+        }
+
+    def checks_by_key_dict(fact_dict_in, dt_in=now_utc):
+        return {c["key_str"]: c for c in mod.get_check_list(fact_dict_in, dt_in)}
+
+    # 1. ALL 15 KEYS OK ON CLEAN FACTS
+    all_keys_list = [
+        "runner", "runner_restarts", "heartbeat", "waiting", "services", "mail_queue", "outbox",
+        "backup", "restore_test", "host_status", "update_pause", "token", "clock", "memory", "disk",
+    ]
+    ok_map = checks_by_key_dict(make_ok_facts_dict())
+    assert list(ok_map.keys()) == all_keys_list, list(ok_map.keys())
+    for k in all_keys_list:
+        assert ok_map[k]["level_str"] == "ok", (k, ok_map[k])
+
+    # 2. EVERY KEY ALERTS ON BAD FACTS
+    # runner
+    f = make_ok_facts_dict()
+    f["runner_dict"] = {"enabled_str": "enabled", "active_str": "failed"}
+    assert checks_by_key_dict(f)["runner"]["level_str"] == "alert"
+    # runner_restarts (delta >= 3 alerts; lower value ok)
+    f = make_ok_facts_dict()
+    f["runner_restarts_int"] = 5
+    f["prev_runner_restarts_int"] = 2
+    assert checks_by_key_dict(f)["runner_restarts"]["level_str"] == "alert"
+    f["runner_restarts_int"] = 0
+    f["prev_runner_restarts_int"] = 5
+    assert checks_by_key_dict(f)["runner_restarts"]["level_str"] == "ok"
+    # heartbeat (old alerts; old with STOP & nothing running ok; old with STOP & 1 running alerts)
+    f = make_ok_facts_dict()
+    f["state_mtime_utc"] = "2026-12-10T11:00:00Z"
+    assert checks_by_key_dict(f)["heartbeat"]["level_str"] == "alert"
+    f["stop_bool"] = True
+    f["running_count_int"] = 0
+    assert checks_by_key_dict(f)["heartbeat"]["level_str"] == "ok"
+    f["running_count_int"] = 1
+    assert checks_by_key_dict(f)["heartbeat"]["level_str"] == "alert"
+    # waiting
+    f = make_ok_facts_dict()
+    f["stop_bool"] = True
+    f["stop_mtime_utc"] = "2026-12-10T09:00:00Z"
+    f["pending_count_int"] = 1
+    f["oldest_pending_mtime_utc"] = "2026-12-10T09:00:00Z"
+    assert checks_by_key_dict(f)["waiting"]["level_str"] == "alert"
+    # services
+    f = make_ok_facts_dict()
+    f["services_dict"]["postfix"] = "inactive"
+    assert checks_by_key_dict(f)["services"]["level_str"] == "alert"
+    # mail_queue
+    f = make_ok_facts_dict()
+    f["mail_queue_arrival_list"] = [now_utc.timestamp() - 4000]
+    assert checks_by_key_dict(f)["mail_queue"]["level_str"] == "alert"
+    # outbox
+    f = make_ok_facts_dict()
+    f["outbox_mtime_list"] = ["2026-12-09T12:00:00Z"]
+    assert checks_by_key_dict(f)["outbox"]["level_str"] == "alert"
+    # backup: 35h ok (already checked), 37h alerts, exit 1 alerts
+    f = make_ok_facts_dict()
+    f["backup_last_utc"] = "2026-12-08T23:00:00Z"  # 37h old
+    assert checks_by_key_dict(f)["backup"]["level_str"] == "alert"
+    f = make_ok_facts_dict()
+    f["backup_last_exit_int"] = 1
+    assert checks_by_key_dict(f)["backup"]["level_str"] == "alert"
+    # restore_test
+    f = make_ok_facts_dict()
+    f["restore_newest_utc"] = "2026-08-01T00:00:00Z"
+    assert checks_by_key_dict(f)["restore_test"]["level_str"] == "alert"
+    # host_status
+    f = make_ok_facts_dict()
+    f["host_status_fact_dict"]["data_dict"]["received_utc"] = "2026-12-10T10:30:00Z"
+    assert checks_by_key_dict(f)["host_status"]["level_str"] == "alert"
+    # update_pause: 8d ok (checked), 6d alerts, earliest end decides, 7 fractional digits parses
+    assert mod.get_parsed_pause_dt("2026-12-20T12:00:00.1234567Z") is not None
+    f = make_ok_facts_dict()
+    f["host_status_fact_dict"]["data_dict"]["pause_dict"]["PauseQualityUpdatesEndTime"] = "2026-12-16T12:00:00.1234567Z"  # 6d
+    assert checks_by_key_dict(f)["update_pause"]["level_str"] == "alert"
+    # token
+    near_expiry_utc = datetime.datetime(2027, 2, 10, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    assert checks_by_key_dict(make_ok_facts_dict(), near_expiry_utc)["token"]["level_str"] == "alert"
+    # clock
+    f = make_ok_facts_dict()
+    f["clock_sync_str"] = "no"
+    assert checks_by_key_dict(f)["clock"]["level_str"] == "alert"
+    # memory
+    f = make_ok_facts_dict()
+    f["mem_avail_kb_int"] = 500000  # 3.1%
+    assert checks_by_key_dict(f)["memory"]["level_str"] == "alert"
+    # disk
+    f = make_ok_facts_dict()
+    f["disk_used_pct_dict"]["/srv"] = 92.5
+    assert checks_by_key_dict(f)["disk"]["level_str"] == "alert"
+
+    # 3. COLLECTOR ERROR GIVES unknown
+    err_facts_dict = {
+        "runner_error_str": "timeout",
+        "runner_restarts_error_str": "timeout",
+        "state_error_str": "PermissionError",
+        "pending_error_str": "PermissionError",
+        "services_error_str": "timeout",
+        "mail_queue_error_str": "timeout",
+        "outbox_error_str": "PermissionError",
+        "backup_error_str": "timeout",
+        "restore_error_str": "PermissionError",
+        "host_status_fact_dict": {"status_str": "error", "data_dict": None, "error_str": "bad JSON"},
+        "clock_error_str": "timeout",
+        "memory_error_str": "OSError",
+        "disk_error_str": "OSError",
+    }
+    unk_map = checks_by_key_dict(err_facts_dict)
+    for k in all_keys_list:
+        if k == "token":
+            continue
+        assert unk_map[k]["level_str"] == "unknown", (k, unk_map[k])
+
+    # 4. CONFIRMING: FIRST SIGHT NO, 15 MIN LATER YES, 3 HOURS LATER NO
+    confirm_checks_list = [mod.make_check_dict("clock", "alert", "NTPSynchronized=no", True)]
+    t0 = now_utc
+    r1 = mod.get_confirmed_state_dict(confirm_checks_list, {}, t0)
+    assert "clock" not in r1["confirmed_dict"] and "clock" in r1["unconfirmed_dict"]
+    state1_dict = {"run_utc": mod.get_utc_iso_str(t0), "confirmed_dict": r1["confirmed_dict"], "unconfirmed_dict": r1["unconfirmed_dict"]}
+    t15 = t0 + datetime.timedelta(minutes=15)
+    r2 = mod.get_confirmed_state_dict(confirm_checks_list, state1_dict, t15)
+    assert "clock" in r2["confirmed_dict"] and "clock" not in r2["unconfirmed_dict"]
+    t3h = t0 + datetime.timedelta(hours=3)
+    r3 = mod.get_confirmed_state_dict(confirm_checks_list, state1_dict, t3h)
+    assert "clock" not in r3["confirmed_dict"] and "clock" in r3["unconfirmed_dict"]
+
+    # 5. MAIL DECISIONS
+    m_empty = mod.get_mail_decision_dict({}, {}, t0)
+    assert not m_empty["send_bool"]
+    m_new = mod.get_mail_decision_dict({}, {"disk": "over 90%"}, t0)
+    assert m_new["send_bool"] and "ALERT (1)" in m_new["subject_str"]
+    sent_state_dict = {"last_mailed_keys_list": ["disk"], "last_mailed_utc": mod.get_utc_iso_str(t0), "mail_owed_bool": False}
+    m_1h = mod.get_mail_decision_dict(sent_state_dict, {"disk": "over 90%"}, t0 + datetime.timedelta(hours=1))
+    assert not m_1h["send_bool"]
+    m_25h = mod.get_mail_decision_dict(sent_state_dict, {"disk": "over 90%"}, t0 + datetime.timedelta(hours=25))
+    assert m_25h["send_bool"] and m_25h["kind_str"] == "reminder"
+    m_clear = mod.get_mail_decision_dict(sent_state_dict, {}, t0 + datetime.timedelta(hours=2))
+    assert m_clear["send_bool"] and "all clear" in m_clear["subject_str"]
+    owed_state_dict = {"last_mailed_keys_list": ["disk"], "last_mailed_utc": mod.get_utc_iso_str(t0), "mail_owed_bool": True}
+    m_owed = mod.get_mail_decision_dict(owed_state_dict, {"disk": "over 90%"}, t0 + datetime.timedelta(minutes=15))
+    assert m_owed["send_bool"]
+
+    # 6. HOST STATUS FILE VALIDATION: SYMLINK, TOO BIG, NOT JSON, WRONG TYPES -> unknown
+    with tempfile.TemporaryDirectory() as tmp_str:
+        # too big
+        big_path_str = os.path.join(tmp_str, "big.json")
+        Path(big_path_str).write_bytes(b" " * (mod.HOST_STATUS_MAX_BYTES_INT + 10))
+        assert mod.get_host_status_fact_dict(big_path_str)["status_str"] == "error"
+        # not JSON
+        bad_json_str = os.path.join(tmp_str, "bad.json")
+        Path(bad_json_str).write_text("{not json", encoding="ascii")
+        assert mod.get_host_status_fact_dict(bad_json_str)["status_str"] == "error"
+        # wrong types
+        wrong_type_str = os.path.join(tmp_str, "wrong.json")
+        Path(wrong_type_str).write_text(json.dumps({"schema": "so-host-status/1", "host": 123}), encoding="ascii")
+        assert mod.get_host_status_fact_dict(wrong_type_str)["status_str"] == "error"
+        # symlink (POSIX only)
+        if os.name == "posix":
+            target_str = os.path.join(tmp_str, "real.json")
+            link_str = os.path.join(tmp_str, "link.json")
+            Path(target_str).write_text("{}", encoding="ascii")
+            os.symlink(target_str, link_str)
+            assert mod.get_host_status_fact_dict(link_str)["status_str"] == "error"
+
+    # 7. TEXT CHECKS
+    watch_svc_str = Path(WORKSPACE_PATH_STR, "vm", "systemd", "so-watch.service").read_text(encoding="utf-8")
+    assert "NoNewPrivileges" not in watch_svc_str
+    setup_sh_str = Path(WORKSPACE_PATH_STR, "vm", "setup_vm.sh").read_text(encoding="utf-8")
+    assert 'if [ "$CI_MODE" -eq 0 ]; then\n    systemctl enable --now so-watch.timer' in setup_sh_str
+    so_status_str = Path(WORKSPACE_PATH_STR, "vm", "so_status.py").read_text(encoding="utf-8")
+    for forbidden_str in ("report.json", "run_index", "trial_log", "shell=True"):
+        assert forbidden_str not in so_status_str, forbidden_str
+
+    passed("vm/so_status.py: all 15 checks, confirmation, mail, host_status validation and text checks")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     test_queue_runs_files_and_emails()
@@ -3231,6 +3461,7 @@ if __name__ == "__main__":
     test_vm_tools()
     test_planner_brief()
     test_plan_approval()
+    test_so_status()
     test_frozen_helpers()
     test_append_results_log_phase_guard()
     test_queue_post_run_error_and_manifest_resume()

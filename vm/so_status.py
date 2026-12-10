@@ -3,7 +3,10 @@ import argparse
 import datetime
 import email.message
 import errno
-import grp
+try:
+    import grp
+except ImportError:
+    grp = None
 import json
 import os
 import re
@@ -984,11 +987,12 @@ def write_watch_file(dir_str_in, name_str_in, content_str_in):
             file_obj.write(content_str_in)
             file_obj.flush()
             os.fsync(file_obj.fileno())
-        try:
-            nico_gid_int = grp.getgrnam("nico").gr_gid
-            os.chown(tmp_path_str, 0, nico_gid_int)
-        except (KeyError, PermissionError):
-            pass
+        if grp is not None:
+            try:
+                nico_gid_int = grp.getgrnam("nico").gr_gid
+                os.chown(tmp_path_str, 0, nico_gid_int)
+            except (KeyError, PermissionError, AttributeError):
+                pass
         os.chmod(tmp_path_str, 0o640)
         os.replace(tmp_path_str, target_path_str)
     except BaseException:
