@@ -1,0 +1,76 @@
+# IMPORT THE SHARED CONFIGURATION
+from so import config
+
+"""
+Experiment Configuration: exp17_index_reversal (PROTOCOL.md of this folder, plan P-20261210-02)
+
+Every constant specific to this experiment. Shared constants are READ from so.config, never copied. The trial-log
+configuration hash covers both files (so.core.trial_log.get_config_hash_str).
+
+Rule: once the first validation run exists, any change to a constant below is a new protocol version, recorded in
+PROTOCOL.md.
+"""
+
+"""
+Experiment
+"""
+
+# DEFINE THE EXPERIMENT NAME (TRIAL LOG AND DATA FOLDER) AND THE PROTOCOL VERSION
+EXPERIMENT_NAME = "exp17_index_reversal"
+PROTOCOL_VERSION = "1.0"
+
+"""
+Candidates (plan section 4): name -> (trigger kind, H sessions out)
+"""
+
+# DEFINE THE THREE CANDIDATES IN THE PLAN'S ORDER
+CANDIDATE_LIST = ["R1_K4_H1", "R1_K4_H3", "R1_RISE4_H1"]
+# DEFINE THE TRIGGER OF EACH CANDIDATE: "streak" (S_t >= STREAK_MIN_INT) OR "rise" (R4_t >= RISE_MIN_FLOAT)
+CANDIDATE_TRIGGER_DICT = {"R1_K4_H1": "streak", "R1_K4_H3": "streak", "R1_RISE4_H1": "rise"}
+# DEFINE H: SESSIONS OUT AFTER A TRIGGER (A TRIGGER AT SESSION s MAKES THE WEIGHT 0 AT SESSIONS s .. s + H - 1)
+CANDIDATE_HOLD_DICT = {"R1_K4_H1": 1, "R1_K4_H3": 3, "R1_RISE4_H1": 1}
+
+"""
+Rule constants (plan section 3)
+"""
+
+# DEFINE THE STREAK LENGTH THAT TRIGGERS
+STREAK_MIN_INT = 4
+# DEFINE THE FOUR-SESSION RISE THAT TRIGGERS, R4 = P / C(t-4) - 1, AND ITS TOLERANCE (A RISE OF EXACTLY 3% TRIGGERS)
+RISE_MIN_FLOAT = 0.03
+RISE_TOLERANCE_FLOAT = 1e-9
+# DEFINE THE NUMBER OF SESSIONS THE RISE LOOKS BACK OVER (C(t-4))
+RISE_LOOKBACK_INT = 4
+# DEFINE THE WARM-UP: WEIGHT 1 UNTIL THIS MANY OFFICIAL CLOSES EXIST BEFORE THE SESSION (C(t-1) .. C(t-4))
+WARMUP_CLOSE_COUNT_INT = 4
+
+# DEFINE THE BARS BETWEEN THE DECISION BAR AND THE LAST BAR OF A SESSION (READ FROM THE SHARED CONFIG; 1 = 15:58 ON A FULL DAY)
+DECISION_BAR_OFFSET_FROM_END = config.DECISION_BAR_OFFSET_FROM_END
+
+"""
+Engine
+"""
+
+# DEFINE THE DEAD BAND (0/1 TARGETS; ANY CHANGE REBALANCES)
+DEAD_BAND = 0.0
+# DEFINE THE STARTING WEIGHT (INVESTED BY DEFAULT)
+INITIAL_WEIGHT = 1.0
+
+"""
+Schedule And Selection (shared conventions)
+"""
+
+# DEFINE THE EMBARGO BETWEEN WINDOWS (SESSIONS; THE LABEL HORIZON, READ FROM THE SHARED CONFIG)
+EMBARGO_TRADING_DAYS = config.LABEL_HORIZON_SESSIONS
+# DEFINE THE FOLD-SCHEDULE TRAINING LENGTH (YEARS): THE SMALLEST VALUE THE WARM-UP ALLOWS (PLAN SECTION 3)
+FOLD_TRAIN_WINDOW_YEARS = 1
+# DEFINE HOW MANY COMPLETED QUARTERS ARE POOLED WHEN A CANDIDATE IS CHOSEN
+SELECTION_POOLED_QUARTER_COUNT = config.CANDIDATE_SELECTION_POOLED_QUARTERS_DEFAULT
+
+"""
+Holdout
+"""
+
+# THE DEVELOPMENT BOUNDARY IS NOT A DATE IN THIS FILE
+# It is the session an embargo before the active holdout start (so.core.holdout.get_development_end_date).
+# Holdout evaluation is run only by Nicolas (PROTOCOL.md, "Holdout evaluation").

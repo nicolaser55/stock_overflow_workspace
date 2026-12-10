@@ -143,6 +143,21 @@ the coder's.
 - Used by: every experiment's `config.py`.
 - Added: before the catalog (catalogued 2026-12-03).
 
+### get_session_price_dict, stateless trigger window (`experiments/exp17_index_reversal/design.py`; kept in the experiment, not shared)
+- Purpose: official closes and decision-bar prices of the last sessions before the decision session, so a rule can judge
+  each earlier session by its own decision-bar price and apply "out for H sessions after a trigger" without state.
+- Contract: `get_session_price_dict(bar_dict, session_idx, first_session_idx)` -> `{"close_arr", "decision_price_arr"}`
+  for sessions first .. session_idx - 1, from `session_start_idx_arr` (last bar of session k = start of k+1 minus 1;
+  decision bar = last bar minus `so.config.DECISION_BAR_OFFSET_FROM_END`, never before the session start), so it works
+  on a view built at one session and on a half day. The decision session's own P is `close_arr[view.decision_bar_idx]`.
+  "Out while t < out_until" equals "a trigger fell in t-H+1 .. t": recompute the trigger of those sessions each call.
+- Use when: a daily 0/1 rule over the last few sessions' prices. Not when: a long look-back (cost grows with the
+  window) or a rule needing a different bar than the decision bar.
+- Protected: no (an experiment file); not an `so/` helper, so not in any helper hash.
+- Tests: `tests/test_experiments.py::test_exp17_decision_bar`, `test_exp17_holding_equals_counter`
+- Used by: exp17
+- Added: 2026-12-10, pull request of branch agent/exp17-index-reversal
+
 ## Runner interfaces a design uses
 
 ### The design module (`docs/RUNNER_DESIGN.md`, "What a new experiment writes"; template `experiments/_template/design.py`)

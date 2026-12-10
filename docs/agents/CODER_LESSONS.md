@@ -37,3 +37,26 @@ Status: started 2026-12-02; first entries 2026-12-06 (from the R5 bake-off revie
   bar before session k+1 starts: `start_arr[1:session_idx + 1] - 1`, which exists in every view
   (`experiments/exp16_near_52w_high/design.py::get_previous_close_arr`).
 - Applies to: daily designs that read old closes from the bars; Revisit when: `so/runner/view.py` changes
+
+### L-20261210-01: a test that builds validation folds needs a holdout window; patch a stand-in, never open one
+- Situation: exp17 test of the first scored quarter called `get_development_fold_pdf`.
+- Evidence: `tests/test_experiments.py` run (`--experiment exp17`): "no holdout window registered" from `so/core/holdout.py`.
+- Cause and fix: the suite's holdout registry is an empty temporary file. The quarter grid is anchored on the window
+  start, so the first quarter depends on it; the test patches `so.core.holdout.get_active_holdout_window_dict` with a
+  stand-in start and checks structure only. The exact first quarter is checked by Nicolas against the registered window.
+  Agents never run `scripts/holdout_window.py`.
+- Applies to: tests that call `get_development_fold_pdf` or `get_development_end_date`; Revisit when: `so/core/holdout.py` changes
+
+### L-20261210-02: the runner records NaN at the last session of a stream; drop it before comparing weights
+- Situation: comparing a design's weight at every session with an independent reference (exp17).
+- Evidence: `tests/test_experiments.py::get_exp17_weight_list` (first run failed on the last element only).
+- Cause and fix: no fill follows the last session, so the recorded target weight there is NaN. Assert it is NaN and
+  compare the other sessions.
+- Applies to: tests built on `run_daily_dict`; Revisit when: `so/runner/loop.py` changes
+
+### L-20261210-03: a text check for forbidden sources also reads docstrings; do not name a source you do not read
+- Situation: exp17's test greps `design.py` and `config.py` for TSSEG, TSDAY and VIX.
+- Evidence: first test run failed on the design's own docstring.
+- Cause and fix: the docstring named the sources it does not read. Refer to the protocol's data-sources section instead.
+- Applies to: experiment folders with a "no source X" test; Revisit when: the test is changed to skip comments
+
