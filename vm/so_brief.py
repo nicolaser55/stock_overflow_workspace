@@ -27,7 +27,9 @@ It reads the grades (visible/grades), and of each graded run only the named true
 version and failed list of manifest.json; no number of a report is ever written. Every generated file then goes through a
 scan for text that looks like a result of our runs (a plus-signed percentage, a percentage next to an experiment name,
 "N =", a count of random draws or designs, a deflated Sharpe probability); any hit stops the build: move that text into a
-nicolas-only block of the idea list. Nicolas reads the staged files and the diff before --apply, and --apply installs only
+nicolas-only block of the idea list. If PLANNER_LESSONS.md exists in the brief folder, it is also scanned for
+result-like text, percentages, decimals, counts and metric numbers (2026-12-10, audit M11-05), reporting line numbers
+and reasons only. Nicolas reads the staged files and the diff before --apply, and --apply installs only
 the build whose hash he read (like --expect-commit of so_deploy.py).
 
 Refuses unless the account is nico, the clone has no change to tracked files, and HEAD = origin/main after a fetch (the
@@ -91,6 +93,14 @@ RESULT_PATTERN_LIST = [
 ]
 EXPERIMENT_PATTERN = re.compile(r"(?<![\w/-])exp\d{2}(?![\d-])")
 PERCENT_PATTERN = re.compile(r"\d\s?%")
+# EXTRA PATTERNS FOR THE HAND-EDITED PLANNER_LESSONS.md (2026-12-10, AUDIT M11-05)
+LESSONS_PATTERN_LIST = [
+    (PERCENT_PATTERN, "a percentage"),
+    (re.compile(r"(?<![\w.])[-+]?\d+\.\d+(?![\w.]*\d)"), "a decimal number"),
+    (re.compile(r"\b\d+ (?:of|out of) \d+\b", re.IGNORECASE), "a count"),
+    (re.compile(r"\b(?:sharpe|drawdown|rank|ranked)\b\D{0,25}(?<![\w-])\d+(?![\w-])", re.IGNORECASE),
+     "a metric with a number"),
+]
 VERSION_PATTERN = re.compile(r"^PROTOCOL_VERSION\s*=\s*[\"']([^\"']+)[\"']", re.MULTILINE)
 # THE VERDICT PARTS (so.runner.verdict: failed_list), IN THE VERDICT'S ORDER, AND HOW EACH IS NAMED
 # THE REASONS OF A RUN WITHOUT A VERDICT (so/runner/grade.py): NO FAILED PARTS TO LIST
@@ -252,6 +262,27 @@ def get_result_problem_list(text_str_in, name_str_in):
                 break
         if reason_list:
             problem_list.append(f"{name_str_in} line {line_int}: {'; '.join(reason_list)}: {line_str.strip()[:100]}")
+    return problem_list
+
+
+# FUNCTION: THE LINES OF PLANNER_LESSONS.md THAT MAY HOLD A RESULT NUMBER (NEVER PRINTS THE LINE TEXT)
+def get_lessons_problem_list(text_str_in):
+    """
+    Args:
+        text_str_in (str): PLANNER_LESSONS.md
+
+    Returns:
+        list[str]: One problem per suspicious line (line number and reasons only, never the line's text)
+    """
+    # EACH LINE IS SCANNED; ONLY THE LINE NUMBER AND THE REASONS ARE KEPT
+    problem_list = []
+    for line_int, line_str in enumerate(text_str_in.splitlines(), start=1):
+        reason_list = []
+        if get_result_problem_list(line_str, LESSONS_FILE_STR):
+            reason_list.append("text that looks like a result of our runs")
+        reason_list += [reason_str for pattern, reason_str in LESSONS_PATTERN_LIST if pattern.search(line_str)]
+        if reason_list:
+            problem_list.append(f"{LESSONS_FILE_STR} line {line_int}: {'; '.join(reason_list)}")
     return problem_list
 
 
@@ -778,6 +809,9 @@ def run_brief(apply_bool_in, expect_hash_str_in, workspace_path_in, data_str_in,
         raise BriefStop("--apply needs --expect-hash with at least the first 12 characters of BRIEF_HASH from a dry run")
     # 2. BUILD AND SCAN
     build_dict = get_build_dict(workspace_path_in, data_str_in, head_str)
+    lessons_path = Path(brief_str_in, LESSONS_FILE_STR)
+    if lessons_path.is_file():
+        build_dict["problem_list"] += get_lessons_problem_list(lessons_path.read_text(encoding="utf-8"))
     print(f"built from {head_str[:12]}: {build_dict['entry_count']} idea entries, {build_dict['run_count']} graded runs, "
           f"{len(build_dict['file_dict'])} files")
     for note_str in build_dict["note_list"]:
@@ -786,7 +820,8 @@ def run_brief(apply_bool_in, expect_hash_str_in, workspace_path_in, data_str_in,
         print("\nPROBLEMS (nothing written or installed):")
         for problem_str in build_dict["problem_list"]:
             print(f"  {problem_str}")
-        raise BriefStop(f"{len(build_dict['problem_list'])} problem(s): fix the idea list (a nicolas-only block) or the inputs")
+        raise BriefStop(f"{len(build_dict['problem_list'])} problem(s): fix the idea list (a nicolas-only block) or "
+                        f"the inputs; a PLANNER_LESSONS.md line is fixed by hand with nano")
     # 3. THE CHANGES AGAINST WHAT IS INSTALLED
     installed_dict = get_installed_dict(brief_str_in)
     diff_str = get_diff_text_str(installed_dict, build_dict["file_dict"])

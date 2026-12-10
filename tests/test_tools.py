@@ -2435,6 +2435,20 @@ def test_planner_brief():
                      "the brief (agent branch `agent/exp15-vrp-exit`) found timing 2.6-7.0% a year below all-equity",
                      "exp14 v1.0, fail; ahead at zero slippage", "out for 1-3 days; Time out: 50-80%."]:
         assert so_brief.get_result_problem_list(good_str, "x") == [], good_str
+    # THE LESSONS SCAN (2026-12-10, AUDIT M11-05): FLAGGED LINES NEVER LEAK INPUT DIGITS; CLEAN LINES PASS
+    for bad_str in ["the drawdown was 12", "it ranked 3", "beat 54 of 100", "a Sharpe ratio of 0.41",
+                    "lost 3%", "exp15 returned +203.68%"]:
+        msg_list = so_brief.get_lessons_problem_list("\n" * 76 + bad_str)
+        assert len(msg_list) == 1 and msg_list[0].startswith("PLANNER_LESSONS.md line 77: "), (bad_str, msg_list)
+        assert not any(char_str.isdigit() for char_str in msg_list[0].split(": ", 1)[1]), (bad_str, msg_list)
+    for good_str in ["exp17_index_reversal v1.0 (run exp17_index_reversal_20261210133102029430)",
+                     "### PL-20261210-01: A design that steps aside briefly",
+                     "failed even with zero slippage", "lag-1 reversal",
+                     "In section 6, say whether", "the deflated Sharpe ratio is below the bar"]:
+        assert so_brief.get_lessons_problem_list(good_str) == [], good_str
+    brief_src_str = Path(WORKSPACE_PATH_STR, "vm", "so_brief.py").read_text(encoding="utf-8")
+    run_brief_body_str = brief_src_str.split("def run_brief(", 1)[1].split('if __name__ == "__main__":', 1)[0]
+    assert "get_lessons_problem_list(" in run_brief_body_str
     # THE REAL IDEA LIST BUILDS CLEAN, AND THE FAMILIES COVER EVERY LEDGER ROW
     real_idea_str = Path(WORKSPACE_PATH_STR, "docs", "IDEA_LIST.md").read_text(encoding="utf-8")
     real_dict = so_brief.get_ideas_dict(real_idea_str)
