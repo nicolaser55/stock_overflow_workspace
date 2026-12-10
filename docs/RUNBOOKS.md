@@ -104,6 +104,10 @@ cd ~/workspace && python3 -I vm/so_deploy.py --expect-commit "$(git rev-parse HE
 rm /srv/so/data/control/STOP
 ```
 
+**"jobs wait (the count of designs tried fell)" by e-mail:** the trial log holds fewer designs than an earlier run
+counted, or the run index cannot be read. Set STOP and bring it to a chat. Never edit the trial log or the run index by
+hand. A job that failed for the same reason says so in its failure e-mail.
+
 ### 2.5 The clock is wrong
 
 **See:** odd times; jobs refused as "host status" ahead or stale. so-vm pauses while nicodesktop sleeps. The clock
@@ -413,3 +417,4 @@ reruns of known designs gave the same numbers.
 | 2026-12-09 | `aa1bd5f5` (#100) | `089b3b90`, 76 | Protect everything the judge reaches | exp04, exp05 equivalent |
 | 2026-12-09 | `af8db904` (#103, #104) | `b9197a9b`, 76 | The lower tier computed; random-timing draws corrected; holdout rules; data checks | exp04, exp05 equivalent, declared change |
 | 2026-12-10 | `a03a9bdb` (#105) | `bd329243`, 77 | The data pipeline as protected code | exp04, exp05 equivalent |
+| 2026-12-10 | `89f1daa8` (#113) | `a7e4df41`, 77 | The count of designs tried may only grow; the plan checked before a first run | exp04, exp05 equivalent |

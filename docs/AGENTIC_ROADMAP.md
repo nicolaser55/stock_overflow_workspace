@@ -641,8 +641,8 @@ blocks the first cycle; no reset before the flip.*
   seven strategic recommendations R-1 to R-7 adopted by Nicolas on 2026-12-08. R-1's rules are in the stage-1 plan
   (section 1.1); the readiness check runs as so_runner (M10-03); plans reach the coder without grades (M10-01).
 - [~] The rest of the audit's work (2026-12-10): done are the non-scoring judge pull requests (PR-J1, with R-2), the
-  scoring one (PR-J2), the data pipeline (R-3), the first half of R-4, and the start page, runbooks and watcher (R-5).
-  Left: the second half of R-4, the specification pages of R-5, R-7's corrections to the README and
+  scoring one (PR-J2), the data pipeline (R-3), R-4, and the start page, runbooks and watcher (R-5).
+  Left: the specification pages of R-5, R-7's corrections to the README and
   `docs/RUNNER_DESIGN.md`, and R-6 with R7.
 
 **Done when** several cycles ran with no integrity problem.
@@ -659,8 +659,8 @@ setup scripts, base Python in Nicolas's profile) are gone with the Windows judge
   network, data root, records or secrets; rows fed point in time by the runner, decisions back. Also closes two
   channels: design code running as so_runner could copy numbers into `visible/` (2026-11-03) and can write
   `store04_experiments/judge/`. One judge change with a full equivalence rerun that includes a minute design.
-- [ ] **The plan bound to what is built** (M11-01): the approved plan's hash in the protocol, checked by the readiness
-  check; with it, N may only grow (M6-02). Second half of R-4.
+- [x] **The plan bound to what is built** (M11-01): the approved plan's hash in the protocol, checked by the readiness
+  check; with it, N may only grow (M6-02). Built 2026-12-10 (PR #113).
 - [ ] **The queued path tested end to end** (M8-02): one slow-set test on synthetic data, from a queued job to the
   ledger row, in a real child process.
 - [ ] **An alert when so-vm itself is off.** The watcher runs on so-vm and cannot report that. It needs a second

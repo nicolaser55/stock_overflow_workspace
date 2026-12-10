@@ -54,8 +54,8 @@ after the next merge.*
 | Phase | stage 1, supervised; agents phase since 2026-12-06 |
 | Cycles closed | 2 (exp16, exp17) |
 | Next review point | after exp20 (stage-1 plan, section 1.1 point 7) |
-| Work in hand | the recommendations of audit AUD-20261207: R-1 to R-3 built, R-4 half done, R-5 and R-7 with this page, R-6 before stage 2 |
-| Next | the second half of R-4 (a judge change); then decide on cycle 3 |
+| Work in hand | the recommendations of audit AUD-20261207: R-1 to R-4 built; of R-5 the specification pages are left, of R-7 the README and the queue part of `docs/RUNNER_DESIGN.md`; R-6 before stage 2 |
+| Next | decide on cycle 3 |
 | Before the first data refresh | find why one `TSSEG` day differs when rebuilt; run the mounted refresh once |
 | Open decisions | cycle 3; where the off-site copy of the records goes; what STOP means in stage 2 |
 
