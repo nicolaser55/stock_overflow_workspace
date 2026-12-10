@@ -20,7 +20,7 @@ This folder is a runner design (`docs/RUNNER_DESIGN.md`). Replay, selection, bas
 `so.runner`. Development is `scripts/run_development.py <this folder>`. Holdout evaluation is
 `scripts/holdout_evaluate.py` (Nicolas only). Detail and citations: `RESEARCH_BRIEF.md` (copied unchanged from
 `docs/research_briefs/C6_RESEARCH_BRIEF.md`). The rules below are those of plan P-20261210-03; where this file adds a
-reading of the plan it says so. DRAFT: this protocol is a draft until the `preregister` commit.
+reading of the plan it says so.
 
 ## 1. Background and research question
 
@@ -211,7 +211,7 @@ failure fails the verdict.
 ## 11. Change log
 | Version | Date | Change |
 |---|---|---|
-| 1.0 | 2026-12-10 | Initial protocol from plan P-20261210-03: C6, three candidates (C6_S4_0, C6_S4_M5, C6_S1_0), fractional 0/1 engine. Draft until the `preregister` commit. |
+| 1.0 | 2026-12-10 | Initial protocol from plan P-20261210-03: C6, three candidates (C6_S4_0, C6_S4_M5, C6_S1_0), fractional 0/1 engine. |
 
 An amended version adds a row whose first cell is its `PROTOCOL_VERSION` and whose text holds exactly one label:
 `bug-fix` (the code did not do what this protocol says; found without looking at results) or `data-dependent`
