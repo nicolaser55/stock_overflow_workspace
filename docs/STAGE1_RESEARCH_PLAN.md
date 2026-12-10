@@ -287,7 +287,7 @@ experiments below are protocol 1.0 and keep their assignment; they are not relab
 | **X** Anchors and highs | 2 | 1 | exp03 (sell near the all-time high); exp16 (X1 nearness to the 52-week high; variant 1 of 5, 4 candidates; selected 2026-12-06, run 2026-12-07, cycle 1 of R6; agent era: no grade here) | none left |
 | **C** Calendar and event windows | 1 | 2 | exp15 (C2 pre-turn-of-month exit; variant 1 of 5, 4 candidates; run 2026-11-18: fail, behind buy-and-hold even at zero slippage, random timing at the median) | C3-C5 weak (screen 2026-11-18); C1 deferred 2026-11-17 |
 | **I** Intraday | 1 | 2 | exp14 (I1 last-half-hour exit on weak days; variant 1 of 5, 6 candidates; run 2026-11-16: fail, the gain disappears after costs) | I2, I3 |
-| **R** Short-term reversal | 1 | 2 | exp17 (R1 short-term overbought step-aside; variant 1 of 5, 3 candidates; selected 2026-12-10, cycle 2 of R6; purpose: pipeline learning) | R2 (R1 selected) |
+| **R** Short-term reversal | 1 | 2 | exp17 (R1 short-term overbought step-aside; variant 1 of 5, 3 candidates; selected 2026-12-10, run 2026-12-10, cycle 2 of R6; purpose: pipeline learning; agent era: no grade here) | R2 |
 | **M** Macro and valuation | 0 | 3 | — | M1, M2 (T3 could move here as a macro idea) |
 
 Points to settle when resuming:
