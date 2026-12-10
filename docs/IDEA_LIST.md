@@ -22,6 +22,7 @@ not what we observed. Where a source was not checked, the entry says so.*
   → C3 → R2 → M1 → I3; C1 and V1 deferred (2026-11-17, 2026-11-18). A literature screen of every remaining idea
   (2026-11-18) found none that clearly passes the two criteria below: the published edges are mostly in being invested
   at good times, which buy-and-hold already captures, not in being out at bad times. Re-checked when the next idea is picked.
+  Added 2026-12-10 for cycle 3: C6 (promise low; purpose: pipeline learning).
 - **Choosing among eligible ideas (decided by Nicolas on 2026-11-17):** prefer ideas that trade rarely and stay
   invested most of the time (costs removed exp14's small gross gain), and ideas whose effect was replicated out of
   sample (other periods, other markets) over a single large reported effect. Re-check the suggested order against
@@ -158,6 +159,25 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 - *Rule sketch:* invested by default; out in the week after expiration (reported reversal). One variant.
 - *Data:* none new (third Fridays are computable; holiday shifts need care).
 - *Caveats:* no evidence after 2008 found; weekly options since then may have changed the pattern.
+
+**C6. Earnings-season cycle: out after weak season openers** · key `C:earnings_season_cycle` · **Promise: low**
+- *Status (2026-12-10):* **eligible** (proposed for cycle 3; purpose: pipeline learning)
+- *Mechanism:* each quarter's first earnings reports come in January, April, July and October (the "season
+  openers"), so those months bring fresh earnings news and the other eight mostly repeat it. Investors extrapolate
+  that news too far: the market tends to keep going the same way in the other eight months, and to turn around in the
+  next opener (Guo, *Review of Financial Studies* 2025; Guo & Wachter, NBER working paper 35753, 2026).
+- *Rule sketch:* invested by default and in every season opener; out in the other eight months when the market's
+  returns over the last four season openers, added up, are weak. Checked once a month. Variants: how weak counts as
+  weak, set only from data before the decision; the last opener alone instead of the last four.
+- *Time out:* a minority of months; not estimated.
+- *Data:* none new (the opener months are fixed calendar months).
+- *Evidence:* Guo (working paper, US market 1926 to 2021): the two directions differ in every decade, including 2000-2009
+  and 2010 on; similar in other countries. Guo & Wachter (US, 1926-2024), with a related one-month signal. All by the
+  authors' own tests, trading both long and short; no independent US replication found (research brief, 2026-12-10).
+- *Caveats:* no source reports whether the months out earned less than cash. The opposite rule (out of a season opener
+  after strong ones) is not proposed: by our reading of Guo's estimates from 2010, those months would rarely have
+  earned less than cash. Close to family T (closed) and to T2 in particular: both leave the market after weak returns.
+- *Research brief:* `docs/research_briefs/C6_RESEARCH_BRIEF.md`
 
 #### Intraday (I): uses the minute data we already have
 
@@ -383,3 +403,5 @@ Kurov et al. paper below), Lakonishok & Smidt 1988 (via Quantpedia).
 - Stivers & Sun on option-expiration weeks (CXO summary) — https://cxoadvisory.com/calendar-effects/option-expiration-week-stock-return-drill-down
 - Asness, "Sin a Little", AQR 2015 — https://www.aqr.com/insights/perspectives/sin-a-little
 - Boyarchenko, Larsen & Whelan; "The Disappearing Overnight Drift" — https://libertystreeteconomics.newyorkfed.org/2026/07/the-disappearing-overnight-drift/
+- Guo, "Earnings Extrapolation and Predictable Stock Market Returns", RFS 2025 (read: the 2022 working paper) — https://doi.org/10.1093/rfs/hhaf020
+- Guo & Wachter, "Correlation Neglect in Asset Prices", NBER working paper 35753, 2026 — https://doi.org/10.3386/w35753
