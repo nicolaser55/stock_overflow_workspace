@@ -2300,10 +2300,10 @@ def test_vm_tools():
     assert so_deploy.get_record_dict("commit=abcd1234\ndirty=no\n") == {}
     assert so_deploy.get_record_dict("") == {}
     need_dict = so_deploy.get_setup_need_dict([
-        "vm/so_deploy.py", "vm/check_vm_access.sh", "vm/backup/sources.txt",
+        "vm/so_deploy.py", "vm/so_plan.py", "vm/check_vm_access.sh", "vm/backup/sources.txt",
         "docs/agents/FILE_FORMATS.md", "vm/README.md",
     ])
-    assert need_dict["none_list"] == ["vm/so_deploy.py", "vm/README.md"]
+    assert need_dict["none_list"] == ["vm/so_deploy.py", "vm/so_plan.py", "vm/README.md"]
     assert need_dict["backup_list"] == ["vm/backup/sources.txt"]
     assert need_dict["setup_list"] == ["vm/check_vm_access.sh", "docs/agents/FILE_FORMATS.md"]
     # THE IMPORT SCAN: THIRD-PARTY ONLY, sklearn AND scipy SUBMODULES AS WRITTEN, THE SCIPY MODULES ALWAYS
