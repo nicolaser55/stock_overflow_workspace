@@ -37,6 +37,8 @@ What N never explains (B9 part 1, 2026-12-01; the readings of claude/RULE_2026-1
 it; if it changes an outcome, that is a difference for a person to look at, never an explained line.
 --expect-n <N>: the new run's N must be N, and every "explained by N" line must end in N (a rerun of a registered version
 adds no design, so its N is known before it runs); otherwise a difference.
+A smaller N is never explained (M6-02): N only grows, so when the new run's N is below the baseline's N, that is a
+scoring difference and every "explained by N" line becomes a scoring difference too.
 
 V is frozen (R4d, 2026-11-12; strict since 2026-12-01): when an input of V differs ("V input differs"), the runs are not
 equivalent, and the values built on V are differences, not explained lines. Re-freezing V would be a decision of its own,
@@ -437,6 +439,13 @@ def get_equivalence_dict(baseline_folder_str_in, new_folder_str_in, declared_cha
     information_difference_list = [line_str for line_str in remaining_list
                                    if get_line_key_tuple(line_str)[1] in INFORMATION_FIELD_LIST]
     scoring_difference_list = [line_str for line_str in remaining_list if line_str not in information_difference_list]
+    # N ONLY GROWS (M6-02): A SMALLER N IS ALWAYS A DIFFERENCE AND TURNS THE "EXPLAINED BY N" LINES INTO DIFFERENCES
+    if (isinstance(baseline_n, int) and not isinstance(baseline_n, bool)
+            and isinstance(new_n, int) and not isinstance(new_n, bool) and new_n < baseline_n):
+        scoring_difference_list.append(f"multiple_testing_dict.design_count: N fell from {baseline_n} to {new_n} "
+                                       "(N only grows)")
+        scoring_difference_list.extend(n_difference_list)
+        n_difference_list = []
     # --expect-n: THE NEW RUN'S N IS KNOWN BEFORE IT RUNS; ANOTHER N TURNS THE "EXPLAINED BY N" LINES INTO DIFFERENCES
     if expect_n_in is not None and new_n != expect_n_in:
         scoring_difference_list.append(f"multiple_testing_dict.design_count: the new run has N {new_n!r}, "
