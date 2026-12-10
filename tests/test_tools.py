@@ -2300,10 +2300,10 @@ def test_vm_tools():
     assert so_deploy.get_record_dict("commit=abcd1234\ndirty=no\n") == {}
     assert so_deploy.get_record_dict("") == {}
     need_dict = so_deploy.get_setup_need_dict([
-        "vm/so_deploy.py", "vm/check_vm_access.sh", "vm/backup/sources.txt",
+        "vm/so_deploy.py", "vm/so_plan.py", "vm/check_vm_access.sh", "vm/backup/sources.txt",
         "docs/agents/FILE_FORMATS.md", "vm/README.md",
     ])
-    assert need_dict["none_list"] == ["vm/so_deploy.py", "vm/README.md"]
+    assert need_dict["none_list"] == ["vm/so_deploy.py", "vm/so_plan.py", "vm/README.md"]
     assert need_dict["backup_list"] == ["vm/backup/sources.txt"]
     assert need_dict["setup_list"] == ["vm/check_vm_access.sh", "docs/agents/FILE_FORMATS.md"]
     # THE IMPORT SCAN: THIRD-PARTY ONLY, sklearn AND scipy SUBMODULES AS WRITTEN, THE SCIPY MODULES ALWAYS
@@ -2435,6 +2435,20 @@ def test_planner_brief():
                      "the brief (agent branch `agent/exp15-vrp-exit`) found timing 2.6-7.0% a year below all-equity",
                      "exp14 v1.0, fail; ahead at zero slippage", "out for 1-3 days; Time out: 50-80%."]:
         assert so_brief.get_result_problem_list(good_str, "x") == [], good_str
+    # THE LESSONS SCAN (2026-12-10, AUDIT M11-05): FLAGGED LINES NEVER LEAK INPUT DIGITS; CLEAN LINES PASS
+    for bad_str in ["the drawdown was 12", "it ranked 3", "beat 54 of 100", "a Sharpe ratio of 0.41",
+                    "lost 3%", "exp15 returned +203.68%"]:
+        msg_list = so_brief.get_lessons_problem_list("\n" * 76 + bad_str)
+        assert len(msg_list) == 1 and msg_list[0].startswith("PLANNER_LESSONS.md line 77: "), (bad_str, msg_list)
+        assert not any(char_str.isdigit() for char_str in msg_list[0].split(": ", 1)[1]), (bad_str, msg_list)
+    for good_str in ["exp17_index_reversal v1.0 (run exp17_index_reversal_20261210133102029430)",
+                     "### PL-20261210-01: A design that steps aside briefly",
+                     "failed even with zero slippage", "lag-1 reversal",
+                     "In section 6, say whether", "the deflated Sharpe ratio is below the bar"]:
+        assert so_brief.get_lessons_problem_list(good_str) == [], good_str
+    brief_src_str = Path(WORKSPACE_PATH_STR, "vm", "so_brief.py").read_text(encoding="utf-8")
+    run_brief_body_str = brief_src_str.split("def run_brief(", 1)[1].split('if __name__ == "__main__":', 1)[0]
+    assert "get_lessons_problem_list(" in run_brief_body_str
     # THE REAL IDEA LIST BUILDS CLEAN, AND THE FAMILIES COVER EVERY LEDGER ROW
     real_idea_str = Path(WORKSPACE_PATH_STR, "docs", "IDEA_LIST.md").read_text(encoding="utf-8")
     real_dict = so_brief.get_ideas_dict(real_idea_str)
@@ -2545,6 +2559,243 @@ def test_planner_brief():
            "under the latest run, no failure claimed that an older report does not state, a disagreeing grade file noted, a run "
            "without a version refused, the lessons file created once and kept, research/ keeps the brief's setgid "
            "group (no chmod) and a folder without setgid stops the apply")
+
+
+def test_plan_approval():
+    """
+    vm/so_plan.py (2026-12-10, roadmap R-4a, audit M11-06 and M10-01): header, sections, idea status, family ledger,
+    designing models, section-1 stripping, blinding scan (including wrapped lines and allowed zero-slippage wording),
+    safe file reading, and non-overwriting approval with APPROVALS.csv on synthetic data and temporary folders.
+
+    Returns:
+        None
+    """
+    # LOAD vm/so_plan.py, vm/so_brief.py AND so/runner/grade.py BY PATH
+    import csv
+    import importlib.util
+    import shutil
+    import stat
+    plan_spec = importlib.util.spec_from_file_location("so_vm_so_plan", os.path.join(WORKSPACE_PATH_STR, "vm", "so_plan.py"))
+    so_plan = importlib.util.module_from_spec(plan_spec)
+    plan_spec.loader.exec_module(so_plan)
+    brief_module = so_plan.load_module("so_plan_test_brief", Path(WORKSPACE_PATH_STR, "vm", "so_brief.py"))
+    grade_module = so_plan.load_module("so_plan_test_grade", Path(WORKSPACE_PATH_STR, "so", "runner", "grade.py"))
+    # SYNTHETIC VALID PLAN, IDEA LIST, LEDGER AND MODEL TABLE
+    plan_name_str = "P-20261210-01_C9.md"
+    plan_id_str = "P-20261210-01"
+    brief_rel_str = "docs/research_briefs/C9_RESEARCH_BRIEF.md"
+    valid_plan_str = (
+        f"# Plan {plan_id_str}: Test calendar step-aside\n"
+        f"Plan: {plan_id_str}\n"
+        "Date: 2026-12-10\n"
+        "Idea: C9 (key `C:test_cal`)\n"
+        "Family: C, idea C9, variant 1 of 5\n"
+        "Purpose: research\n"
+        "Derived from: none\n"
+        "Designed by: planner claude-opus-5-5 (trained to 2026-06), Nicolas\n"
+        "Coder model: sonnet\n"
+        "\n"
+        "## 1. Why this idea now\n"
+        "Earlier run got grade Failed: not better than buy-and-hold.\n"
+        "\n"
+        "## 2. Research brief\n"
+        f"Copy `{brief_rel_str}` unchanged.\n"
+        "\n"
+        "## 3. Rules\n"
+        "Stay invested except on the single synthetic test day.\n"
+        "\n"
+        "## 4. Candidates\n"
+        "| Candidate | Rule |\n"
+        "|---|---|\n"
+        "| C9a | Day 1 |\n"
+        "| C9b | Day 2 |\n"
+        "| C9c | Day 3 |\n"
+        "\n"
+        "## 5. Data sources\n"
+        "SPY daily bars (close known at 16:00 ET).\n"
+        "\n"
+        "## 6. Prediction\n"
+        "Expected direction: fails even with zero slippage, or passes at zero slippage, fails at the standard slippage.\n"
+        "\n"
+        "## 7. Components\n"
+        "Reuse existing daily engine.\n"
+        "\n"
+        "## 8. Tests\n"
+        "Synthetic test of rule mechanics and no look-ahead.\n"
+        "\n"
+        "## 9. Budget\n"
+        "Variant 1 of 5 for C9; 2 ideas left in family C.\n"
+        "\n"
+        "## 10. Stop and ask when\n"
+        "Stop if any data source is missing.\n"
+    )
+    eligible_idea_str = (
+        "#### Calendar (C)\n\n"
+        "**C9. Synthetic calendar idea** · key `C:test_cal` · **Promise: medium**\n"
+        "- *Status (2026-12-10):* **eligible**\n"
+        "- *Mechanism:* synthetic test mechanism.\n"
+    )
+    selected_idea_str = eligible_idea_str.replace(
+        "- *Status (2026-12-10):* **eligible**",
+        f"- *Status:* **selected: exp99_x v1.0 (plan {plan_id_str})**",
+    )
+    parked_idea_str = eligible_idea_str.replace("**eligible**", "**parked (family closed)**")
+    empty_ledger_str = "family,idea,experiment,protocol_version,variant\n"
+    selected_ledger_str = empty_ledger_str + "C,C9,exp99_x,1.0,1\n"
+    models_csv_str = "model_id,trained_to,source,checked\nclaude-opus-5-5,2026-06,test,2026-12-10\n"
+
+    def run_check(plan_str_in=valid_plan_str, name_str_in=plan_name_str, idea_str_in=eligible_idea_str,
+                  ledger_str_in=empty_ledger_str, approve_bool_in=False, brief_set_in=None,
+                  edited_bool_in=False, planner_str_in=None):
+        return so_plan.get_plan_problem_dict(
+            plan_str_in, name_str_in, idea_str_in, ledger_str_in, models_csv_str,
+            grade_module, approve_bool_in, brief_module,
+            existing_brief_set_in={brief_rel_str} if brief_set_in is None else brief_set_in,
+            edited_bool_in=edited_bool_in, planner_text_str_in=planner_str_in,
+        )
+
+    # 1. VALID PLAN PASSES IN CHECK MODE (ELIGIBLE) AND APPROVE MODE (SELECTED + LEDGER ROW); SECTION 1 STRIPPED
+    check_res_dict = run_check()
+    assert check_res_dict["problem_list"] == [], check_res_dict["problem_list"]
+    assert "grade" not in check_res_dict["approved_text_str"].lower()
+    assert "not better than buy-and-hold" not in check_res_dict["approved_text_str"].lower()
+    approve_res_dict = run_check(idea_str_in=selected_idea_str, ledger_str_in=selected_ledger_str, approve_bool_in=True)
+    assert approve_res_dict["problem_list"] == [], approve_res_dict["problem_list"]
+    # 2. EACH SINGLE DEFECT GIVES AT LEAST ONE PROBLEM
+    defect_list = [
+        ("wrong plan id", run_check(plan_str_in=valid_plan_str.replace(f"Plan: {plan_id_str}", "Plan: P-20261210-99"))),
+        ("impossible date", run_check(plan_str_in=valid_plan_str.replace("Date: 2026-12-10", "Date: 2026-02-30"))),
+        ("unknown idea", run_check(plan_str_in=valid_plan_str.replace("C9", "C8"), name_str_in="P-20261210-01_C8.md")),
+        ("wrong key", run_check(plan_str_in=valid_plan_str.replace("C:test_cal", "C:other_key"))),
+        ("wrong variant", run_check(plan_str_in=valid_plan_str.replace("variant 1 of 5", "variant 6 of 5"))),
+        ("unknown purpose", run_check(plan_str_in=valid_plan_str.replace("Purpose: research", "Purpose: exploration"))),
+        ("unknown coder model", run_check(plan_str_in=valid_plan_str.replace("Coder model: sonnet", "Coder model: haiku"))),
+        ("unknown model", run_check(plan_str_in=valid_plan_str.replace("claude-opus-5-5", "claude-unknown-1"))),
+        ("wrong cutoff", run_check(plan_str_in=valid_plan_str.replace("2026-06", "2025-12"))),
+        ("variant 2 derived none", run_check(
+            plan_str_in=valid_plan_str.replace("variant 1 of 5", "variant 2 of 5"),
+            idea_str_in=eligible_idea_str.replace("**eligible**", "**used (exp99_x v1.0)**"),
+            ledger_str_in=selected_ledger_str,
+        )),
+        ("missing section", run_check(plan_str_in=valid_plan_str.replace("## 9. Budget\nVariant 1 of 5 for C9; 2 ideas left in family C.\n\n", ""))),
+        ("sections out of order", run_check(plan_str_in=valid_plan_str.replace(
+            "## 8. Tests\nSynthetic test of rule mechanics and no look-ahead.\n\n## 9. Budget\nVariant 1 of 5 for C9; 2 ideas left in family C.",
+            "## 9. Budget\nVariant 1 of 5 for C9; 2 ideas left in family C.\n\n## 8. Tests\nSynthetic test of rule mechanics and no look-ahead.",
+        ))),
+        ("empty section", run_check(plan_str_in=valid_plan_str.replace("Stop if any data source is missing.", ""))),
+        ("parked idea", run_check(idea_str_in=parked_idea_str)),
+        ("approve with eligible", run_check(approve_bool_in=True)),
+        ("approve without ledger row", run_check(idea_str_in=selected_idea_str, ledger_str_in=empty_ledger_str, approve_bool_in=True)),
+        ("approve without brief file", run_check(idea_str_in=selected_idea_str, ledger_str_in=selected_ledger_str, approve_bool_in=True, brief_set_in=set())),
+        ("planner holds Edited by Nicolas", run_check(
+            plan_str_in=valid_plan_str.replace("Coder model: sonnet\n", "Coder model: sonnet\nEdited by Nicolas: tweaked\n"),
+        )),
+    ]
+    for label_str, defect_res_dict in defect_list:
+        assert defect_res_dict["problem_list"], f"expected problem for: {label_str}"
+    # 3. BLINDING: GRADE WORD IN SECTION 6, WRAPPED REASON_DICT SENTENCE, RUN ID AND RESULT TEXT (NO '203' LEAKED)
+    sec6_marker_str = "Expected direction: fails even with zero slippage, or passes at zero slippage, fails at the standard slippage."
+    assert run_check(plan_str_in=valid_plan_str.replace(sec6_marker_str, "Previous run got grade Failed: technical problem."))["problem_list"]
+    wrapped_reason_str = "ahead of buy-and-hold in too few\nof the decisive rolling windows"
+    assert run_check(plan_str_in=valid_plan_str.replace(sec6_marker_str, wrapped_reason_str))["problem_list"]
+    assert run_check(plan_str_in=valid_plan_str.replace(sec6_marker_str, "See exp15_pre_tom_exit_20261118170138683759."))["problem_list"]
+    leak_res_dict = run_check(plan_str_in=valid_plan_str.replace(sec6_marker_str, "exp15 returned +203.68% in backtest."))
+    assert leak_res_dict["problem_list"] and all("203" not in msg_str for msg_str in leak_res_dict["problem_list"]), leak_res_dict["problem_list"]
+    # 4. SAFE READING: BAD NAMES, SYMLINK (POSIX), SIZE LIMIT, INVALID UTF-8, ESCAPE CHARACTER
+    tmp_root_str = tempfile.mkdtemp(prefix="so_plan_test_")
+    try:
+        for bad_name_str in ["../P-20261210-01_C9.md", "sub/P-20261210-01_C9.md", "P-20261210-01_C9.txt"]:
+            try:
+                so_plan.run_plan_action(bad_name_str, False, "", "", "a" * 40, Path(tmp_root_str), tmp_root_str, tmp_root_str, tmp_root_str)
+                raise AssertionError(f"bad name accepted: {bad_name_str}")
+            except so_plan.PlanStop:
+                pass
+        if os.name == "posix":
+            real_target_path = Path(tmp_root_str, "real.md")
+            real_target_path.write_text(valid_plan_str, encoding="utf-8")
+            link_path = Path(tmp_root_str, "link.md")
+            os.symlink(real_target_path, link_path)
+            try:
+                so_plan.read_plan_bytes(link_path)
+                raise AssertionError("symlink was not refused")
+            except so_plan.PlanStop:
+                pass
+        big_path = Path(tmp_root_str, "big.md")
+        big_path.write_bytes(b"a" * (so_plan.MAX_PLAN_BYTES_INT + 1))
+        try:
+            so_plan.read_plan_bytes(big_path)
+            raise AssertionError("oversized file was not refused")
+        except so_plan.PlanStop:
+            pass
+        for bad_bytes, label_str in [(b"\xff\xfe", "invalid UTF-8"), (b"ok\x1b[31m\n", "escape character")]:
+            try:
+                so_plan.decode_plan_text_str(bad_bytes, label_str)
+                raise AssertionError(f"{label_str} was not refused")
+            except so_plan.PlanStop:
+                pass
+        # 5. APPROVING INTO A TEMPORARY FOLDER (CHECK, WRONG HASH, APPROVE, IDEMPOTENT REPEAT, DIFFERENT BYTES REFUSED)
+        ws_path = Path(tmp_root_str, "ws")
+        Path(ws_path, "docs", "research_briefs").mkdir(parents=True)
+        Path(ws_path, "records").mkdir(parents=True)
+        Path(ws_path, "docs", "IDEA_LIST.md").write_text(selected_idea_str, encoding="utf-8", newline="\n")
+        Path(ws_path, "records", "family_ledger.csv").write_text(selected_ledger_str, encoding="utf-8", newline="\n")
+        Path(ws_path, "records", "designing_models.csv").write_text(models_csv_str, encoding="utf-8", newline="\n")
+        Path(ws_path, brief_rel_str).write_text("# Synthetic brief\n", encoding="utf-8", newline="\n")
+        plans_path = Path(tmp_root_str, "plans")
+        stage_path = Path(tmp_root_str, "stage")
+        approved_path = Path(tmp_root_str, "approved")
+        bad_hash_approved_path = Path(tmp_root_str, "approved_bad_hash")
+        for folder_path in [plans_path, approved_path, bad_hash_approved_path]:
+            folder_path.mkdir()
+        Path(plans_path, plan_name_str).write_text(valid_plan_str, encoding="utf-8", newline="\n")
+        expected_approved_dict = so_plan.get_approved_text_dict(valid_plan_str)
+        expected_hash_str = expected_approved_dict["hash_str"]
+        # CHECK MODE STAGES ONLY
+        assert so_plan.run_plan_action(plan_name_str, False, "", "", "a" * 40, ws_path,
+                                       str(plans_path), str(approved_path), str(stage_path)) == 0
+        assert Path(stage_path, plan_name_str).is_file() and list(approved_path.iterdir()) == []
+        # WRONG --expect-hash WRITES NOTHING
+        try:
+            so_plan.run_plan_action(plan_name_str, True, "0" * 12, "", "a" * 40, ws_path,
+                                    str(plans_path), str(bad_hash_approved_path), str(stage_path))
+            raise AssertionError("wrong expect-hash did not stop")
+        except so_plan.PlanStop:
+            pass
+        assert list(bad_hash_approved_path.iterdir()) == []
+        # APPROVE INSTALLS FILE (MODE 0640 ON POSIX) AND ONE APPROVALS.csv ROW
+        assert so_plan.run_plan_action(plan_name_str, True, expected_hash_str[:12], "", "a" * 40, ws_path,
+                                       str(plans_path), str(approved_path), str(stage_path)) == 0
+        installed_path = Path(approved_path, plan_name_str)
+        assert installed_path.is_file()
+        assert installed_path.read_text(encoding="utf-8") == expected_approved_dict["text_str"]
+        if os.name == "posix":
+            assert stat.S_IMODE(installed_path.stat().st_mode) == 0o640
+        with open(Path(approved_path, so_plan.APPROVALS_FILE_STR), "r", encoding="utf-8", newline="") as csv_file:
+            rows_list = list(csv.DictReader(csv_file))
+        assert len(rows_list) == 1 and rows_list[0]["plan"] == plan_id_str and rows_list[0]["sha256"] == expected_hash_str
+        # APPROVING THE SAME AGAIN CHANGES NOTHING AND ADDS NO ROW
+        assert so_plan.run_plan_action(plan_name_str, True, expected_hash_str[:12], "", "a" * 40, ws_path,
+                                       str(plans_path), str(approved_path), str(stage_path)) == 0
+        with open(Path(approved_path, so_plan.APPROVALS_FILE_STR), "r", encoding="utf-8", newline="") as csv_file:
+            assert len(list(csv.DictReader(csv_file))) == 1
+        # DIFFERENT BYTES UNDER THE SAME NAME ARE REFUSED AND OLD FILE IS UNCHANGED
+        changed_plan_str = valid_plan_str.replace("Stop if any data source is missing.", "Stop if any source is missing.")
+        Path(plans_path, plan_name_str).write_text(changed_plan_str, encoding="utf-8", newline="\n")
+        changed_hash_str = so_plan.get_approved_text_dict(changed_plan_str)["hash_str"]
+        try:
+            so_plan.run_plan_action(plan_name_str, True, changed_hash_str[:12], "", "a" * 40, ws_path,
+                                    str(plans_path), str(approved_path), str(stage_path))
+            raise AssertionError("different bytes under the same name were not refused")
+        except so_plan.PlanStop:
+            pass
+        assert installed_path.read_text(encoding="utf-8") == expected_approved_dict["text_str"]
+    finally:
+        shutil.rmtree(tmp_root_str)
+    passed("plan approval (vm/so_plan.py): valid plan passes check and approve modes, all 18 single defects rejected, "
+           "section 1 stripped, blinding scan catches grade words, wrapped REASON_DICT sentences, run ids and result "
+           "numbers without leaking digits while allowing zero-slippage wording, safe reading refuses bad names, "
+           "symlinks, oversized files, invalid UTF-8 and control characters, and approval installs mode 0640 once with "
+           "one APPROVALS.csv row without overwriting")
 
 
 def test_frozen_helpers():
@@ -2979,6 +3230,7 @@ if __name__ == "__main__":
     test_designed_by_line()
     test_vm_tools()
     test_planner_brief()
+    test_plan_approval()
     test_frozen_helpers()
     test_append_results_log_phase_guard()
     test_queue_post_run_error_and_manifest_resume()

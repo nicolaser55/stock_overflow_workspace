@@ -56,6 +56,7 @@ NO_INSTALL_PATH_SET = {
     "vm/so_deploy.py",
     "vm/so_queue.py",
     "vm/so_brief.py",
+    "vm/so_plan.py",
     "vm/check_hashes.py",
     "vm/data_manifest.py",
     "vm/README.md",
