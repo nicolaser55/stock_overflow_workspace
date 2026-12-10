@@ -3204,6 +3204,8 @@ def test_so_status():
         None
     """
     # LOAD vm/so_status.py BY PATH
+    import datetime
+    import importlib.util
     spec = importlib.util.spec_from_file_location("so_vm_so_status", os.path.join(WORKSPACE_PATH_STR, "vm", "so_status.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
