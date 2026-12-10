@@ -1,5 +1,5 @@
 """
-Workspace Tests: the experiment designs on the runner (exp01 minute; exp02-exp07, exp12-exp16 daily) and their shared helpers
+Workspace Tests: the experiment designs on the runner (exp01 minute; exp02-exp07, exp12-exp17 daily) and their shared helpers
 
 Run from the workspace root:   python tests/test_experiments.py   (or python tests/run_all_tests.py)
 Synthetic data only (about 3 years of minute bars, synthetic VIX and VIX3M daily closes). The data root is a temporary
@@ -21,6 +21,11 @@ What is verified:
     8. exp16: the month-end calendar, the thresholds of N52 and A applied exactly, the 252-session window and the
        warm-up, the weights of every candidate on a planted price path against an independent reference, a change
        after the decision minute or in a later session not moving a decision, and every candidate on the runner.
+
+    9. exp17: the interface (SPY minute bars only), the streak and the four-session rise at, above and below their
+       edges, the decision bar on a full and a half day, the holding rule without state against the plan's out_until
+       counter on planted and random paths, the warm-up, no look-ahead, the first scored quarter with a one-year
+       window, and every candidate on the runner.
 
 One experiment only (python tests/run_all_tests.py --experiment expNN, which sets SO_TEST_EXPERIMENT=expNN): its own
 test_expNN_* functions, every candidate of its design (from DESIGN_LIST) on the runner, and the runner's look-ahead
@@ -61,6 +66,7 @@ assert_temporary_data_root()
 
 from so import paths
 from so.core.trade_execution import get_ohlcv_array_dict
+from so.core.schedule import get_development_fold_pdf
 from so.core.backtest_simulation import get_session_first_entry_idx
 from so.core.point_in_time import get_minute_bar_available_ts, get_runner_context, get_feature_column_pdf, TSDAY_AFTER_DECISION_COLUMN_LIST
 from so.features.daily_features import get_daily_feature_pdf, get_session_decision_idx_dict
@@ -90,6 +96,8 @@ from experiments.exp15_pre_tom_exit import calendar_rules as exp15_cal
 from experiments.exp16_near_52w_high import config as exp16_config
 from experiments.exp16_near_52w_high import design as exp16_design
 from experiments.exp16_near_52w_high import calendar_rules as exp16_cal
+from experiments.exp17_index_reversal import config as exp17_config
+from experiments.exp17_index_reversal import design as exp17_design
 from datetime import date as date_cls
 from types import SimpleNamespace
 
@@ -98,7 +106,7 @@ REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
 paths.HOLDOUT_WINDOWS_FILE_PATH_STR = os.path.join(TEMP_ROOT_STR, "holdout_windows.csv")
 # EVERY DAILY DESIGN
 DESIGN_LIST = [exp02_design, exp03_design, exp04_design, exp05_design, exp06_design, exp07_design, exp12_design,
-               exp13_design, exp14_design, exp15_design, exp16_design]
+               exp13_design, exp14_design, exp15_design, exp16_design, exp17_design]
 
 
 # FUNCTION: PRINT A PASSED TEST
@@ -1300,6 +1308,439 @@ def test_exp16_warmup():
     passed("exp16 warm-up: weight 1 at month ends before 252 earlier sessions exist; the rule applies after")
 
 
+# FUNCTION: SYNTHETIC MINUTE BARS WITH A PLANTED DECISION-BAR PRICE P AND A PLANTED OFFICIAL CLOSE C PER SESSION
+def get_exp17_planted_pdf(date1_str_in, date2_str_in, pc_list_in):
+    """
+    Every bar of a session carries P, except the session's last bar, which carries C. So the decision bar (the second
+    to last bar, on a full day the 15:58 bar and on a half day the 12:58 bar) closes at P and the official close is C.
+
+    Args:
+        date1_str_in (str): First day
+        date2_str_in (str): Last day
+        pc_list_in (list): (P, C) per session from the first one; later sessions repeat the last C with P = C
+
+    Returns:
+        tuple: (pd.DataFrame bars, list of session dates)
+    """
+    # SESSION POSITIONS FROM THE SYNTHETIC SCHEDULE
+    ohlcv_pdf = get_synthetic_ohlcv_pdf(date1_str_in, date2_str_in, start_price_in=100.0, minute_vol_in=0.0, seed_in=17)
+    day_arr = ohlcv_pdf["timestamp"].dt.tz_convert("America/New_York").dt.date.to_numpy()
+    session_date_list = sorted(set(day_arr))
+    pc_list = list(pc_list_in) + [(pc_list_in[-1][1], pc_list_in[-1][1])] * max(0, len(session_date_list) - len(pc_list_in))
+    assert len(pc_list) >= len(session_date_list)
+    position_arr = np.searchsorted(np.asarray(session_date_list), day_arr)
+    last_bar_arr = np.append(day_arr[1:] != day_arr[:-1], True)
+    price_arr = np.asarray([pc_list[position][0] for position in position_arr], dtype=float)
+    price_arr[last_bar_arr] = np.asarray([pc_list[position][1] for position in position_arr[last_bar_arr]], dtype=float)
+    for column_str in ["open", "high", "low", "close"]:
+        ohlcv_pdf[column_str] = price_arr
+    return ohlcv_pdf, session_date_list
+
+
+# FUNCTION: THE PLAN'S RULE WRITTEN AGAIN WITH ITS out_until COUNTER (INDEPENDENT OF design.py)
+def get_exp17_reference_list(p_list_in, c_list_in, candidate_str_in):
+    """
+    Args:
+        p_list_in (list): Decision-bar price of every session
+        c_list_in (list): Official close of every session
+        candidate_str_in (str): Candidate name
+
+    Returns:
+        list: The weight decided at every session, from the plan's counter
+    """
+    # THE PLAN'S TABLE
+    kind_str, hold_int = {"R1_K4_H1": ("streak", 1), "R1_K4_H3": ("streak", 3), "R1_RISE4_H1": ("rise", 1)}[candidate_str_in]
+    out_until = None
+    weight_list = []
+    for t in range(len(p_list_in)):
+        trigger_bool = False
+        # WARM-UP: FOUR OFFICIAL CLOSES BEFORE SESSION t
+        if t >= 4:
+            if kind_str == "streak":
+                # S_t: t BY ITS OWN PRICE, EARLIER SESSIONS BY OFFICIAL CLOSES, COUNTED BACK THROUGH EVERY AVAILABLE CLOSE
+                streak_int = 0
+                if p_list_in[t] > c_list_in[t - 1]:
+                    streak_int = 1
+                    k = t - 1
+                    while k >= 1 and c_list_in[k] > c_list_in[k - 1]:
+                        streak_int += 1
+                        k -= 1
+                trigger_bool = streak_int >= 4
+            else:
+                trigger_bool = p_list_in[t] / c_list_in[t - 4] - 1.0 >= 0.03 - 1e-9
+        if trigger_bool:
+            out_until = t + hold_int
+        weight_list.append(0.0 if out_until is not None and t < out_until else 1.0)
+    return weight_list
+
+
+# FUNCTION: THE WEIGHT DECIDED AT EVERY SESSION BY A CANDIDATE ON PLANTED BARS, THROUGH THE RUNNER LOOP
+def get_exp17_weight_list(ohlcv_pdf_in, candidate_str_in):
+    """
+    Args:
+        ohlcv_pdf_in (pd.DataFrame): Planted minute bars
+        candidate_str_in (str): Candidate name
+
+    Returns:
+        list: Target weight of each session, in date order
+    """
+    # ONE RUNNER STREAM OVER EVERY SESSION
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf_in)
+    date1, date2 = ohlcv_array_dict["session_date_list"][0], ohlcv_array_dict["session_date_list"][-1]
+    result_dict = run_daily_dict(exp17_design.get_candidate_design(candidate_str_in), ohlcv_array_dict, date1, date2,
+                                 initial_weight_in=1.0, dead_band_in=0.0)
+    assert len(result_dict["decision_dict_list"]) == len(ohlcv_array_dict["session_date_list"])
+    weight_list = [float(decision_dict["target_weight"]) for decision_dict in result_dict["decision_dict_list"]]
+    # THE RUNNER TAKES NO DECISION AT THE LAST SESSION OF A STREAM (NO FILL AFTER IT): ITS WEIGHT IS NaN AND IS DROPPED
+    assert np.isnan(weight_list[-1]) and not np.any(np.isnan(weight_list[:-1]))
+    return weight_list[:-1]
+
+
+# FUNCTION: A DECISION VIEW AT ONE SESSION'S DECISION BAR (OPTIONALLY WITH THE BUFFER FILLED THROUGH THE LAST BAR: A LEAK)
+def get_exp17_view(ohlcv_array_dict_in, session_idx_in, leak_bool_in=False):
+    """
+    Args:
+        ohlcv_array_dict_in (dict): Bar arrays
+        session_idx_in (int): Decision session position
+        leak_bool_in (bool): Whether the bar arrays continue through the session's last bar
+
+    Returns:
+        DecisionView: View; its decision bar is the runner's decision bar
+    """
+    # THE RUNNER'S OWN DECISION BAR
+    decision_idx = int(get_session_decision_idx_dict(ohlcv_array_dict_in)["decision_idx_arr"][int(session_idx_in)])
+    if not leak_bool_in:
+        return get_exp14_view(ohlcv_array_dict_in, int(session_idx_in), decision_idx, None)
+    end_idx = int(ohlcv_array_dict_in["session_end_idx_arr"][int(session_idx_in)])
+    buffer_dict = get_empty_bar_buffer_dict(ohlcv_array_dict_in)
+    fill_bar_buffer_through_decision(buffer_dict, ohlcv_array_dict_in, int(session_idx_in), end_idx)
+    bar_dict = get_sliced_bar_array_dict(buffer_dict, end_idx, int(session_idx_in))
+    decision_ts = get_minute_bar_available_ts(ohlcv_array_dict_in["timestamp_index"][decision_idx])
+    return DecisionView(decision_ts, decision_idx, int(session_idx_in), ohlcv_array_dict_in["session_date_list"][int(session_idx_in)], bar_dict, {}, None, None)
+
+
+# THE PLANTED PATHS (P, C) PER SESSION: SIX FLAT SESSIONS AT 100, THEN THE MOVES BELOW
+EXP17_FLAT_LIST = [(100.0, 100.0)] * 6
+# THREE UP SESSIONS, A FOURTH UP BY P BUT DOWN BY ITS OFFICIAL CLOSE, THEN AN UNCHANGED SESSION AND DECLINES
+EXP17_MECHANICS_LIST = EXP17_FLAT_LIST + [(101.0, 101.0), (102.0, 102.0), (103.0, 103.0), (104.0, 99.0), (99.0, 99.0), (98.0, 98.0), (97.0, 97.0), (96.0, 96.0), (95.0, 95.0)]
+# FIVE UP SESSIONS (A TRIGGER AT THE FOURTH AND AGAIN AT THE FIFTH), THEN DECLINES
+EXP17_RESTART_LIST = EXP17_FLAT_LIST + [(101.0, 101.0), (102.0, 102.0), (103.0, 103.0), (104.0, 104.0), (105.0, 105.0), (104.0, 104.0), (103.0, 103.0), (102.0, 102.0), (101.0, 101.0), (100.0, 100.0)]
+
+
+# FUNCTION: INTERFACE, SOURCES, IMPORTS
+def test_exp17_interface():
+    """
+    Returns:
+        None
+    """
+    # THE PLAN'S CANDIDATES IN ITS ORDER, THE FRACTIONAL ENGINE, ONE SOURCE
+    check_design_file(exp17_design.__file__)
+    assert exp17_design.EXPERIMENT_NAME == "exp17_index_reversal" and exp17_design.PROTOCOL_VERSION == "1.0"
+    assert exp17_design.CANDIDATE_LIST == ["R1_K4_H1", "R1_K4_H3", "R1_RISE4_H1"]
+    assert exp17_design.ENGINE_NAME == "fractional" and exp17_design.DEAD_BAND == 0.0 and exp17_design.INITIAL_WEIGHT == 1.0
+    assert exp17_design.DATA_SOURCE_LIST == ["SPY_1MIN"]
+    assert exp17_design.PERIOD_RULE["train_years"] == [1] and exp17_config.FOLD_TRAIN_WINDOW_YEARS == 1
+    assert exp17_config.CANDIDATE_HOLD_DICT == {"R1_K4_H1": 1, "R1_K4_H3": 3, "R1_RISE4_H1": 1}
+    assert exp17_config.STREAK_MIN_INT == 4 and exp17_config.RISE_MIN_FLOAT == 0.03 and exp17_config.RISE_LOOKBACK_INT == 4
+    with _expect_raises(ValueError):
+        exp17_design.get_candidate_design("nope")
+    # NO TSSEG, TSDAY, VIX OR VIX3M ANYWHERE IN THE FOLDER'S CODE, AND NO IMPORT FROM ANOTHER EXPERIMENT
+    folder_str = os.path.dirname(exp17_design.__file__)
+    for file_str in ["design.py", "config.py"]:
+        text_str = open(os.path.join(folder_str, file_str), encoding="utf-8").read()
+        for word_str in ["TSSEG", "TSDAY", "VIX"]:
+            assert word_str not in text_str, (file_str, word_str)
+        for line_str in text_str.splitlines():
+            if line_str.startswith(("from experiments", "import experiments")):
+                assert "exp17_index_reversal" in line_str, line_str
+    # A SOURCE THE DESIGN DID NOT DECLARE IS REFUSED BY THE VIEW, WHATEVER ITS NAME
+    ohlcv_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", EXP17_MECHANICS_LIST)
+    view = get_exp17_view(get_ohlcv_array_dict(ohlcv_pdf), 8)
+    for source_str in ["TSDAY", "TSSEG", "VIX_DAILY", "VIX3M_DAILY"]:
+        with _expect_raises(Exception):
+            view.get(source_str)
+    passed("exp17 interface: three candidates in the plan's order, fractional 0/1, SPY_1MIN only, no TSSEG/TSDAY/VIX, own-folder imports only")
+
+
+# FUNCTION: A CONTEXT MANAGER THAT PASSES ONLY WHEN THE BLOCK RAISES
+class _expect_raises:
+    """with _expect_raises(Error): the block must raise Error."""
+
+    # FUNCTION: STORE THE ERROR TYPE
+    def __init__(self, error_type_in):
+        """
+        Args:
+            error_type_in (type): Expected exception type
+        """
+        # ONE TYPE
+        self.error_type = error_type_in
+
+    # FUNCTION: ENTER
+    def __enter__(self):
+        """
+        Returns:
+            _expect_raises: self
+        """
+        # NOTHING TO SET UP
+        return self
+
+    # FUNCTION: EXIT
+    def __exit__(self, exc_type_in, exc_value_in, traceback_in):
+        """
+        Args:
+            exc_type_in (type | None): Raised type
+            exc_value_in (Exception | None): Raised value
+            traceback_in (object): Traceback
+
+        Returns:
+            bool: True when the expected error was raised
+        """
+        # NO ERROR IS A FAILED TEST
+        assert exc_type_in is not None, f"{self.error_type.__name__} was not raised"
+        return issubclass(exc_type_in, self.error_type)
+
+
+# FUNCTION: THE FIRST SCORED QUARTER WITH A ONE-YEAR FOLD WINDOW
+def test_exp17_scored_span():
+    """
+    The quarter grid is anchored on the registered holdout start, which this suite does not have (its registry is a
+    temporary file), so a stand-in start is patched in. The exact first quarter therefore depends on the real window:
+    Nicolas checks it against the plan's "2006 Q2"; this test checks the structure.
+
+    Returns:
+        None
+    """
+    # AN APPROXIMATE NYSE CALENDAR FROM 2005 (US FEDERAL HOLIDAYS; THE REAL SESSION LIST IS NOT READABLE HERE)
+    from unittest import mock
+    from pandas.tseries.holiday import USFederalHolidayCalendar
+    import so.core.holdout as holdout_module
+    day_arr = pd.bdate_range("2005-01-03", "2026-06-30", freq="C", holidays=USFederalHolidayCalendar().holidays("2005-01-01", "2026-12-31"))
+    day_list = [day.date() for day in day_arr]
+    with mock.patch.object(holdout_module, "get_active_holdout_window_dict", lambda *args, **kwargs: {"start": "2025-05-01"}):
+        fold_pdf = get_development_fold_pdf(day_list, exp17_design.PERIOD_RULE["embargo_sessions"], exp17_design.PERIOD_RULE["train_years"])
+    first_row = fold_pdf.iloc[0]
+    assert exp17_design.PERIOD_RULE["embargo_sessions"] == 20 and bool(first_row["fits_1y"])
+    # A ONE-YEAR TRAINING WINDOW FITS INSIDE THE DATA AND THE FIRST QUARTER FOLLOWS IT BY THE EMBARGO: IT STARTS IN 2006, NOT 2005
+    assert pd.Timestamp(first_row["train_start_1y"]).date() >= day_list[0]
+    assert pd.Timestamp("2006-01-01") <= pd.Timestamp(first_row["valid_start"]) < pd.Timestamp("2006-07-01"), first_row["valid_start"]
+    # A TEN-YEAR WINDOW (THE OTHER DAILY DESIGNS) STARTS ABOUT NINE YEARS LATER: THE ONE-YEAR VALUE IS WHAT MAKES 2006 POSSIBLE
+    with mock.patch.object(holdout_module, "get_active_holdout_window_dict", lambda *args, **kwargs: {"start": "2025-05-01"}):
+        ten_pdf = get_development_fold_pdf(day_list, 20, [10])
+    assert pd.Timestamp(ten_pdf["valid_start"].iloc[0]).year >= 2015
+    passed("exp17 scored span: a one-year window and the 20-session embargo give a first validation quarter in 2006 H1 (stand-in holdout start; the exact quarter follows the registered window)")
+
+
+# FUNCTION: THE MECHANICS OF THE STREAK TRIGGER AND THE HOLDING PERIOD ON HAND-MADE PATHS
+def test_exp17_mechanics():
+    """
+    Returns:
+        None
+    """
+    # THE FOURTH UP SESSION IS JUDGED BY ITS DECISION-BAR PRICE (104), ALTHOUGH ITS OFFICIAL CLOSE (99) IS DOWN
+    ohlcv_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", EXP17_MECHANICS_LIST)
+    k4h1_list = get_exp17_weight_list(ohlcv_pdf, "R1_K4_H1")
+    k4h3_list = get_exp17_weight_list(ohlcv_pdf, "R1_K4_H3")
+    rise_list = get_exp17_weight_list(ohlcv_pdf, "R1_RISE4_H1")
+    # THREE UP SESSIONS (6, 7, 8) LEAVE K4_H1 AT 1; THE FOURTH (9) PUTS IT AT 0; THE NEXT, WHICH IS NOT UP, BACK AT 1
+    assert k4h1_list[:9] == [1.0] * 9 and k4h1_list[9] == 0.0 and k4h1_list[10:] == [1.0] * (len(k4h1_list) - 10), k4h1_list
+    # K4_H3: OUT FOR EXACTLY THREE SESSIONS (9, 10, 11) WITHOUT A NEW TRIGGER
+    assert k4h3_list[:9] == [1.0] * 9 and k4h3_list[9:12] == [0.0] * 3 and k4h3_list[12:] == [1.0] * (len(k4h3_list) - 12), k4h3_list
+    # RISE4: P = 103 OVER C = 100 FOUR SESSIONS BACK IS EXACTLY 3% (SESSION 8); 104 OVER 100 AT SESSION 9; 102 OVER 100 DOES NOT
+    assert [index for index, weight in enumerate(rise_list) if weight == 0.0] == [8, 9], rise_list
+    # A NEW TRIGGER WHILE OUT RESTARTS THE COUNT: TRIGGERS AT SESSIONS 9 AND 10 (A FIFTH UP SESSION)
+    restart_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", EXP17_RESTART_LIST)
+    restart_h1_list = get_exp17_weight_list(restart_pdf, "R1_K4_H1")
+    restart_h3_list = get_exp17_weight_list(restart_pdf, "R1_K4_H3")
+    assert [index for index, weight in enumerate(restart_h1_list) if weight == 0.0] == [9, 10], restart_h1_list
+    assert [index for index, weight in enumerate(restart_h3_list) if weight == 0.0] == [9, 10, 11, 12], restart_h3_list
+    # AN UNCHANGED PRICE ENDS A STREAK: UP, UP, UNCHANGED, THEN UP, UP, UP IS A STREAK OF THREE, A FOURTH UP TRIGGERS
+    unchanged_list = EXP17_FLAT_LIST + [(101.0, 101.0), (102.0, 102.0), (102.0, 102.0), (103.0, 103.0), (104.0, 104.0), (105.0, 105.0), (106.0, 106.0), (105.0, 105.0)]
+    unchanged_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", unchanged_list)
+    unchanged_weight_list = get_exp17_weight_list(unchanged_pdf, "R1_K4_H1")
+    assert [index for index, weight in enumerate(unchanged_weight_list) if weight == 0.0] == [12], unchanged_weight_list
+    # AN UNCHANGED DECISION-BAR PRICE IS NOT UP EITHER: P = C(t-1) AT THE FOURTH SESSION
+    equal_list = EXP17_FLAT_LIST + [(101.0, 101.0), (102.0, 102.0), (103.0, 103.0), (103.0, 104.0), (105.0, 105.0)]
+    equal_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", equal_list)
+    assert 0.0 not in get_exp17_weight_list(equal_pdf, "R1_K4_H1")[:10]
+    passed("exp17 mechanics: streak of four by P, out one or three sessions, restart on a new trigger, unchanged price ends a streak, rise of exactly 3%")
+
+
+# FUNCTION: THE THRESHOLD OF THE RISE, AT, ABOVE AND BELOW, NOT DEPENDING ON FLOATING-POINT ROUNDING
+def test_exp17_thresholds():
+    """
+    Returns:
+        None
+    """
+    # C(t-4) = 100 FROM PLAIN PRICES: EXACTLY 3%, 3% + 1e-6 AND 3% - 1e-6
+    close_arr = np.array([100.0, 101.0, 99.0, 100.5])
+    assert exp17_design.get_rise_trigger_bool(103.0, close_arr)
+    assert exp17_design.get_rise_trigger_bool(100.0 * (1.03 + 1e-6), close_arr)
+    assert not exp17_design.get_rise_trigger_bool(100.0 * (1.03 - 1e-6), close_arr)
+    # THE ROUNDING OF A PRODUCT OR A QUOTIENT AT THE EDGE DOES NOT MATTER: 1.1 * 1.03 AND 3.0 / 100 STYLES
+    for base_float in [1.1, 0.07, 33.3, 123.456, 412.17, 0.29]:
+        edge_arr = np.array([base_float, base_float, base_float, base_float])
+        assert exp17_design.get_rise_trigger_bool(base_float * 1.03, edge_arr), base_float
+        assert exp17_design.get_rise_trigger_bool(base_float + base_float * 0.03, edge_arr), base_float
+        assert not exp17_design.get_rise_trigger_bool(base_float * (1.03 - 1e-6), edge_arr), base_float
+    # THE BASE IS THE FOURTH CLOSE BACK, NOT THE THIRD OR THE FIFTH
+    assert exp17_design.get_rise_trigger_bool(103.0, np.array([100.0, 200.0, 200.0, 200.0]))
+    assert not exp17_design.get_rise_trigger_bool(103.0, np.array([200.0, 100.0, 100.0, 100.0]))
+    # TOO FEW CLOSES, A MISSING PRICE OR A NON-POSITIVE BASE NEVER TRIGGER
+    assert not exp17_design.get_rise_trigger_bool(103.0, np.array([100.0, 100.0, 100.0]))
+    assert not exp17_design.get_rise_trigger_bool(np.nan, close_arr)
+    assert not exp17_design.get_rise_trigger_bool(103.0, np.array([0.0, 100.0, 100.0, 100.0]))
+    # STREAK: P ABOVE C(t-1), THEN THREE UP CLOSES; AN UNCHANGED PRICE OR AN UNCHANGED CLOSE IS NOT UP
+    assert exp17_design.get_streak_trigger_bool(104.0, np.array([100.0, 101.0, 102.0, 103.0]))
+    assert not exp17_design.get_streak_trigger_bool(103.0, np.array([100.0, 101.0, 102.0, 103.0]))
+    assert not exp17_design.get_streak_trigger_bool(104.0, np.array([100.0, 101.0, 101.0, 103.0]))
+    assert not exp17_design.get_streak_trigger_bool(104.0, np.array([100.0, 99.0, 102.0, 103.0]))
+    assert not exp17_design.get_streak_trigger_bool(np.nan, np.array([100.0, 101.0, 102.0, 103.0]))
+    assert not exp17_design.get_streak_trigger_bool(104.0, np.array([101.0, 102.0, 103.0]))
+    # A LONGER STREAK COUNTS (ONLY THE LAST FOUR ARE NEEDED); A BREAK FURTHER BACK DOES NOT MATTER
+    assert exp17_design.get_streak_trigger_bool(105.0, np.array([110.0, 100.0, 101.0, 102.0, 103.0, 104.0]))
+    passed("exp17 thresholds: rise at exactly 3%, 3% + 1e-6 and 3% - 1e-6 on plain and awkward bases; streak edges; missing values never trigger")
+
+
+# FUNCTION: THE DECISION BAR ON A FULL DAY AND ON A HALF DAY
+def test_exp17_decision_bar():
+    """
+    Returns:
+        None
+    """
+    # 2010-11-26 CLOSES AT 13:00: ITS LAST BAR STARTS 12:59 AND ITS DECISION BAR IS THE 12:58 BAR; 2010-11-29 IS A FULL DAY
+    ohlcv_pdf = get_synthetic_ohlcv_pdf("2010-11-15", "2010-12-03", start_price_in=100.0, minute_vol_in=0.0, seed_in=3)
+    for column_str in ["open", "high", "low", "close"]:
+        ohlcv_pdf[column_str] = 100.0
+    # A FOUR-SESSION RISE OVER 100: THE HALF DAY'S 12:58 BAR AT 103 (UP), ITS LAST BAR AT 95; THE FULL DAY'S 15:58 BAR AT 103, ITS LAST BAR AT 95
+    set_exp14_bar(ohlcv_pdf, "2010-11-26 12:58", 103.0)
+    set_exp14_bar(ohlcv_pdf, "2010-11-26 12:59", 95.0)
+    set_exp14_bar(ohlcv_pdf, "2010-12-02 15:58", 103.0)
+    set_exp14_bar(ohlcv_pdf, "2010-12-02 15:59", 95.0)
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf)
+    half_idx = get_exp14_session_idx(ohlcv_array_dict, "2010-11-26")
+    full_idx = get_exp14_session_idx(ohlcv_array_dict, "2010-12-02")
+    decision_idx_arr = get_session_decision_idx_dict(ohlcv_array_dict)["decision_idx_arr"]
+    stamp_arr = ohlcv_array_dict["timestamp_index"].tz_convert("America/New_York").strftime("%H:%M")
+    assert stamp_arr[int(decision_idx_arr[half_idx])] == "12:58" and stamp_arr[int(decision_idx_arr[full_idx])] == "15:58"
+    design_obj = exp17_design.get_candidate_design("R1_RISE4_H1")
+    for session_idx, price_float in [(half_idx, 103.0), (full_idx, 103.0)]:
+        view = get_exp17_view(ohlcv_array_dict, session_idx)
+        assert float(view.get_bar_array_dict()["close_arr"][view.decision_bar_idx]) == price_float
+        # P IS THE DECISION BAR'S CLOSE, NOT THE OFFICIAL CLOSE (95): THE RISE TRIGGERS
+        assert design_obj.decide(view) == 0.0, session_idx
+    # AN EARLIER SESSION'S DECISION-BAR PRICE IS ITS SECOND-TO-LAST BAR'S CLOSE, ITS OFFICIAL CLOSE ITS LAST BAR'S
+    view = get_exp17_view(ohlcv_array_dict, half_idx + 1)
+    price_dict = exp17_design.get_session_price_dict(view.get_bar_array_dict(), half_idx + 1, half_idx - 1)
+    assert price_dict["decision_price_arr"].tolist() == [100.0, 103.0] and price_dict["close_arr"].tolist() == [100.0, 95.0]
+    passed("exp17 decision bar: P is the 15:58 close on a full day and the 12:58 close on a half day; an earlier session's P and close come from its own bars")
+
+
+# FUNCTION: THE HOLDING RULE WITHOUT STATE EQUALS THE PLAN'S out_until COUNTER
+def test_exp17_holding_equals_counter():
+    """
+    Returns:
+        None
+    """
+    # EARLIER SESSIONS ARE JUDGED BY THEIR OWN P: SESSION 9 TRIGGERS BY P = 104 WITH C = 99, SO K4_H3 IS STILL OUT AT SESSION 10
+    ohlcv_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", EXP17_MECHANICS_LIST)
+    p_list = [pc[0] for pc in EXP17_MECHANICS_LIST]
+    c_list = [pc[1] for pc in EXP17_MECHANICS_LIST]
+    for candidate_str in exp17_design.CANDIDATE_LIST:
+        assert get_exp17_weight_list(ohlcv_pdf, candidate_str)[:len(p_list)] == get_exp17_reference_list(p_list, c_list, candidate_str), candidate_str
+    assert get_exp17_weight_list(ohlcv_pdf, "R1_K4_H3")[10] == 0.0 and get_exp17_weight_list(ohlcv_pdf, "R1_K4_H1")[10] == 1.0
+    # A TRIGGER THAT ITS OWN OFFICIAL CLOSE WOULD NOT HAVE MADE (P = 98 DOWN, C = 104 UP) IS NOT A TRIGGER, AND A LATER SESSION SEES C = 104
+    reverse_list = EXP17_FLAT_LIST + [(101.0, 101.0), (102.0, 102.0), (103.0, 103.0), (98.0, 104.0), (105.0, 105.0), (104.0, 104.0)]
+    reverse_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", reverse_list)
+    assert get_exp17_weight_list(reverse_pdf, "R1_K4_H1")[9] == 1.0
+    # RANDOM PATHS WITH TIES AND WIDE STEPS: EVERY SESSION OF EVERY CANDIDATE EQUALS THE COUNTER; THE PATHS REACH BOTH TRIGGERS
+    out_count_dict = {name_str: 0 for name_str in exp17_design.CANDIDATE_LIST}
+    for seed_int in [1, 2, 3]:
+        rng = np.random.default_rng(seed_int)
+        _, session_date_list = get_exp17_planted_pdf("2021-03-01", "2022-04-29", [(100.0, 100.0)])
+        count_int = len(session_date_list)
+        p_list, c_list = [100.0], [100.0]
+        for _ in range(count_int - 1):
+            p_float = round(float(np.clip(c_list[-1] + rng.choice(np.arange(-2.0, 3.01, 0.5)), 20.0, 400.0)), 2)
+            p_list.append(p_float)
+            c_list.append(round(float(np.clip(p_float + rng.choice(np.arange(-1.0, 1.01, 0.5)), 20.0, 400.0)), 2))
+        random_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2022-04-29", list(zip(p_list, c_list)))
+        for candidate_str in exp17_design.CANDIDATE_LIST:
+            weight_list = get_exp17_weight_list(random_pdf, candidate_str)
+            assert weight_list == get_exp17_reference_list(p_list, c_list, candidate_str)[:len(weight_list)], (candidate_str, seed_int)
+            out_count_dict[candidate_str] += weight_list.count(0.0)
+    assert all(count > 5 for count in out_count_dict.values()), out_count_dict
+    passed("exp17 holding rule: the stateless trigger window over the last H sessions equals the out_until counter on planted and random paths (3 candidates)")
+
+
+# FUNCTION: WARM-UP: WEIGHT 1 UNTIL FOUR OFFICIAL CLOSES EXIST BEFORE THE SESSION
+def test_exp17_warmup():
+    """
+    Returns:
+        None
+    """
+    # UP EVERY SESSION FROM THE FIRST: SESSION 0 HAS NO PREVIOUS CLOSE, SO NO STREAK OF FOUR EXISTS BEFORE SESSION 4
+    streak_list = [(100.0 + k, 100.0 + k) for k in range(10)]
+    streak_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", streak_list)
+    for candidate_str in ["R1_K4_H1", "R1_K4_H3"]:
+        weight_list = get_exp17_weight_list(streak_pdf, candidate_str)
+        assert weight_list[:4] == [1.0] * 4 and weight_list[4] == 0.0, (candidate_str, weight_list)
+    assert get_exp17_weight_list(streak_pdf, "R1_K4_H1")[4:10] == [0.0] * 6
+    # A 10% RISE PER SESSION IN THE FIRST SESSIONS: WEIGHT 1 UNTIL C(t-4) EXISTS, THEN OUT
+    rise_pdf, _ = get_exp17_planted_pdf("2021-03-01", "2021-03-31", [(100.0, 100.0), (110.0, 110.0), (120.0, 120.0), (130.0, 130.0), (130.0, 130.0), (130.0, 130.0)])
+    assert get_exp17_weight_list(rise_pdf, "R1_RISE4_H1")[:6] == [1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
+    # THE DESIGN RETURNS 1 BELOW SESSION POSITION 4 ON A VIEW OF THAT SESSION TOO
+    ohlcv_array_dict = get_ohlcv_array_dict(streak_pdf)
+    design_obj = exp17_design.get_candidate_design("R1_K4_H1")
+    assert [design_obj.decide(get_exp17_view(ohlcv_array_dict, idx)) for idx in range(6)] == [1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
+    passed("exp17 warm-up: weight 1 for sessions 0-3 even after up moves; the first trigger is possible at session 4")
+
+
+# FUNCTION: NO LOOK-AHEAD: A DECISION READS P, EARLIER OFFICIAL CLOSES AND EARLIER SESSIONS' OWN P ONLY
+def test_exp17_no_lookahead():
+    """
+    Returns:
+        None
+    """
+    # SESSION 9 OF THE MECHANICS PATH TRIGGERS K4_H1 BY P = 104 (ITS OFFICIAL CLOSE 99 IS DOWN)
+    ohlcv_pdf, session_date_list = get_exp17_planted_pdf("2021-03-01", "2021-03-31", EXP17_MECHANICS_LIST)
+    base_dict = get_ohlcv_array_dict(ohlcv_pdf)
+    design_obj = exp17_design.get_candidate_design("R1_K4_H1")
+    assert design_obj.decide(get_exp17_view(base_dict, 9)) == 0.0
+    stamp_arr = ohlcv_pdf["timestamp"].dt.tz_convert("America/New_York")
+    day_arr = stamp_arr.dt.date.to_numpy()
+    clock_arr = stamp_arr.dt.strftime("%H:%M").to_numpy()
+
+    # THE SAME FRAME WITH SOME PRICES CHANGED
+    def get_changed_dict(mask_arr_in, price_float_in):
+        changed_pdf = ohlcv_pdf.copy()
+        for column_str in ["open", "high", "low", "close"]:
+            changed_pdf.loc[mask_arr_in, column_str] = price_float_in
+        return get_ohlcv_array_dict(changed_pdf)
+
+    day = session_date_list[9]
+    # THE SESSION'S OFFICIAL CLOSE (15:59) AND EVERY LATER SESSION CHANGED: THE DECISION IS THE SAME, EVEN ON A VIEW THAT LEAKS THE 15:59 BAR
+    after_mask_arr = (day_arr > day) | ((day_arr == day) & (clock_arr == "15:59"))
+    for price_float in [500.0, 1.0]:
+        after_dict = get_changed_dict(after_mask_arr, price_float)
+        assert design_obj.decide(get_exp17_view(after_dict, 9)) == 0.0
+        assert design_obj.decide(get_exp17_view(after_dict, 9, leak_bool_in=True)) == 0.0
+    # THE 15:58 BAR (P) CHANGED TO A PRICE BELOW C(t-1): THE DECISION CHANGES (IT DOES READ P)
+    p_mask_arr = (day_arr == day) & (clock_arr == "15:58")
+    assert design_obj.decide(get_exp17_view(get_changed_dict(p_mask_arr, 98.0), 9)) == 1.0
+    # AN EARLIER SESSION'S OFFICIAL CLOSE (ITS 15:59 BAR) CHANGED TO A DOWN CLOSE BREAKS THE STREAK; A MID-SESSION BAR DOES NOT
+    earlier_close_mask_arr = (day_arr == session_date_list[8]) & (clock_arr == "15:59")
+    assert design_obj.decide(get_exp17_view(get_changed_dict(earlier_close_mask_arr, 50.0), 9)) == 1.0
+    middle_mask_arr = (day_arr == session_date_list[8]) & (clock_arr == "12:00")
+    assert design_obj.decide(get_exp17_view(get_changed_dict(middle_mask_arr, 500.0), 9)) == 0.0
+    # K4_H3 AT SESSION 10 STILL HOLDS THE TRIGGER OF SESSION 9, MADE BY ITS P: A CHANGE TO SESSION 9'S OFFICIAL CLOSE DOES NOT UNDO IT, A CHANGE TO ITS P DOES
+    h3_obj = exp17_design.get_candidate_design("R1_K4_H3")
+    assert h3_obj.decide(get_exp17_view(base_dict, 10)) == 0.0
+    close9_mask_arr = (day_arr == day) & (clock_arr == "15:59")
+    assert h3_obj.decide(get_exp17_view(get_changed_dict(close9_mask_arr, 110.0), 10)) == 0.0
+    assert h3_obj.decide(get_exp17_view(get_changed_dict(p_mask_arr, 98.0), 10)) == 1.0
+    passed("exp17 no look-ahead: later bars, a session's own official close and a mid-session bar do not move its decision; its P and earlier closes do; an earlier session is judged by its own P")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     try:
@@ -1324,6 +1765,14 @@ if __name__ == "__main__":
         test_exp16_weight_path()
         test_exp16_no_lookahead()
         test_exp16_warmup()
+        test_exp17_interface()
+        test_exp17_scored_span()
+        test_exp17_mechanics()
+        test_exp17_thresholds()
+        test_exp17_decision_bar()
+        test_exp17_holding_equals_counter()
+        test_exp17_warmup()
+        test_exp17_no_lookahead()
         print("Generating synthetic data...", flush=True)
         synthetic_ohlcv_array_dict = get_ohlcv_array_dict(get_synthetic_ohlcv_pdf("2021-01-04", "2023-12-29", minute_vol_in=0.0007, seed_in=23))
         synthetic_daily_pdf = get_daily_feature_pdf(synthetic_ohlcv_array_dict)
