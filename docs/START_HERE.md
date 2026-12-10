@@ -52,12 +52,12 @@ after the next merge.*
 |---|---|
 | As of | 2026-12-10 |
 | Phase | stage 1, supervised; agents phase since 2026-12-06 |
-| Cycles closed | 2 (exp16, exp17) |
+| Cycles closed | 3 (exp16, exp17, exp18) |
 | Next review point | after exp20 (stage-1 plan, section 1.1 point 7) |
 | Work in hand | the recommendations of audit AUD-20261207: R-1 to R-4 built; of R-5 the specification pages are left, of R-7 the README and the queue part of `docs/RUNNER_DESIGN.md`; R-6 before stage 2 |
-| Next | decide on cycle 3 |
+| Next | decide on cycle 4 |
 | Before the first data refresh | find why one `TSSEG` day differs when rebuilt; run the mounted refresh once |
-| Open decisions | cycle 3; where the off-site copy of the records goes; what STOP means in stage 2 |
+| Open decisions | cycle 4; where the off-site copy of the records goes; what STOP means in stage 2 |
 
 ## Which documents are current
 
