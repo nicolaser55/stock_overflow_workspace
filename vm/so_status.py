@@ -859,7 +859,7 @@ def get_confirmed_state_dict(check_list_in, old_state_dict_in, now_utc_in):
     Returns:
         dict: {"confirmed_dict": {key: detail}, "unconfirmed_dict": {key: iso_utc}}
     """
-    # DETERMINE WHICH KEYS WERE SEEN WITHIN CONFIRM_MAX_AGE_MIN_INT
+    # KEEP ALREADY-CONFIRMED KEYS CONFIRMED; APPLY 60-MINUTE WINDOW ONLY TO UNCONFIRMED KEYS
     now_utc = now_utc_in.astimezone(datetime.timezone.utc)
     now_iso_str = get_utc_iso_str(now_utc)
     old_unconf_dict = old_state_dict_in.get("unconfirmed_dict") if isinstance(old_state_dict_in, dict) else {}
@@ -868,7 +868,6 @@ def get_confirmed_state_dict(check_list_in, old_state_dict_in, now_utc_in):
     old_conf_dict = old_state_dict_in.get("confirmed_dict") if isinstance(old_state_dict_in, dict) else {}
     if not isinstance(old_conf_dict, dict):
         old_conf_dict = {}
-    old_run_dt = get_parsed_utc_dt(old_state_dict_in.get("run_utc")) if isinstance(old_state_dict_in, dict) else None
 
     confirmed_dict = {}
     unconfirmed_dict = {}
@@ -879,12 +878,10 @@ def get_confirmed_state_dict(check_list_in, old_state_dict_in, now_utc_in):
             continue
         needs_confirm_bool = bool(chk_dict.get("confirm_bool")) or (level_str == "unknown")
         detail_str = f"[{level_str}] {chk_dict['detail_str']}" if level_str == "unknown" else chk_dict["detail_str"]
-        if not needs_confirm_bool:
+        if not needs_confirm_bool or key_str in old_conf_dict:
             confirmed_dict[key_str] = detail_str
             continue
         prev_dt = get_parsed_utc_dt(old_unconf_dict.get(key_str))
-        if prev_dt is None and key_str in old_conf_dict:
-            prev_dt = old_run_dt
         if prev_dt is not None and 0 <= (now_utc - prev_dt).total_seconds() <= CONFIRM_MAX_AGE_MIN_INT * 60:
             confirmed_dict[key_str] = detail_str
         else:

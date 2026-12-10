@@ -146,6 +146,7 @@ The install and test steps are in the project runbooks `claude/RUNBOOK_2026-11-1
   `token` (agent token expiry date at least 14 days away — when renewing the agent token, also update
   `AGENT_TOKEN_EXPIRY_DATE_STR` in `vm/so_status.py`), `clock` (NTP synchronized), `memory` (`MemAvailable` >=5%), and
   `disk` (`/` and `/srv` <=90% used). Checks that can look stale right after host sleep require confirmation across two
-  runs at most 60 minutes apart; `unknown` collector failures also require confirming. Status mode and the login notice
+  runs at most 60 minutes apart before alerting; once confirmed, a key stays confirmed across longer gaps until it
+  returns to ok. `unknown` collector failures also require confirming. Status mode and the login notice
   warn if `status.json` is missing or over 60 minutes old. **Known limit:** a watcher on so-vm cannot report that so-vm
   itself is off. Check its logs with `journalctl -u so-watch.service`.

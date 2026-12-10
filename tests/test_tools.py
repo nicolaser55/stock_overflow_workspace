@@ -3375,6 +3375,24 @@ def test_so_status():
     t3h = t0 + datetime.timedelta(hours=3)
     r3 = mod.get_confirmed_state_dict(confirm_checks_list, state1_dict, t3h)
     assert "clock" not in r3["confirmed_dict"] and "clock" in r3["unconfirmed_dict"]
+    # CONFIRMED KEY STAYS CONFIRMED 3 HOURS LATER (NO MAIL); DROPPED WHEN OK (ALL CLEAR)
+    confirmed_state_dict = {
+        "run_utc": mod.get_utc_iso_str(t15),
+        "confirmed_dict": r2["confirmed_dict"],
+        "unconfirmed_dict": {},
+        "last_mailed_keys_list": ["clock"],
+        "last_mailed_utc": mod.get_utc_iso_str(t15),
+        "mail_owed_bool": False,
+    }
+    t15_plus_3h = t15 + datetime.timedelta(hours=3)
+    r_still = mod.get_confirmed_state_dict(confirm_checks_list, confirmed_state_dict, t15_plus_3h)
+    assert "clock" in r_still["confirmed_dict"] and "clock" not in r_still["unconfirmed_dict"]
+    assert not mod.get_mail_decision_dict(confirmed_state_dict, r_still["confirmed_dict"], t15_plus_3h)["send_bool"]
+    ok_clock_list = [mod.make_check_dict("clock", "ok", "NTPSynchronized=yes", True)]
+    r_cleared = mod.get_confirmed_state_dict(ok_clock_list, confirmed_state_dict, t15_plus_3h)
+    assert "clock" not in r_cleared["confirmed_dict"] and "clock" not in r_cleared["unconfirmed_dict"]
+    m_clock_clear = mod.get_mail_decision_dict(confirmed_state_dict, r_cleared["confirmed_dict"], t15_plus_3h)
+    assert m_clock_clear["send_bool"] and "all clear" in m_clock_clear["subject_str"]
 
     # 5. MAIL DECISIONS
     m_empty = mod.get_mail_decision_dict({}, {}, t0)
