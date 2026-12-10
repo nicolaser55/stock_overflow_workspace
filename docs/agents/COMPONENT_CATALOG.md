@@ -158,6 +158,24 @@ the coder's.
 - Used by: exp17
 - Added: 2026-12-10, pull request of branch agent/exp17-index-reversal
 
+### Stateless month-end schedule (`experiments/exp18_season_opener_exit/design.py`; kept in the experiment, not shared)
+- Purpose: a weight set at each month-end decision and kept until the next one, without state in the design object, so a
+  view built at any one session gives the weight in force there.
+- Contract: at session t, the latest month-end decision falls in month d = this month when `is_month_end_session_bool`
+  (`calendar_rules.py`: weekdays less scheduled NYSE holidays, known in advance, never read from later sessions), else
+  the month before. `get_session_price_dict(bar_dict, session_idx, first_session_idx)` gives the official closes and
+  decision-bar prices of earlier sessions (as in exp17); the month-end session of an earlier month is the last session of
+  the month in `bar_dict["session_date_list"]`. The month being decided uses P_t, and a weight kept after that month-end
+  keeps the P of that session (not the finished month's close). `get_opener_return_list` / `get_signal_float` /
+  `get_weak_bool` (threshold with a 1e-9 tolerance) are pure functions.
+- Use when: a rule decided once a month (or quarter) on closes and held in between. Not when: a long look-back beyond
+  `LOOKBACK_SESSION_COUNT_INT` sessions (1000; a month at the window's start is not counted) or a rule needing another bar.
+- Protected: no (an experiment file); not an `so/` helper, so not in any helper hash.
+- Tests: `tests/test_experiments.py::test_exp18_reference_on_random_paths` (against an independent stateful
+  implementation of the plan's schedule), `test_exp18_mechanics`, `test_exp18_no_lookahead`
+- Used by: exp18
+- Added: 2026-12-10, pull request of branch agent/exp18-season-opener-exit
+
 ## Runner interfaces a design uses
 
 ### The design module (`docs/RUNNER_DESIGN.md`, "What a new experiment writes"; template `experiments/_template/design.py`)
