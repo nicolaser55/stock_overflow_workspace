@@ -349,8 +349,7 @@ def get_plan_candidate_dict(plan_text_in, candidate_list_in):
         plan_name_list = []
         for row_str in block_list[2:]:
             row_cell_list = [cell.strip().strip("`*").strip() for cell in row_str.strip("|").split("|")]
-            if col_int < len(row_cell_list):
-                plan_name_list.append(row_cell_list[col_int])
+            plan_name_list.append(row_cell_list[col_int] if col_int < len(row_cell_list) else "")
         break
     # TABLE FOUND: SETS MUST BE EQUAL AND NEITHER SIDE MAY REPEAT A NAME
     if plan_name_list is not None:

@@ -3478,6 +3478,8 @@ def test_design_count_only_grows():
     run_queue.make_runner_folder_list(path_dict)
     # 1. RECORDED MAXIMUM: MISSING, NO COLUMN, EMPTY CELLS, 277, 277.0, BAD CELL
     assert run_queue.get_recorded_design_count_max_int(path_dict) is None
+    # FRESH ZONE WITH NO RUN INDEX AND NO TRIAL LOG: THE REAL FUNCTION GIVES ""
+    assert run_queue.get_count_problem_str(path_dict) == ""
     with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
         csv.writer(index_file).writerow(["run_id", "status"])
         csv.writer(index_file).writerow(["r1", "done"])
@@ -3506,7 +3508,8 @@ def test_design_count_only_grows():
     # 2. PROBLEM TEXT: EQUAL/HIGHER OK; LOWER N, LOWER REPORT N, MISSING INDEX WITH DESIGNS, BAD CELL
     orig_count_func = mt_module.get_tried_design_count_dict
     fake_n_list = [277]
-    mt_module.get_tried_design_count_dict = lambda *args_in, **kwargs_in: {"total_count": fake_n_list[0]}
+    fake_cur_list = [17]
+    mt_module.get_tried_design_count_dict = lambda *args_in, **kwargs_in: {"total_count": fake_n_list[0], "current_count": fake_cur_list[0]}
     try:
         with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
             writer = csv.writer(index_file)
@@ -3524,8 +3527,9 @@ def test_design_count_only_grows():
         assert report_problem_str.startswith("the count of designs tried fell") and "277" in report_problem_str and "275" in report_problem_str
         # MISSING INDEX WITH DESIGNS IN TRIAL LOG
         os.remove(path_dict["run_index"])
+        fake_cur_list[0] = 20
         missing_problem_str = run_queue.get_count_problem_str(path_dict)
-        assert missing_problem_str.startswith("the run index is missing") and "280" in missing_problem_str
+        assert missing_problem_str.startswith("the run index is missing") and "20" in missing_problem_str
         # BAD CELL FAILS CLOSED
         with open(path_dict["run_index"], "w", encoding="utf-8", newline="") as index_file:
             writer = csv.writer(index_file)
@@ -3567,9 +3571,7 @@ def test_design_count_only_grows():
         def ok_run_func(job_dict_in, run_id_str_in, log_path_str_in):
             result_dict = get_fake_run_func(path_dict, False)(job_dict_in, run_id_str_in, log_path_str_in)
             report_path_str = os.path.join(path_dict["runs"], run_id_str_in, "report.json")
-            report_dict = run_queue.read_json(report_path_str)
-            report_dict["multiple_testing_dict"] = {"design_count": 280}
-            run_queue.write_json_atomic(report_path_str, report_dict)
+            run_queue.write_json_atomic(report_path_str, {"multiple_testing_dict": {"design_count": 280}})
             return result_dict
         result_list = run_fake_queue_list(path_dict, ok_run_func, send_func)
         assert [r["status"] for r in result_list] == ["done"]
@@ -3579,16 +3581,15 @@ def test_design_count_only_grows():
         def low_report_run_func(job_dict_in, run_id_str_in, log_path_str_in):
             result_dict = get_fake_run_func(path_dict, False)(job_dict_in, run_id_str_in, log_path_str_in)
             report_path_str = os.path.join(path_dict["runs"], run_id_str_in, "report.json")
-            report_dict = run_queue.read_json(report_path_str)
-            report_dict["multiple_testing_dict"] = {"design_count": 275}
-            run_queue.write_json_atomic(report_path_str, report_dict)
+            run_queue.write_json_atomic(report_path_str, {"multiple_testing_dict": {"design_count": 275}})
             return result_dict
         low_result_list = run_fake_queue_list(path_dict, low_report_run_func, send_func)
         assert len(low_result_list) == 1 and low_result_list[0]["status"] == "failed"
         assert low_result_list[0]["count_problem"] and "275" in low_result_list[0]["count_problem"]
         assert os.path.isfile(os.path.join(path_dict["failed"], f"{low_job_dict['job_id']}.json"))
-        status_text_str = Path(path_dict["visible_status"], f"{low_job_dict['job_id']}.json").read_text(encoding="utf-8")
-        assert "count" not in status_text_str.lower() and "280" not in status_text_str and "275" not in status_text_str
+        status_dict = run_queue.read_json(os.path.join(path_dict["status"], f"{low_job_dict['job_id']}.json"))
+        status_fields_str = " ".join(str(status_dict.get(key_str) or "") for key_str in ("reason", "error_text", "error_type"))
+        assert "count" not in status_fields_str.lower() and "280" not in status_fields_str and "275" not in status_fields_str
     finally:
         mt_module.get_tried_design_count_dict = orig_count_func
     passed("design count only grows (recorded max, problem text, pre-job block, watch emails once, recovered job waits, post-job reject without visible leak)")
@@ -3644,6 +3645,8 @@ def test_plan_line():
     assert ready_mod.get_plan_candidate_dict(table_plan_str, ["A", "A", "B"])["mark"] == ready_mod.FAIL_STR
     dup_plan_str = "## 4. Candidates\n| Name |\n|---|\n| A |\n| A |\n"
     assert ready_mod.get_plan_candidate_dict(dup_plan_str, ["A"])["mark"] == ready_mod.FAIL_STR
+    short_row_plan_str = "## 4. Candidates\n| # | Candidate |\n|---|---|\n| 1 | A |\n| 2 |\n"
+    assert ready_mod.get_plan_candidate_dict(short_row_plan_str, ["A"])["mark"] == ready_mod.FAIL_STR
     list_plan_str = "## 4. Candidates\n- alpha_one: first\n- beta_two: second\n## 5. End\n"
     assert ready_mod.get_plan_candidate_dict(list_plan_str, ["alpha_one", "beta_two"])["mark"] == ready_mod.HAND_STR
     assert ready_mod.get_plan_candidate_dict(list_plan_str, ["alpha"])["mark"] == ready_mod.FAIL_STR

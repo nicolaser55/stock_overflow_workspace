@@ -2170,7 +2170,9 @@ def get_count_problem_str(path_dict_in, report_count_in=None):
     try:
         from so.core.multiple_testing import get_tried_design_count_dict
         trial_log_str = os.path.join(os.path.dirname(path_dict_in["run_index"]), "trial_log.csv")
-        current_count_int = int(get_tried_design_count_dict(trial_log_str)["total_count"])
+        count_dict = get_tried_design_count_dict(trial_log_str)
+        current_count_int = int(count_dict["current_count"])
+        total_count_int = int(count_dict["total_count"])
         if not os.path.isfile(path_dict_in["run_index"]):
             if current_count_int > 0:
                 return f"the run index is missing while the trial log holds {current_count_int} designs"
@@ -2178,8 +2180,8 @@ def get_count_problem_str(path_dict_in, report_count_in=None):
         recorded_max_int = get_recorded_design_count_max_int(path_dict_in)
         if recorded_max_int is None:
             return ""
-        if current_count_int < recorded_max_int:
-            return f"the count of designs tried fell from {recorded_max_int} to {current_count_int}"
+        if total_count_int < recorded_max_int:
+            return f"the count of designs tried fell from {recorded_max_int} to {total_count_int}"
         if report_count_in is not None and report_count_in != "":
             report_count_int = (report_count_in if isinstance(report_count_in, int)
                                 else int(float(str(report_count_in).strip())))
