@@ -288,7 +288,7 @@ experiments below are protocol 1.0 and keep their assignment; they are not relab
 | **C** Calendar and event windows | 2 | 1 | exp15 (C2 pre-turn-of-month exit; variant 1 of 5, 4 candidates; run 2026-11-18: fail, behind buy-and-hold even at zero slippage, random timing at the median); exp18 (C6 earnings-season cycle; variant 1 of 5, 3 candidates; selected 2026-12-10, run 2026-12-10, cycle 3 of R6; purpose: pipeline learning; agent era: no grade here) | C3-C5 weak (screen 2026-11-18); C1 deferred 2026-11-17 |
 | **I** Intraday | 1 | 2 | exp14 (I1 last-half-hour exit on weak days; variant 1 of 5, 6 candidates; run 2026-11-16: fail, the gain disappears after costs) | I2, I3 |
 | **R** Short-term reversal | 1 | 2 | exp17 (R1 short-term overbought step-aside; variant 1 of 5, 3 candidates; selected 2026-12-10, run 2026-12-10, cycle 2 of R6; purpose: pipeline learning; agent era: no grade here) | R2 |
-| **M** Macro and valuation | 0 | 3 | — | M1, M2 (T3 could move here as a macro idea) |
+| **M** Macro and valuation | 0 | 3 | — | M3 (low; added 2026-12-12, needs data 5.6; one experiment agreed); M1, M2 (T3 could move here as a macro idea) |
 
 Points to settle when resuming:
 - exp12 + exp13 used 2 variants under one idea (two protocol versions in all: exp12 1.0 and the derived exp13 1.0;
@@ -312,6 +312,7 @@ rule, revision policy). The availability clock is what keeps a rule from seeing 
 | 5.3 | Macro release calendar (CPI, Employment Situation; date and time) | C3 | release time | |
 | 5.4 | Unemployment rate **first releases** (vintages, e.g. ALFRED UNRATE) | M2 (T3) | release date | The revised series leaks future information |
 | 5.5 | Shiller CAPE, monthly | M1 | with its publication lag | Low power in 20 years; lowest priority |
+| 5.6 | 10-year Treasury yield (FRED DGS10), daily, with vintages | M3 | the DTB3 clock | Collected by `stock_overflow_infra` (data contract version 3); registration in `so.core.point_in_time` pending (a judge change) |
 
 Data we already have: SPY 1-minute bars from 2005, VIX and VIX3M (1-minute and daily; VIX3M starts later), the daily
 feature set `TSDAY`. Ideas I1-I3, V1, X1, R1, R2, C2, C4, C5 need nothing new.

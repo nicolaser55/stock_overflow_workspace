@@ -23,6 +23,7 @@ not what we observed. Where a source was not checked, the entry says so.*
   (2026-11-18) found none that clearly passes the two criteria below: the published edges are mostly in being invested
   at good times, which buy-and-hold already captures, not in being out at bad times. Re-checked when the next idea is picked.
   Added 2026-12-10 for cycle 3: C6 (used, exp18; promise low; purpose: pipeline learning).
+  Added 2026-12-12: M3 (needs data 5.6; promise low; purpose: research; one experiment agreed).
 - **Choosing among eligible ideas (decided by Nicolas on 2026-11-17):** prefer ideas that trade rarely and stay
   invested most of the time (costs removed exp14's small gross gain), and ideas whose effect was replicated out of
   sample (other periods, other markets) over a single large reported effect. Re-check the suggested order against
@@ -332,6 +333,35 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 - *Mechanism:* out when unemployment rises above its trend. Overlaps T3; listed as the single-signal control.
 - *Data:* unemployment vintages (Nicolas).
 
+**M3. Yield-curve spread screen (Resnick & Shoesmith)** · key `M:yield_curve_spread` · **Promise: low**
+- *Status (2026-12-12):* **needs data 5.6** (eligible once DGS10 is registered; one experiment agreed, purpose: research)
+- *Mechanism:* a flat or inverted yield curve (long rate close to or below the 3-month bill rate) has come before US
+  recessions and bear markets. Resnick & Shoesmith (*Financial Analysts Journal* 2002) turn the 10-year-plus minus
+  3-month spread into a probability of a bear market in the next month, and hold bills while that probability is high.
+- *Rule sketch:* checked once a month, on the month's last session, using the latest values available then under the
+  DTB3 clock: out (cash) for the next month when DGS10 minus DTB3 is below a threshold, invested otherwise. The three
+  thresholds are the paper's own screens, mapped from its probit estimated with data through December 1999 (its
+  Table 2): 50% bear-market probability at a spread of −0.83 points, 40% at −0.17, 30% at 0.55. Fixed in 2002, so
+  nothing is fitted on our data (which could not label bear markets before 2006 anyway). One variant, three candidates.
+- *Time out:* small; not estimated. By published accounts the 10-year minus 3-month spread was inverted in 2006-07
+  (general knowledge, not re-checked) and from 2022-10-25 to 2024-12-13; the strictest screen (−0.83)
+  may fire mostly in 2022-24 (inferred, not checked against data).
+- *Data:* DTB3 (registered) and DGS10 (FRED, with vintages, collected by `stock_overflow_infra`; must be registered
+  in `so.core.point_in_time` with the DTB3 clock first: data 5.6). The paper used the composite 10-year-plus Treasury
+  yield; DGS10 is a close substitute with a small level difference, to be stated in the protocol.
+- *Evidence:* Resnick & Shoesmith (read in full), out of sample 1971-1999, monthly switch between the S&P 500 and
+  30-day bills: the 50% screen returned 16.46% against 14.17% for buy-and-hold (Table 3A), so in the months out the
+  market earned less than the bills, in aggregate. Weak points in the same paper: 1991-1999 equal or worse (Table 3D); the gain came
+  from 1973-74 and 1980-82 (p. 87); no trading costs; the market-timing test is significant only for the 50% screen
+  (Table 4); a continuous-weight version did not work (note 7). Against: Fama & French (working paper, July 2019),
+  US 1975-2018, found that switching to bills when the curve inverted lost against the market for all six spreads
+  and all horizons they tried (Table 4). Moench & Stein (*JFQA* 2025) report gains only as mean-variance utility, not
+  as months out earning less than cash. No test of this rule on data after 2020 found. The paper's sample ends in 1999, before ours.
+- *Caveats:* very few episodes in our span, so the test has almost no power; in 2022-24 the curve inverted, no
+  recession followed and stocks rose, which counts against the rule. Monthly decisions at month-end resemble the
+  timing, not the signal, of the turn-of-month and exit-rule experiments already run. Low turnover: a handful of
+  switches in 20 years.
+
 #### Anchors (X)
 
 **X1. Nearness to the 52-week high** · key `X:near_52w_high` · **Promise: medium-low**
@@ -363,6 +393,9 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 | **Daily 200-day trend exit** | Already exp04<!-- nicolas-only --> (+86.10% vs +256.72% on total returns; +45.46% on price returns)<!-- /nicolas-only --> | judge v1 baseline, 2026-11-10 |
 | **Pre-holiday effect** | I could not access a recent study; not checked | — |
 | **Day-of-week (Monday) effect** | Not researched; generally reported to have weakened | — |
+| **Month-end rebalancing pressure** (out at month-end after stocks beat bonds) | Shown only as regression slopes and a long-short futures strategy, never as time out earning less than cash; sample 1997-2023 covers our development span; month-end timing already tried (checked 2026-12-12) | Harvey, Mazzoleni & Melone, NBER working paper 33554 (December 2025 version) |
+| **Stock-bond correlation regimes** | Only stock/bond mixes, never cash; thresholds set in sample (checked 2026-12-12) | McMillan, *Quantitative Finance and Economics* 2018 |
+| **10-year rate shocks** | Negligible relation to later stock returns; not tradable (checked 2026-12-12) | CXO Advisory |
 
 ---
 
@@ -405,3 +438,7 @@ Kurov et al. paper below), Lakonishok & Smidt 1988 (via Quantpedia).
 - Boyarchenko, Larsen & Whelan; "The Disappearing Overnight Drift" — https://libertystreeteconomics.newyorkfed.org/2026/07/the-disappearing-overnight-drift/
 - Guo, "Earnings Extrapolation and Predictable Stock Market Returns", RFS 2025 (read: the 2022 working paper) — https://doi.org/10.1093/rfs/hhaf020
 - Guo & Wachter, "Correlation Neglect in Asset Prices", NBER working paper 35753, 2026 — https://doi.org/10.3386/w35753
+- Resnick & Shoesmith, "Using the Yield Curve to Time the Stock Market", FAJ 2002 (read in full) — https://doi.org/10.2469/faj.v58.n3.2540
+- Fama & French, inverted yield curves and expected stock returns, working paper, July 2019 (read; no DOI found)
+- Moench & Stein, yield-curve recession risk and stock returns, JFQA 2025 (read: the accepted version) — https://doi.org/10.1017/s0022109025102093
+- Harvey, Mazzoleni & Melone, NBER working paper 33554 (read: the December 2025 version) — https://www.nber.org/papers/w33554
