@@ -12,7 +12,8 @@ Why: the planner's account is untrusted, and the coder must never read section 1
 or result number anywhere else in the plan. This script reads the plan safely (no symlink, regular file only, size
 limit, strict UTF-8, no control characters), checks the header, sections, idea status, family ledger and designing
 models, strips section 1, scans the approved text for grade vocabulary, grade sentences, run ids and result-like text
-(including across line wraps), stages the approved text in ~/plan_stage/ for Nicolas to read, and with --approve
+(including across line wraps, and grades in free wording: an outcome word such as "failed" in a sentence that points at
+earlier runs, ideas or keys, 2026-12-12), stages the approved text in ~/plan_stage/ for Nicolas to read, and with --approve
 installs only the exact hash read into /srv/so/plans/approved/ without overwriting, appending one row to APPROVALS.csv.
 
 Refuses unless the account is nico, the clone has no change to tracked files, and HEAD = origin/main after a fetch.
@@ -78,6 +79,20 @@ BLINDING_WORD_PATTERN = re.compile(
     re.IGNORECASE,
 )
 RUN_ID_PATTERN = re.compile(r"exp\d{2}_\w+_\d{20}")
+# GRADES IN FREE WORDING (2026-12-12): AN OUTCOME WORD IN THE SAME SENTENCE AS A WORD THAT POINTS AT EARLIER WORK, E.G.
+# "a similar bet already failed under several keys" (P-20261210-03, removed by hand). Present-tense predictions ("fails
+# even with zero slippage") and stop rules ("stop if the look-ahead test failed") have no such word and stay clean.
+OUTCOME_WORD_PATTERN = re.compile(
+    r"\b(?:failed|passed|succeeded|worked|lost|underperformed|outperformed|failures?|successes|successful|unsuccessful|"
+    r"no better than|did not (?:work|pass|beat|survive|hold up)|didn't (?:work|pass|beat|survive|hold up))\b",
+    re.IGNORECASE,
+)
+EARLIER_WORK_PATTERN = re.compile(
+    r"\bexp\d{2}\b|\b[A-Z]\d{1,2}\b|\b(?:earlier|previous|previously|prior|already|so far|last time|again|similar|"
+    r"experiments?|ideas?|keys?|family|families|cycles?|history|historically|tried)\b",
+    re.IGNORECASE,
+)
+SENTENCE_SPLIT_PATTERN = re.compile(r"(?<=[.!?;])\s+")
 
 
 # CLASS: A STOP WITH ITS MESSAGE
@@ -233,6 +248,9 @@ def get_blinding_reason_list(text_str_in, grade_phrase_list_in, reason_phrase_li
         reason_list.append("grade vocabulary")
     if RUN_ID_PATTERN.search(text_str_in):
         reason_list.append("a run id")
+    if any(OUTCOME_WORD_PATTERN.search(sentence_str) and EARLIER_WORK_PATTERN.search(sentence_str)
+           for sentence_str in SENTENCE_SPLIT_PATTERN.split(text_str_in)):
+        reason_list.append("an outcome word next to earlier work (a grade in free wording)")
     return reason_list
 
 

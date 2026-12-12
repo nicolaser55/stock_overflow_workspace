@@ -2718,6 +2718,20 @@ def test_plan_approval():
     assert run_check(plan_str_in=valid_plan_str.replace(sec6_marker_str, "See exp15_pre_tom_exit_20261118170138683759."))["problem_list"]
     leak_res_dict = run_check(plan_str_in=valid_plan_str.replace(sec6_marker_str, "exp15 returned +203.68% in backtest."))
     assert leak_res_dict["problem_list"] and all("203" not in msg_str for msg_str in leak_res_dict["problem_list"]), leak_res_dict["problem_list"]
+    # 3b. GRADES IN FREE WORDING (2026-12-12): OUTCOME WORD + EARLIER WORK IN ONE SENTENCE, ALSO ACROSS A LINE WRAP
+    free_flag_list = ["The planner sees that a similar bet already failed under several keys.",
+                      "exp15 did not work, so this version moves the window.",
+                      "Earlier ideas in this family lost to buy-and-hold.",
+                      "The X1 run was no better than holding.",
+                      "This mechanism already\nfailed once."]
+    for free_str in free_flag_list:
+        free_res_dict = run_check(plan_str_in=valid_plan_str.replace(sec6_marker_str, free_str))
+        assert any("free wording" in msg_str for msg_str in free_res_dict["problem_list"]), free_str
+    free_clean_list = ["Expected direction: fails even with zero slippage; the look-ahead check passes.",
+                       "If the look-ahead test failed, stop and ask.",
+                       "Stop and ask when a synthetic test failed twice."]
+    for free_str in free_clean_list:
+        assert run_check(plan_str_in=valid_plan_str.replace(sec6_marker_str, free_str))["problem_list"] == [], free_str
     # 4. SAFE READING: BAD NAMES, SYMLINK (POSIX), SIZE LIMIT, INVALID UTF-8, ESCAPE CHARACTER
     tmp_root_str = tempfile.mkdtemp(prefix="so_plan_test_")
     try:
@@ -2809,7 +2823,7 @@ def test_plan_approval():
     finally:
         shutil.rmtree(tmp_root_str)
     passed("plan approval (vm/so_plan.py): valid plan passes check and approve modes, all 18 single defects rejected, "
-           "section 1 stripped, blinding scan catches grade words, wrapped REASON_DICT sentences, run ids and result "
+           "section 1 stripped, blinding scan catches grade words, grades in free wording, wrapped REASON_DICT sentences, run ids and result "
            "numbers without leaking digits while allowing zero-slippage wording, safe reading refuses bad names, "
            "symlinks, oversized files, invalid UTF-8 and control characters, and approval installs mode 0640 once with "
            "one APPROVALS.csv row without overwriting")
