@@ -37,9 +37,10 @@ _DATA_PATH_SUFFIX_DICT = {
     "LOCAL_VIX_DAILY_DATA_FILE_PATH_STR": "store01_rawzone/ibkr_vix_family/vix_daily/",
     "LOCAL_VIX3M_1MIN_DATA_FILE_PATH_STR": "store01_rawzone/ibkr_vix_family/vix3m_1min/",
     "LOCAL_VIX3M_DAILY_DATA_FILE_PATH_STR": "store01_rawzone/ibkr_vix_family/vix3m_daily/",
-    # THE PUBLIC NON-PRICE SOURCES WRITTEN BY stock_overflow_infra (DATA CONTRACT VERSION 2; READ ONLY THROUGH so.core.external_data)
+    # THE PUBLIC NON-PRICE SOURCES WRITTEN BY stock_overflow_infra (DATA CONTRACT VERSION 3; READ ONLY THROUGH so.core.external_data)
     "LOCAL_SPY_DIVIDENDS_PATH_STR": "store01_rawzone/spy_dividends/",
     "LOCAL_TBILL_3M_PATH_STR": "store01_rawzone/fred_dtb3/",
+    "LOCAL_TREASURY_10Y_PATH_STR": "store01_rawzone/fred_dgs10/",
     # THE PIPELINE FOLDERS (STEPS 00-04 WORKZONE, STEP 05 GOLDZONE, STEP 06 WORKZONE)
     "LOCAL_DQ_REPORT_DATA_FILE_PATH_STR": "store02_workzone/step00_data_quality_report/",
     "LOCAL_PA_OHLCV_DATA_FILE_PATH_STR": "store02_workzone/step01_PA_ohlcv_data/",

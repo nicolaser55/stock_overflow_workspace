@@ -103,8 +103,13 @@ after the observation, at 16:30 New York.
 | `vintage_kind` | str | `first_seen`, `rule_based_backfill` or `revision` |
 | `ingest_run_id` | str | provenance |
 
-The engine credits dividends and the cash rate itself (total returns); a design reads these two only to use them as
-features.
+### TREASURY_10Y (feature, vintage): 10-year Treasury yield, FRED DGS10
+Loader `so.core.external_data.read_treasury_10y_pdf`. Constant-maturity yield, investment basis, percent (not a discount
+rate). The same columns, key (`observation_date`), row kinds and clock as TBILL_3M: available at the later of the vintage
+date and the next US federal business day after the observation, at 16:30 New York. NaN where FRED published no value.
+
+The engine credits dividends and the cash rate itself (total returns); a design reads these sources only to use them as
+features. The engine does not use TREASURY_10Y.
 
 ## Derived caches (computed from the SPY bars; not revised: a regeneration replaces them)
 

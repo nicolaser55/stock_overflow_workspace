@@ -491,6 +491,11 @@ SOURCE_SPEC_DICT = {
                  "availability_func": keep_vintage_available_ts_pdf, "revision_policy": "vintage", "vintage_key_list": ["observation_date"],
                  "revision_reason": "FRED revises H.15 rates. ALFRED keeps every vintage; the first release and each changed value are rows with their own available_ts.",
                  "role": "feature", "holdout": "development boundary; runner window end"},
+    "TREASURY_10Y": {"loader": "so.core.external_data.read_treasury_10y_pdf", "time_zone": NY_TZ_STR,
+                     "timestamp_convention": "available_ts stored on each row (ingest data contract v3, the DTB3 clock): the later of the ALFRED vintage date and the next US federal business day after the observation, at 16:30 New York",
+                     "availability_func": keep_vintage_available_ts_pdf, "revision_policy": "vintage", "vintage_key_list": ["observation_date"],
+                     "revision_reason": "FRED revises H.15 yields (DGS10, the DTB3 layout and clock, data contract v3). ALFRED keeps every vintage; the first release and each changed value are rows with their own available_ts.",
+                     "role": "feature", "holdout": "development boundary; runner window end"},
     "TSIND": {"loader": "so.core.local_file_management.read_date_range_csv_files_from_path", "time_zone": NY_TZ_STR,
               "timestamp_convention": "snapshot bar start; extrema confirmed PA_EXTREMA_ORDER bars later",
               "availability_func": add_cache_available_ts_pdf, "revision_policy": "not revised",
@@ -553,7 +558,7 @@ def unregister_source(source_name_str_in):
         None
     """
     # KEEP THE BUILT-IN SOURCES
-    if source_name_str_in not in SOURCE_SPEC_DICT or source_name_str_in in ("SPY_1MIN", "VIX_1MIN", "VIX_DAILY", "VIX3M_1MIN", "VIX3M_DAILY", "SPY_DIVIDENDS", "TBILL_3M", "TSIND", "TSSEG", "TSCTX", "TSDAY", "TSDAY_FWD", "TSBAR"):
+    if source_name_str_in not in SOURCE_SPEC_DICT or source_name_str_in in ("SPY_1MIN", "VIX_1MIN", "VIX_DAILY", "VIX3M_1MIN", "VIX3M_DAILY", "SPY_DIVIDENDS", "TBILL_3M", "TREASURY_10Y", "TSIND", "TSSEG", "TSCTX", "TSDAY", "TSDAY_FWD", "TSBAR"):
         raise ValueError(f"{source_name_str_in} is not a test source.")
     # DROP THE TEST SOURCE
     del SOURCE_SPEC_DICT[source_name_str_in]
@@ -1123,6 +1128,9 @@ def get_registry_frame_pdf(source_name_str_in, end_date_in):
     if source_name_str_in == "TBILL_3M":
         from so.core.external_data import read_tbill_3m_pdf
         return read_tbill_3m_pdf(end_str, enforce_holdout_bool_in=True)
+    if source_name_str_in == "TREASURY_10Y":
+        from so.core.external_data import read_treasury_10y_pdf
+        return read_treasury_10y_pdf(end_str, enforce_holdout_bool_in=True)
     # CACHE FOLDERS (DATE-STAMPED FILES, EXCEPT THE DAILY TABLE)
     from so import paths
     from so.core.local_file_management import read_csv_files_from_path, read_date_range_csv_files_from_path

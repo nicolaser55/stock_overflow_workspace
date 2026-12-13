@@ -312,7 +312,7 @@ rule, revision policy). The availability clock is what keeps a rule from seeing 
 | 5.3 | Macro release calendar (CPI, Employment Situation; date and time) | C3 | release time | |
 | 5.4 | Unemployment rate **first releases** (vintages, e.g. ALFRED UNRATE) | M2 (T3) | release date | The revised series leaks future information |
 | 5.5 | Shiller CAPE, monthly | M1 | with its publication lag | Low power in 20 years; lowest priority |
-| 5.6 | 10-year Treasury yield (FRED DGS10), daily, with vintages | M3 | the DTB3 clock | Collected by `stock_overflow_infra` (data contract version 3); registration in `so.core.point_in_time` pending (a judge change) |
+| 5.6 | 10-year Treasury yield (FRED DGS10), daily, with vintages | M3 | the DTB3 clock | Collected by `stock_overflow_infra` (data contract version 3); registered as `TREASURY_10Y` (2026-12-13, a judge change); reaches the view with the next refresh |
 
 Data we already have: SPY 1-minute bars from 2005, VIX and VIX3M (1-minute and daily; VIX3M starts later), the daily
 feature set `TSDAY`. Ideas I1-I3, V1, X1, R1, R2, C2, C4, C5 need nothing new.
