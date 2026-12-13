@@ -44,6 +44,7 @@ before the cutoff. `check_feature_available_ts` raises when a feature row's `ava
 | `VIX3M_DAILY` | feature | the bar date at 16:15 New York | not revised |
 | `SPY_DIVIDENDS` | feature | `available_ts` stored on each row: a first release at the ex-date's 09:30 New York open; a correction at the time it was retrieved | vintage, key `ex_date, distribution_type` |
 | `TBILL_3M` | feature | `available_ts` stored on each row: the later of FRED's first posting (ALFRED vintage date) and the next US federal business day after the observation, at 16:30 New York; before ALFRED's earliest vintage (about late 2005), the next federal business day at 16:30 | vintage, key `observation_date` |
+| `TREASURY_10Y` | feature | the same clock as `TBILL_3M` (FRED DGS10, written with the DTB3 layout, data contract version 3) | vintage, key `observation_date` |
 | `TSIND` | feature | end of the snapshot bar; a swing stored on its own bar waits `PA_EXTREMA_ORDER` bars (3) | not revised (cache recomputed from the bars) |
 | `TSSEG` | feature | same; the snapshot shows a swing only after it is confirmed | not revised |
 | `TSCTX` | feature | end of bar t; the row uses only bars `<= t` | not revised |
@@ -52,8 +53,8 @@ before the cutoff. `check_feature_available_ts` raises when a feature row's `ava
 | `TSBAR` | label | `label_known_ts` is the end of the bar where TP or SL was hit, or the end of the horizon | not revised |
 
 **SPY dividends and the 3-month T-bill rate** (approved by Nicolas on 2026-11-08, research-integrity rule 2). They are
-written into the quarantine by the ingest repository `stock_overflow_infra` (data contract version 2,
-`docs/DATA_CONTRACT.md` there) and reach the view only through the refresh. The files carry their own `available_ts`, and
+written into the quarantine by the ingest repository `stock_overflow_infra` (data contract version 2, now
+version 3 with DGS10; `docs/DATA_CONTRACT.md` there) and reach the view only through the refresh. The files carry their own `available_ts`, and
 `date` is its New York date, so the refresh's row cut on `date` and the registry's guard agree. `so.core.external_data`
 reads them and refuses another contract version.
 - Dividends: State Street's historical-distributions file, cross-checked against Yahoo Finance (amounts within 0.0005 USD;
@@ -61,6 +62,9 @@ reads them and refuses another contract version.
   The 09:30 ex-date clock assumes the amount was public by that open. State Street announces before the ex-date, but this
   cannot be proven for every past row.
 - T-bill: FRED DTB3 (H.15 secondary market, discount basis, percent). `value_pct` is NaN where FRED published no value.
+- 10-year Treasury (registered 2026-12-13 for idea M3; data contract version 3): FRED DGS10 (H.15, constant maturity,
+  investment basis, percent), in `store01_rawzone/fred_dgs10/dgs10.csv` with the DTB3 columns, key, kinds and clock, read by
+  `so.core.external_data.read_treasury_10y_pdf` with the same checks. A feature only; the engine does not use it.
 - The accounting uses of both (dividends credited on the ex-date to the shares held at the previous close; cash earning
   day t's rate from close t to close t+1, converted to an investment yield) belong to the engine (R4b). They are not
   design inputs and do not use these feature clocks.

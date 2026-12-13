@@ -4,16 +4,16 @@ import pandas as pd
 from so import paths
 
 """
-External Non-Price Sources (SPY dividends, 3-month T-bill rate)
+External Non-Price Sources (SPY dividends, 3-month T-bill rate, 10-year Treasury yield)
 
 The files are written by the ingest repository stock_overflow_infra into the quarantine, under the layout of so.paths, and
 reach the development view only through Nicolas's refresh. This module reads them; it never imports the ingest. The file
-format is the ingest's data contract, version 2 (stock_overflow_infra/docs/DATA_CONTRACT.md):
+format is the ingest's data contract, version 3 (stock_overflow_infra/docs/DATA_CONTRACT.md; version 3 = version 2 plus DGS10):
 
     store01_rawzone/spy_dividends/spy_dividends.csv
         date, available_ts, ex_date, record_date, pay_date, declared_date, amount_usd, distribution_type, currency,
         vintage_kind, ingest_run_id
-    store01_rawzone/fred_dtb3/dtb3.csv
+    store01_rawzone/fred_dtb3/dtb3.csv and store01_rawzone/fred_dgs10/dgs10.csv (the same columns, key, kinds and clock)
         date, available_ts, observation_date, value_pct, vintage_realtime_start, vintage_kind, ingest_run_id
 
 Rules every reader applies (the same pattern as so.features.vix_features):
@@ -24,7 +24,7 @@ Rules every reader applies (the same pattern as so.features.vix_features):
     - rows dated after the cutoff are dropped right after parsing; with the guard on, a row on or after the boundary raises;
     - vintage clock checks (audit M5-09; refusals only): non-revision SPY dividend rows must have available_ts at or after
       09:30 New York on ex_date, and revision rows must have available_ts strictly after the earliest non-revision row of
-      the same (ex_date, distribution_type) when loaded; 3-month T-bill rows must have available_ts at or after 16:30 New
+      the same (ex_date, distribution_type) when loaded; 3-month T-bill and 10-year Treasury rows must have available_ts at or after 16:30 New
       York on the first weekday after observation_date, and first_seen and revision rows must have date at or after
       vintage_realtime_start (rule_based_backfill rows are stamped by rule because no vintage exists before ALFRED's
       history).
@@ -34,8 +34,8 @@ The registry (so.core.point_in_time) collapses them to the release known at the 
 """
 
 # DEFINE THE CONTRACT VERSION THIS MODULE READS
-CONTRACT_VERSION_INT = 2
-# DEFINE THE FILES AND THEIR COLUMNS (CONTRACT VERSION 2)
+CONTRACT_VERSION_INT = 3
+# DEFINE THE FILES AND THEIR COLUMNS (CONTRACT VERSION 2; VERSION 3 ADDS DGS10 WITH THE DTB3 LAYOUT)
 SPY_DIVIDENDS_FILE_NAME_STR = "spy_dividends.csv"
 SPY_DIVIDENDS_COLUMN_STR_LIST = ["date", "available_ts", "ex_date", "record_date", "pay_date", "declared_date", "amount_usd",
                                  "distribution_type", "currency", "vintage_kind", "ingest_run_id"]
@@ -43,6 +43,7 @@ SPY_DIVIDENDS_KEY_STR_LIST = ["ex_date", "distribution_type"]
 TBILL_3M_FILE_NAME_STR = "dtb3.csv"
 TBILL_3M_COLUMN_STR_LIST = ["date", "available_ts", "observation_date", "value_pct", "vintage_realtime_start", "vintage_kind", "ingest_run_id"]
 TBILL_3M_KEY_STR_LIST = ["observation_date"]
+TREASURY_10Y_FILE_NAME_STR = "dgs10.csv"
 # DEFINE THE ROW KINDS THE CONTRACT ALLOWS
 VINTAGE_KIND_SET = {"first_seen", "rule_based_backfill", "revision"}
 # DEFINE THE NEW YORK TIME ZONE
@@ -176,14 +177,17 @@ def read_spy_dividends_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_hol
             raise ValueError(f"❌ SPY dividends: {rev_early_count} revision rows not strictly after the earliest non-revision release")
     return dividend_pdf.sort_values(["ex_date", "available_ts"]).reset_index(drop=True)
 
-# FUNCTION: READ THE 3-MONTH T-BILL RATE (FRED DTB3, DISCOUNT BASIS, PERCENT)
-def read_tbill_3m_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_holdout_bool_in=True):
+# FUNCTION: READ ONE FRED H.15 DAILY RATE FILE (DTB3 OR DGS10: THE SAME CONTRACT LAYOUT, KEY, KINDS AND CLOCK)
+def read_fred_h15_rate_pdf(cutoff_date_str_in, folder_path_str_in, file_name_str_in, label_str_in, enforce_holdout_bool_in=True):
     """
-    DTB3 first releases and revisions through a required cutoff (inclusive, on date = the New York date of available_ts).
+    First releases and revisions of one FRED H.15 daily rate through a required cutoff (inclusive, on date = the New York
+    date of available_ts). Shared by read_tbill_3m_pdf and read_treasury_10y_pdf; the checks are those DTB3 always had.
 
     Args:
         cutoff_date_str_in (str): Last date kept (required; before the holdout boundary when the guard is on)
-        raw_path_str_in (str | None): Override folder (tests); None = so.paths.LOCAL_TBILL_3M_PATH_STR
+        folder_path_str_in (str): Folder ending with "/"
+        file_name_str_in (str): Contract file name
+        label_str_in (str): Name used in messages
         enforce_holdout_bool_in (bool): Apply the active holdout (False = the caller's cutoff only)
 
     Returns:
@@ -194,9 +198,8 @@ def read_tbill_3m_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_holdout_
     from so.core.point_in_time import raise_if_direct_read_blocked
     raise_if_direct_read_blocked()
     cutoff_date = check_external_cutoff_date(cutoff_date_str_in, enforce_holdout_bool_in)
-    folder_path_str = raw_path_str_in or paths.LOCAL_TBILL_3M_PATH_STR
-    rate_pdf = read_external_text_pdf(folder_path_str, TBILL_3M_FILE_NAME_STR, TBILL_3M_COLUMN_STR_LIST, cutoff_date,
-                                      "3-month T-bill", enforce_holdout_bool_in)
+    rate_pdf = read_external_text_pdf(folder_path_str_in, file_name_str_in, TBILL_3M_COLUMN_STR_LIST, cutoff_date,
+                                      label_str_in, enforce_holdout_bool_in)
     # TYPES: "." IS FRED'S "NO VALUE THAT DAY" AND BECOMES NaN; ANY OTHER TEXT MUST BE A NUMBER
     value_text_series = rate_pdf["value_pct"].where(rate_pdf["value_pct"] != ".")
     rate_pdf["value_pct"] = pd.to_numeric(value_text_series, errors="raise").astype(float)
@@ -204,10 +207,10 @@ def read_tbill_3m_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_holdout_
     rate_pdf["vintage_realtime_start"] = pd.to_datetime(rate_pdf["vintage_realtime_start"]).dt.date
     # A RELEASE MAY NOT PRECEDE THE DAY IT DESCRIBES
     if (rate_pdf["date"] <= rate_pdf["observation_date"]).any():
-        raise ValueError("❌ 3-month T-bill: a row available on or before the date it describes")
+        raise ValueError(f"❌ {label_str_in}: a row available on or before the date it describes")
     # ONE ROW PER (OBSERVATION, RELEASE)
     if rate_pdf.duplicated(TBILL_3M_KEY_STR_LIST + ["available_ts"]).any():
-        raise ValueError("❌ 3-month T-bill: two rows with the same observation_date and available_ts")
+        raise ValueError(f"❌ {label_str_in}: two rows with the same observation_date and available_ts")
     # VINTAGE CLOCKS (AUDIT M5-09): AT/AFTER 16:30 NY ON THE FIRST WEEKDAY AFTER OBSERVATION_DATE, AND DATE >= REALTIME_START
     if len(rate_pdf):
         early_clock_count = 0
@@ -220,9 +223,46 @@ def read_tbill_3m_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_holdout_
             if row.available_ts < floor_ts:
                 early_clock_count += 1
         if early_clock_count:
-            raise ValueError(f"❌ 3-month T-bill: {early_clock_count} rows with available_ts before 16:30 New York on the next weekday")
+            raise ValueError(f"❌ {label_str_in}: {early_clock_count} rows with available_ts before 16:30 New York on the next weekday")
         before_realtime_mask = (rate_pdf["vintage_kind"] != "rule_based_backfill") & (rate_pdf["date"] < rate_pdf["vintage_realtime_start"])
         before_realtime_count = int(before_realtime_mask.sum())
         if before_realtime_count:
-            raise ValueError(f"❌ 3-month T-bill: {before_realtime_count} rows dated before vintage_realtime_start")
+            raise ValueError(f"❌ {label_str_in}: {before_realtime_count} rows dated before vintage_realtime_start")
     return rate_pdf.sort_values(["observation_date", "available_ts"]).reset_index(drop=True)
+
+
+# FUNCTION: READ THE 3-MONTH T-BILL RATE (FRED DTB3, DISCOUNT BASIS, PERCENT)
+def read_tbill_3m_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_holdout_bool_in=True):
+    """
+    DTB3 first releases and revisions through a required cutoff (inclusive, on date = the New York date of available_ts).
+
+    Args:
+        cutoff_date_str_in (str): Last date kept (required; before the holdout boundary when the guard is on)
+        raw_path_str_in (str | None): Override folder (tests); None = so.paths.LOCAL_TBILL_3M_PATH_STR
+        enforce_holdout_bool_in (bool): Apply the active holdout (False = the caller's cutoff only)
+
+    Returns:
+        pd.DataFrame: as read_fred_h15_rate_pdf
+    """
+    # THE SHARED H.15 READER WITH THE T-BILL FILE
+    return read_fred_h15_rate_pdf(cutoff_date_str_in, raw_path_str_in or paths.LOCAL_TBILL_3M_PATH_STR, TBILL_3M_FILE_NAME_STR,
+                                  "3-month T-bill", enforce_holdout_bool_in)
+
+
+# FUNCTION: READ THE 10-YEAR TREASURY YIELD (FRED DGS10, CONSTANT MATURITY, INVESTMENT BASIS, PERCENT)
+def read_treasury_10y_pdf(cutoff_date_str_in, raw_path_str_in=None, enforce_holdout_bool_in=True):
+    """
+    DGS10 first releases and revisions through a required cutoff (inclusive, on date = the New York date of available_ts).
+    The ingest writes it with the DTB3 layout and clock (data contract version 3). value_pct is a yield, not a discount rate.
+
+    Args:
+        cutoff_date_str_in (str): Last date kept (required; before the holdout boundary when the guard is on)
+        raw_path_str_in (str | None): Override folder (tests); None = so.paths.LOCAL_TREASURY_10Y_PATH_STR
+        enforce_holdout_bool_in (bool): Apply the active holdout (False = the caller's cutoff only)
+
+    Returns:
+        pd.DataFrame: as read_fred_h15_rate_pdf
+    """
+    # THE SHARED H.15 READER WITH THE 10-YEAR FILE
+    return read_fred_h15_rate_pdf(cutoff_date_str_in, raw_path_str_in or paths.LOCAL_TREASURY_10Y_PATH_STR, TREASURY_10Y_FILE_NAME_STR,
+                                  "10-year Treasury", enforce_holdout_bool_in)

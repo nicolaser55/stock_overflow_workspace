@@ -35,7 +35,7 @@ from so.core.point_in_time import (add_available_ts_pdf, add_tsbar_label_known_t
                                    check_feature_available_ts, DataContext, register_source_dict, unregister_source,
                                    SOURCE_SPEC_DICT)
 from so.features.vix_features import read_vix_daily_pdf, get_vix_prev_value_pdf
-from so.core.external_data import read_spy_dividends_pdf, read_tbill_3m_pdf, SPY_DIVIDENDS_COLUMN_STR_LIST, TBILL_3M_COLUMN_STR_LIST
+from so.core.external_data import read_spy_dividends_pdf, read_tbill_3m_pdf, read_treasury_10y_pdf, SPY_DIVIDENDS_COLUMN_STR_LIST, TBILL_3M_COLUMN_STR_LIST
 
 # KEEP THE REAL REGISTRY PATHS AND POINT THE SUITE AT TEMPORARY FILES
 REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
@@ -438,6 +438,69 @@ def test_external_sources():
     passed("SPY_DIVIDENDS and TBILL_3M: contract, clocks, cutoff, vintage as-of, guard, disk loader, runner view = development")
 
 
+# FUNCTION: TEST THE 10-YEAR TREASURY SOURCE (DGS10, DATA CONTRACT VERSION 3: THE DTB3 LAYOUT AND CLOCK)
+def test_treasury_10y_source():
+    """
+    TREASURY_10Y reads store01_rawzone/fred_dgs10/dgs10.csv with the T-bill reader's checks: same frame from the same
+    lines, its own name in errors, the 16:30 next-weekday clock, built-in in the registry, served by the disk loader
+    before a holdout window, and copied by the refresh (VIEW_PATH_NAME_LIST).
+
+    Returns:
+        None
+    """
+    # THE SAME INVENTED LINES AS THE T-BILL FILE, UNDER THE DGS10 PATH
+    root_str = TEMP_ROOT_STR.replace("\\", "/").rstrip("/") + "/"
+    rate_folder_str, _ = write_external_files(root_str)
+    ten_folder_str = f"{root_str}store01_rawzone/fred_dgs10/"
+    assert paths.LOCAL_TREASURY_10Y_PATH_STR == ten_folder_str
+    os.makedirs(ten_folder_str, exist_ok=True)
+    shutil.copyfile(f"{rate_folder_str}dtb3.csv", f"{ten_folder_str}dgs10.csv")
+    ten_pdf = read_treasury_10y_pdf("2010-12-31", enforce_holdout_bool_in=False)
+    assert ten_pdf.equals(read_tbill_3m_pdf("2010-12-31", enforce_holdout_bool_in=False))
+    assert len(read_treasury_10y_pdf("2010-01-31", enforce_holdout_bool_in=False)) == 2
+    # THE CLOCK: A ROW BEFORE 16:30 NEW YORK ON THE NEXT WEEKDAY RAISES, NAMING THE 10-YEAR SOURCE
+    bad_folder_str = os.path.join(TEMP_ROOT_STR, "bad_ten").replace("\\", "/") + "/"
+    os.makedirs(bad_folder_str, exist_ok=True)
+    pd.DataFrame([["2010-01-11", "2010-01-11 16:29:00-05:00", "2010-01-08", "3.85", "2010-01-11", "first_seen", "r1"]],
+                 columns=TBILL_3M_COLUMN_STR_LIST).to_csv(f"{bad_folder_str}dgs10.csv", index=False)
+    try:
+        read_treasury_10y_pdf("2010-12-31", raw_path_str_in=bad_folder_str, enforce_holdout_bool_in=False)
+        raise AssertionError("an early 10-year row was accepted")
+    except ValueError as error:
+        assert "10-year Treasury" in str(error)
+    # NO CUTOFF RAISES; THE REGISTRY ENTRY IS BUILT-IN AND A VINTAGE KEYED ON observation_date
+    try:
+        read_treasury_10y_pdf(None, enforce_holdout_bool_in=False)
+        raise AssertionError("no cutoff accepted")
+    except ValueError:
+        pass
+    try:
+        unregister_source("TREASURY_10Y")
+        raise AssertionError("TREASURY_10Y was unregistered")
+    except ValueError:
+        pass
+    from so.core.point_in_time import get_source_spec_dict, get_stamped_source_frame_dict
+    spec_dict = get_source_spec_dict("TREASURY_10Y")
+    assert spec_dict["revision_policy"] == "vintage" and spec_dict["vintage_key_list"] == ["observation_date"]
+    first_pdf = get_as_of_pdf("TREASURY_10Y", pd.Timestamp("2010-01-20 15:59", tz=NY), pdf_in=ten_pdf)
+    assert len(first_pdf) == 2 and len(get_as_of_pdf("TREASURY_10Y", pd.Timestamp("2010-01-05 15:59", tz=NY), pdf_in=ten_pdf)) == 0
+    # THE DISK LOADER WITH A WINDOW FROM 2010-06-01
+    pd.DataFrame([{"window_id": "test", "status": "active", "start": "2010-06-01", "end": "2011-05-31", "session_count": 1,
+                   "months_covered": 12, "opened_ts": "2026-11-09T00:00:00", "opened_by": "test", "data_last_session_at_open": "2011-05-31",
+                   "retired_ts": "", "retire_reason": ""}]).to_csv(REGISTRY_PATH_STR, index=False)
+    try:
+        assert len(get_stamped_source_frame_dict(["TREASURY_10Y"], "2010-05-31")["TREASURY_10Y"]) == 3
+    finally:
+        os.remove(REGISTRY_PATH_STR)
+    # THE REFRESH COPIES THE FOLDER INTO THE VIEW
+    import importlib.util
+    refresh_spec = importlib.util.spec_from_file_location("so_refresh_for_dgs10_test", os.path.join(WORKSPACE_PATH_STR, "scripts", "refresh_development_view.py"))
+    refresh_module = importlib.util.module_from_spec(refresh_spec)
+    refresh_spec.loader.exec_module(refresh_module)
+    assert "LOCAL_TREASURY_10Y_PATH_STR" in refresh_module.VIEW_PATH_NAME_LIST
+    passed("TREASURY_10Y (DGS10): T-bill reader checks, own error name, 16:30 clock, built-in vintage source, disk loader, refresh folder")
+
+
 # FUNCTION: TEST VINTAGE SOURCE CLOCK RULES (AUDIT M5-09)
 def test_external_source_clocks():
     """
@@ -526,6 +589,7 @@ if __name__ == "__main__":
         test_unregistered()
         test_vix_regression()
         test_external_sources()
+        test_treasury_10y_source()
         test_external_source_clocks()
         assert os.path.isfile(REAL_WINDOWS_PATH_STR) == REAL_WINDOWS_EXISTS_BOOL
         if REAL_WINDOWS_EXISTS_BOOL:
