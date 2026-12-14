@@ -418,3 +418,17 @@ reruns of known designs gave the same numbers.
 | 2026-12-09 | `af8db904` (#103, #104) | `b9197a9b`, 76 | The lower tier computed; random-timing draws corrected; holdout rules; data checks | exp04, exp05 equivalent, declared change |
 | 2026-12-10 | `a03a9bdb` (#105) | `bd329243`, 77 | The data pipeline as protected code | exp04, exp05 equivalent |
 | 2026-12-10 | `89f1daa8` (#113) | `a7e4df41`, 77 | The count of designs tried may only grow; the plan checked before a first run | exp04, exp05 equivalent |
+| 2026-12-13 | `bde5f725` (#122) | `0d179691`, 77 | The 10-year Treasury yield registered as `TREASURY_10Y` | exp04, exp05 equivalent |
+| 2026-12-14 | `bde5f725` | same | **Data refresh**: steps 01-05 rebuilt in full with the current code, DGS10 in the view (manifest `80454d5b`) | exp04, exp05 equivalent but for the view manifest (note 1) |
+
+Notes:
+1. The refresh of 2026-12-14 (rule documents in the claude.ai project: `RULE_2026-12-13_refresh_full_rebuild.md`,
+   `RULE_2026-12-14_refresh_c6_corrected.md`). The first exp04/exp05 check (runs `exp04_trend_exit_20261214140031903163`,
+   `exp05_vol_scaled_exposure_20261214141830853633`) was **not accepted because of an error in the rule**, not in the data or
+   the code: the rule expected a `DIFFERENT` line for `view_stamp_dict.built_ts`, which `scripts/check_equivalence.py`
+   skips by design (keys ending in `_ts`). Those two runs are not baselines. The rule was corrected before any further check
+   and the whole check run again; it passed. **Baselines for the next judge change:**
+   `exp04_trend_exit_20261214164032721789`, `exp05_vol_scaled_exposure_20261214165727724597`.
+2. exp01 is the only design that reads `TSIND`, `TSSEG`, `TSCTX` and `TSBAR`. It was **not rerun** after the rebuild
+   (decided by Nicolas, 2026-12-13): a closed experiment, a long run, nothing builds on it. Its runs used the caches as they
+   were before the rebuild, including the `TSSEG` files whose `prev_seg_delta_pct` an older builder did not round.

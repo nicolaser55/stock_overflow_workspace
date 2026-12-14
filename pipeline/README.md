@@ -48,7 +48,4 @@ window. Queue empty and no cycle running.
   (audit of 2026-10-05, F1). Rules that trigger on minute lows can be affected.
 - 2007-07-02 is missing (not available from IBKR); 2009-07-27 and 2013-12-23 are partial sessions.
 - Prices are not adjusted for dividends: ex-dividend dates show as small overnight drops.
-- `TSSEG` 2020-01-02 to 2025-03-25 (1,314 files, 2021-08-24 among them) differ from a regeneration in `prev_seg_delta_pct` only:
-  an older builder did not round it to 6 decimals (found 2026-12-13 on so-vm, counts only). Fixed by the full rebuild of
-  steps 01-05 at the next refresh; this line goes when the rebuild check shows 12 of 12 again.
 - The `ms_*` text columns lose `""` to NaN on a CSV round trip.
