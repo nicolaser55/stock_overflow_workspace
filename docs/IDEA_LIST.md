@@ -334,7 +334,8 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 - *Data:* unemployment vintages (Nicolas).
 
 **M3. Yield-curve spread screen (Resnick & Shoesmith)** · key `M:yield_curve_spread` · **Promise: low**
-- *Status (2026-12-12):* **needs data 5.6** (eligible once DGS10 is registered; one experiment agreed, purpose: research)
+- *Status (2026-12-14):* **eligible** (DGS10 registered 2026-12-13 and in the development view since the refresh of
+  2026-12-14; one experiment agreed, purpose: research)
 - *Mechanism:* a flat or inverted yield curve (long rate close to or below the 3-month bill rate) has come before US
   recessions and bear markets. Resnick & Shoesmith (*Financial Analysts Journal* 2002) turn the 10-year-plus minus
   3-month spread into a probability of a bear market in the next month, and hold bills while that probability is high.
@@ -346,8 +347,8 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 - *Time out:* small; not estimated. By published accounts the 10-year minus 3-month spread was inverted in 2006-07
   (general knowledge, not re-checked) and from 2022-10-25 to 2024-12-13; the strictest screen (−0.83)
   may fire mostly in 2022-24 (inferred, not checked against data).
-- *Data:* DTB3 (registered) and DGS10 (FRED, with vintages, collected by `stock_overflow_infra`; must be registered
-  in `so.core.point_in_time` with the DTB3 clock first: data 5.6). The paper used the composite 10-year-plus Treasury
+- *Data:* DTB3 (registered) and DGS10 (FRED, with vintages, collected by `stock_overflow_infra`; registered as
+  `TREASURY_10Y` in `so.core.point_in_time` with the DTB3 clock: data 5.6). The paper used the composite 10-year-plus Treasury
   yield; DGS10 is a close substitute with a small level difference, to be stated in the protocol.
 - *Evidence:* Resnick & Shoesmith (read in full), out of sample 1971-1999, monthly switch between the S&P 500 and
   30-day bills: the 50% screen returned 16.46% against 14.17% for buy-and-hold (Table 3A), so in the months out the
