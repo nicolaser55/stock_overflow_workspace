@@ -23,7 +23,7 @@ not what we observed. Where a source was not checked, the entry says so.*
   (2026-11-18) found none that clearly passes the two criteria below: the published edges are mostly in being invested
   at good times, which buy-and-hold already captures, not in being out at bad times. Re-checked when the next idea is picked.
   Added 2026-12-10 for cycle 3: C6 (used, exp18; promise low; purpose: pipeline learning).
-  Added 2026-12-12: M3 (needs data 5.6; promise low; purpose: research; one experiment agreed).
+  Added 2026-12-12: M3 (selected, exp19; promise low; purpose: research; one experiment agreed).
 - **Choosing among eligible ideas (decided by Nicolas on 2026-11-17):** prefer ideas that trade rarely and stay
   invested most of the time (costs removed exp14's small gross gain), and ideas whose effect was replicated out of
   sample (other periods, other markets) over a single large reported effect. Re-check the suggested order against
@@ -334,8 +334,7 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
 - *Data:* unemployment vintages (Nicolas).
 
 **M3. Yield-curve spread screen (Resnick & Shoesmith)** · key `M:yield_curve_spread` · **Promise: low**
-- *Status (2026-12-14):* **eligible** (DGS10 registered 2026-12-13 and in the development view since the refresh of
-  2026-12-14; one experiment agreed, purpose: research)
+- *Status (2026-12-15):* **selected: exp19_yield_curve_screen v1.0 (plan P-20261214-01, cycle 4 of R6)**
 - *Mechanism:* a flat or inverted yield curve (long rate close to or below the 3-month bill rate) has come before US
   recessions and bear markets. Resnick & Shoesmith (*Financial Analysts Journal* 2002) turn the 10-year-plus minus
   3-month spread into a probability of a bear market in the next month, and hold bills while that probability is high.
@@ -362,6 +361,7 @@ Format: **dedup key** = family + mechanism. "Time out" = rough share of days not
   recession followed and stocks rose, which counts against the rule. Monthly decisions at month-end resemble the
   timing, not the signal, of the turn-of-month and exit-rule experiments already run. Low turnover: a handful of
   switches in 20 years.
+- *Research brief:* `docs/research_briefs/M3_RESEARCH_BRIEF.md`
 
 #### Anchors (X)
 
