@@ -50,13 +50,13 @@ after the next merge.*
 
 | | |
 |---|---|
-| As of | 2026-12-14 |
+| As of | 2026-12-15 |
 | Phase | stage 1, supervised; agents phase since 2026-12-06 |
-| Cycles closed | 3 (exp16, exp17, exp18) |
+| Cycles closed | 4 (exp16, exp17, exp18, exp19) |
 | Next review point | after exp20 (stage-1 plan, section 1.1 point 7) |
 | Work in hand | the recommendations of audit AUD-20261207: R-1 to R-4 built; of R-5 the specification pages are left, of R-7 the README and the queue part of `docs/RUNNER_DESIGN.md`; R-6 before stage 2 |
-| Next | rebuild the planner brief, then cycle 4 on idea M3 (one experiment agreed) |
-| Open decisions | where the off-site copy of the records goes; what STOP means in stage 2 |
+| Next | decide on cycle 5: the 10-year-yield track is closed (one experiment agreed, exp19); the text track was decided next (2026-12-12) |
+| Open decisions | cycle 5; where the off-site copy of the records goes; what STOP means in stage 2 |
 
 ## Which documents are current
 
