@@ -5,6 +5,26 @@ first step that is not done, read its "done when", and continue. Update the stat
 finishes a step. Status: `[x]` done, `[~]` in progress, `[ ]` not started. Labels as in the design: decided /
 proposed / open.*
 
+## Closed (2026-12-16)
+
+Stage 1 ended on 2026-12-16 (`docs/STAGE1_RESEARCH_PLAN.md` section 9). R6 stopped after cycle 4 (exp19); R7, R8 and R9
+are not continued in this repository. The work continues in a new repository (v2), which reuses the ideas of the
+point-in-time reads, the look-ahead check, the cost model and the trial log, and the VM so-vm with its accounts. The
+holdout window stays sealed for v2.
+
+Loose ends left as they are (recorded, not fixed):
+- exp19's change-log row in `PROTOCOL.md` still says "Draft until the `preregister` commit": cosmetic, inside a sealed
+  experiment folder, so it is not edited.
+- The shared calendar module (audit M11-07) was never built; exp16, exp18 and exp19 each carry their own copy.
+- Planner lesson PL-20261215-02 was never accepted; `PLANNER_LESSONS.md` on so-vm stays as it is (it is in the VM's
+  nightly backup).
+- Audit AUD-20261207: the R-5 specification pages and the R-7 updates (this repository's `README.md` setup and commands,
+  the queue part of `docs/RUNNER_DESIGN.md`) were not done; R-6 (the sandbox before stage 2) was not built.
+- `so_plan.py`'s blinding scan still misses a grade written in free wording (found in cycle 3).
+- Infrastructure, not this repository: the last `alert_test` run of `stock_overflow_infra` ended with exit 7.
+
+---
+
 **Rule for every step** (design 10.1): whenever a run uses real market data, every "protect the results" restriction
 is on. A result produced without one is discarded and rerun.
 

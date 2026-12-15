@@ -1,5 +1,8 @@
 # Stock Overflow: idea list (v1, agreed 2026-11-16)
 
+**Closed on 2026-12-16** with stage 1 (`docs/STAGE1_RESEARCH_PLAN.md` section 9). No idea is selected or run from
+this list any more; the statuses below are final.
+
 *The single source of research ideas for stage 1: the hand-designed experiments now, the agents' planner later
 (roadmap R5). Drafted by Claude on 2026-10-29 (it was section 6 of `docs/STAGE1_RESEARCH_PLAN.md`); updated and agreed
 by Nicolas on 2026-11-16. Nothing here has been tested on our data: "evidence" means what the cited authors report,
