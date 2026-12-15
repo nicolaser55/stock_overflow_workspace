@@ -176,6 +176,36 @@ the coder's.
 - Used by: exp18
 - Added: 2026-12-10, pull request of branch agent/exp18-season-opener-exit
 
+### Month-end decision on a vintage source, recomputed as of its own moment (`experiments/exp19_yield_curve_screen/design.py`; kept in the experiment, not shared)
+- Purpose: a weight set at each month-end decision from a vintage feature source (here `TREASURY_10Y` and `TBILL_3M`) and kept
+  until the next one, without a schedule in the design object, so a view built at any one session gives the weight in force.
+- Contract: the latest month-end decision is this session when `is_month_end_session_bool` (`calendar_rules.py`) says so, else
+  the last session of the month before in `bar_dict["session_date_list"]`. For an earlier session k the moment is the label of
+  its decision bar plus one minute (`session_start_idx_arr[k + 1] - 1` minus the shared offset, never before the session's first
+  bar; `Design.get_decision_moment_ts`), and `view.get(source, moment, columns)` returns each observation's release known then,
+  so a later release or revision never enters a kept weight. `get_counting_value_float(pdf, session_date)` is the latest
+  observation with a value and an age of at most 10 calendar days (exactly 10 counts); `get_out_bool(spread, theta)` is
+  `spread < theta + 1e-9`. A decision with a series that does not count returns None and the decision before it is used.
+  A decision is remembered per session index in the object (a pure function of what was known then).
+- Use when: a monthly rule on registered vintage series held in between. Not when: a long look-back beyond
+  `LOOKBACK_SESSION_COUNT_INT` sessions (1000), or one object reused across streams of different data (the memory is per object).
+- Protected: no (an experiment file); not an `so/` helper, so not in any helper hash.
+- Tests: `tests/test_experiments.py::test_exp19_no_lookahead`, `test_exp19_freshness_and_values`, `test_exp19_mechanics`,
+  `test_exp19_reference_on_random_paths` (against an independent stateful implementation)
+- Used by: exp19
+- Added: 2026-12-15, pull request of branch agent/exp19-yield-curve-screen
+
+### Synthetic rate frames and a view with fed sources (`tests/test_experiments.py`: `get_exp19_frame_dict`, `get_exp19_view`)
+- Purpose: tests of a design that reads `TREASURY_10Y` or `TBILL_3M` on synthetic data.
+- Contract: `get_exp19_frame_dict(first, last, spread_func, b3_func, ...)` -> frames in the FRED layout (`TBILL_3M_COLUMN_STR_LIST`)
+  with the DTB3 clock (the next weekday 16:30 New York), optional skipped days, days with no value, revisions and release
+  overrides; `get_exp19_view(ohlcv_array_dict, session_idx, frame_dict)` -> a `DecisionView` at the runner's decision bar with each
+  source fed through `SourceFeed` and advanced to that moment. `get_context` adds `get_exp19_rate_frame_dict` for any design that
+  declares one of the two sources, so `test_every_candidate_runs` and `test_lookahead` work for it.
+- Protected: no.
+- Used by: exp19 tests.
+- Added: 2026-12-15, pull request of branch agent/exp19-yield-curve-screen
+
 ## Runner interfaces a design uses
 
 ### The design module (`docs/RUNNER_DESIGN.md`, "What a new experiment writes"; template `experiments/_template/design.py`)

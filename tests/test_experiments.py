@@ -1,5 +1,5 @@
 """
-Workspace Tests: the experiment designs on the runner (exp01 minute; exp02-exp07, exp12-exp18 daily) and their shared helpers
+Workspace Tests: the experiment designs on the runner (exp01 minute; exp02-exp07, exp12-exp19 daily) and their shared helpers
 
 Run from the workspace root:   python tests/test_experiments.py   (or python tests/run_all_tests.py)
 Synthetic data only (about 3 years of minute bars, synthetic VIX and VIX3M daily closes). The data root is a temporary
@@ -31,6 +31,12 @@ What is verified:
        the spell from the fourth opener's decision to the third month's decision) against the plan's stateful
        schedule on planted and random paths, the warm-up from January 2005, no look-ahead, the first scored quarter
        with a one-year window, and every candidate on the runner.
+   11. exp19: the interface (SPY minute bars, TREASURY_10Y and TBILL_3M only), the month-end calendar and the half-day
+       decision bar, the screen at, above and below each theta from two-decimal yields, the latest counting
+       observation and the 10-day freshness edge, the weight kept between month ends and when a series does not count,
+       no look-ahead (a release after the decision bar, a later vintage, a change after the decision), no conversion
+       of the bill rate, the access log, an eighteen-month runner loop with three candidates that disagree, the
+       design against an independent stateful reference on random paths, and every candidate on the runner.
 
 One experiment only (python tests/run_all_tests.py --experiment expNN, which sets SO_TEST_EXPERIMENT=expNN): its own
 test_expNN_* functions, every candidate of its design (from DESIGN_LIST) on the runner, and the runner's look-ahead
@@ -73,14 +79,15 @@ from so import paths
 from so.core.trade_execution import get_ohlcv_array_dict
 from so.core.schedule import get_development_fold_pdf
 from so.core.backtest_simulation import get_session_first_entry_idx
-from so.core.point_in_time import get_minute_bar_available_ts, get_runner_context, get_feature_column_pdf, TSDAY_AFTER_DECISION_COLUMN_LIST
+from so.core.point_in_time import add_available_ts_pdf, get_minute_bar_available_ts, get_runner_context, get_feature_column_pdf, TSDAY_AFTER_DECISION_COLUMN_LIST
 from so.features.daily_features import get_daily_feature_pdf, get_session_decision_idx_dict
 from so.runner.view import (DecisionView, get_empty_bar_buffer_dict, fill_bar_buffer_through_decision,
-                            get_sliced_bar_array_dict, get_decision_view)
+                            get_sliced_bar_array_dict, get_decision_view, SourceFeed)
 from so.runner.intraday import INTRADAY_LIST_KEY_STR, get_session_call_list
 from so.features.vix_features import get_vix_table_pdf, get_vix_feature_pdf
 from so.runner import run_daily_dict, run_development_dict, LOOK_AHEAD_PASS_STR
 from so.runner.run import get_candidate_engine
+from so.core.external_data import TBILL_3M_COLUMN_STR_LIST
 from so.runner.preflight import check_design_file
 from synthetic_data import get_synthetic_ohlcv_pdf
 import runner_vix_history_design as vix_design
@@ -106,6 +113,9 @@ from experiments.exp17_index_reversal import design as exp17_design
 from experiments.exp18_season_opener_exit import config as exp18_config
 from experiments.exp18_season_opener_exit import design as exp18_design
 from experiments.exp18_season_opener_exit import calendar_rules as exp18_cal
+from experiments.exp19_yield_curve_screen import config as exp19_config
+from experiments.exp19_yield_curve_screen import design as exp19_design
+from experiments.exp19_yield_curve_screen import calendar_rules as exp19_cal
 from datetime import date as date_cls
 from types import SimpleNamespace
 
@@ -114,7 +124,7 @@ REAL_WINDOWS_PATH_STR = paths.HOLDOUT_WINDOWS_FILE_PATH_STR
 paths.HOLDOUT_WINDOWS_FILE_PATH_STR = os.path.join(TEMP_ROOT_STR, "holdout_windows.csv")
 # EVERY DAILY DESIGN
 DESIGN_LIST = [exp02_design, exp03_design, exp04_design, exp05_design, exp06_design, exp07_design, exp12_design,
-               exp13_design, exp14_design, exp15_design, exp16_design, exp17_design, exp18_design]
+               exp13_design, exp14_design, exp15_design, exp16_design, exp17_design, exp18_design, exp19_design]
 
 
 # FUNCTION: PRINT A PASSED TEST
@@ -167,6 +177,9 @@ def get_context(ohlcv_array_dict_in, daily_pdf_in, vix_frame_dict_in, design_mod
     # ONLY THE DECLARED SOURCES
     frame_dict = {"TSDAY": daily_pdf_in, "TSDAY_FWD": daily_pdf_in, **vix_frame_dict_in}
     declared_list = list(design_module_in.DATA_SOURCE_LIST)
+    # SYNTHETIC TREASURY RATES ONLY FOR A DESIGN THAT DECLARES THEM
+    if any(name in declared_list for name in ("TREASURY_10Y", "TBILL_3M")):
+        frame_dict.update(get_exp19_rate_frame_dict(ohlcv_array_dict_in["session_date_list"]))
     limit_ts = get_minute_bar_available_ts(ohlcv_array_dict_in["timestamp_index"][-1])
     return get_runner_context(ohlcv_array_dict_in, {name: frame_dict[name] for name in declared_list if name in frame_dict},
                               limit_ts, declared_list)
@@ -2242,6 +2255,598 @@ def test_exp18_no_lookahead():
     passed("exp18 no look-ahead: a later bar, the session's own official close and later sessions do not move a month-end decision; P_t and the earlier month-end close do; the kept weight keeps P; a later opener's signal uses the finished month's official close")
 
 
+# FUNCTION: THE NEXT WEEKDAY AFTER A DAY (THE DTB3 CLOCK RELEASES AN OBSERVATION AT 16:30 ON IT)
+def get_exp19_next_weekday_date(day_in):
+    """
+    Args:
+        day_in (date): Observation date
+
+    Returns:
+        date: The next Monday-Friday after it
+    """
+    # STEP FORWARD PAST A WEEKEND
+    next_day = pd.Timestamp(day_in).date() + pd.Timedelta(days=1)
+    while next_day.weekday() >= 5:
+        next_day += pd.Timedelta(days=1)
+    return next_day
+
+
+# FUNCTION: ROWS OF ONE RATE SOURCE IN THE FRED LAYOUT (TREASURY_10Y AND TBILL_3M SHARE IT)
+def get_exp19_rate_pdf(value_by_day_dict_in, revision_list_in=None, available_override_dict_in=None):
+    """
+    Args:
+        value_by_day_dict_in (dict): observation date -> value in percent (NaN: FRED published no value)
+        revision_list_in (list | None): (observation date, value, available_ts string) of later releases
+        available_override_dict_in (dict | None): observation date -> available_ts string replacing the 16:30 rule
+
+    Returns:
+        pd.DataFrame: Rows with the TBILL_3M columns; the first release of each date is available at 16:30 New York on the
+            next weekday
+    """
+    # ONE FIRST RELEASE PER OBSERVATION, THEN THE REVISIONS
+    row_list = []
+    for day, value_float in sorted(value_by_day_dict_in.items()):
+        day = pd.Timestamp(day).date()
+        available_ts = pd.Timestamp(f"{get_exp19_next_weekday_date(day)} 16:30", tz="America/New_York")
+        if available_override_dict_in and day in available_override_dict_in:
+            available_ts = pd.Timestamp(available_override_dict_in[day], tz="America/New_York")
+        row_list.append([available_ts.date(), available_ts, day, float(value_float), available_ts.date(), "first_seen", "R1"])
+    for day, value_float, available_str in (revision_list_in or []):
+        available_ts = pd.Timestamp(available_str, tz="America/New_York")
+        row_list.append([available_ts.date(), available_ts, pd.Timestamp(day).date(), float(value_float), available_ts.date(), "revision", "R2"])
+    return pd.DataFrame(row_list, columns=TBILL_3M_COLUMN_STR_LIST)
+
+
+# FUNCTION: THE WEEKDAYS BETWEEN TWO DAYS
+def get_exp19_weekday_list(first_str_in, last_str_in):
+    """
+    Args:
+        first_str_in (str): First day
+        last_str_in (str): Last day
+
+    Returns:
+        list: Monday-Friday dates, holidays included (FRED publishes a row for each; a holiday has no value)
+    """
+    # EVERY WEEKDAY
+    return [day.date() for day in pd.bdate_range(first_str_in, last_str_in)]
+
+
+# FUNCTION: BOTH RATE SOURCES FROM A SPREAD RULE (TWO-DECIMAL VALUES: Y10 = B3 + S)
+def get_exp19_frame_dict(first_str_in, last_str_in, spread_func_in, b3_func_in=None, long_skip_set_in=None, short_skip_set_in=None,
+                         long_nan_set_in=None, long_revision_list_in=None, short_revision_list_in=None, long_available_dict_in=None):
+    """
+    Args:
+        first_str_in, last_str_in (str): Observation dates
+        spread_func_in (callable): date -> spread in percentage points (a two-decimal value)
+        b3_func_in (callable | None): date -> bill rate (default 1.00)
+        long_skip_set_in, short_skip_set_in (set | None): Observation dates with no row at all
+        long_nan_set_in (set | None): Observation dates of the long series with a row and no value
+        long_revision_list_in, short_revision_list_in (list | None): later releases (date, value, available_ts string)
+        long_available_dict_in (dict | None): observation date -> available_ts string of the long series
+
+    Returns:
+        dict: TREASURY_10Y and TBILL_3M frames
+    """
+    # Y10 = B3 + S ROUNDED TO TWO DECIMALS, AS PUBLISHED
+    long_dict, short_dict = {}, {}
+    for day in get_exp19_weekday_list(first_str_in, last_str_in):
+        b3_float = 1.0 if b3_func_in is None else float(b3_func_in(day))
+        if day not in (short_skip_set_in or set()):
+            short_dict[day] = round(b3_float, 2)
+        if day not in (long_skip_set_in or set()):
+            long_dict[day] = float("nan") if day in (long_nan_set_in or set()) else round(b3_float + float(spread_func_in(day)), 2)
+    return {"TREASURY_10Y": get_exp19_rate_pdf(long_dict, long_revision_list_in, long_available_dict_in),
+            "TBILL_3M": get_exp19_rate_pdf(short_dict, short_revision_list_in)}
+
+
+# FUNCTION: THE SYNTHETIC RATES OF THE SHARED HARNESS (A SPREAD THAT CROSSES EVERY THETA)
+def get_exp19_rate_frame_dict(session_date_list_in):
+    """
+    Args:
+        session_date_list_in (list): SPY session dates
+
+    Returns:
+        dict: TREASURY_10Y and TBILL_3M frames from 30 days before the first session
+    """
+    # A SLOW WAVE BETWEEN -1.3 AND 1.3, A BILL RATE ON A SLOWER ONE
+    first_day = pd.Timestamp(session_date_list_in[0]) - pd.Timedelta(days=30)
+    return get_exp19_frame_dict(str(first_day.date()), str(pd.Timestamp(session_date_list_in[-1]).date()),
+                                lambda day: round(1.3 * np.sin(2 * np.pi * (pd.Timestamp(day) - first_day).days / 190.0), 2),
+                                lambda day: 2.0 + 0.5 * np.cos((pd.Timestamp(day) - first_day).days / 300.0))
+
+
+# FUNCTION: A VIEW AT ONE SESSION WITH THE RATE SOURCES FED THE WAY THE RUNNER FEEDS THEM
+def get_exp19_view(ohlcv_array_dict_in, session_idx_in, frame_dict_in):
+    """
+    Args:
+        ohlcv_array_dict_in (dict): Bar arrays
+        session_idx_in (int): Decision session position
+        frame_dict_in (dict): source name -> frame
+
+    Returns:
+        DecisionView: View at the runner's decision bar with each source advanced to that moment
+    """
+    # THE SAME BUFFER FILL AND SOURCE FEEDS THE LOOP USES
+    decision_idx = int(get_session_decision_idx_dict(ohlcv_array_dict_in)["decision_idx_arr"][int(session_idx_in)])
+    buffer_dict = get_empty_bar_buffer_dict(ohlcv_array_dict_in)
+    fill_bar_buffer_through_decision(buffer_dict, ohlcv_array_dict_in, int(session_idx_in), decision_idx)
+    decision_ts = get_minute_bar_available_ts(ohlcv_array_dict_in["timestamp_index"][decision_idx])
+    feed_dict = {}
+    for source_str, frame_pdf in frame_dict_in.items():
+        feed = SourceFeed(source_str, "feature", add_available_ts_pdf(source_str, frame_pdf))
+        feed.advance_to_ts(decision_ts)
+        feed_dict[source_str] = feed
+    return get_decision_view(buffer_dict, int(session_idx_in), decision_idx, feed_dict, None, None)
+
+
+# FUNCTION: BARS FOR A SHORT SPAN (THE DESIGN READS NO PRICE, SO THE LEVEL IS FLAT)
+def get_exp19_bar_dict(first_str_in, last_str_in):
+    """
+    Args:
+        first_str_in, last_str_in (str): First and last day
+
+    Returns:
+        dict: Bar arrays of the synthetic schedule
+    """
+    # FLAT PRICES; THE SCHEDULE (HOLIDAYS, HALF DAYS) IS THE SYNTHETIC MARKET'S
+    return get_ohlcv_array_dict(get_synthetic_ohlcv_pdf(first_str_in, last_str_in, start_price_in=100.0, minute_vol_in=0.0, seed_in=3))
+
+
+# FUNCTION: THE WEIGHT A FRESH DESIGN GIVES AT ONE SESSION OF A SHORT SPAN
+def get_exp19_decision_float(ohlcv_array_dict_in, day_str_in, frame_dict_in, candidate_str_in):
+    """
+    Args:
+        ohlcv_array_dict_in (dict): Bar arrays
+        day_str_in (str): Decision session
+        frame_dict_in (dict): Rate frames
+        candidate_str_in (str): Candidate
+
+    Returns:
+        float: decide() of a fresh design object
+    """
+    # A FRESH OBJECT, SO NOTHING REMEMBERED CAN HIDE A CHANGE
+    session_idx = get_exp18_position_int(list(ohlcv_array_dict_in["session_date_list"]), day_str_in)
+    return exp19_design.get_candidate_design(candidate_str_in).decide(get_exp19_view(ohlcv_array_dict_in, session_idx, frame_dict_in))
+
+
+# FUNCTION: THE WEIGHT OF EVERY SESSION BUT THE LAST THROUGH THE RUNNER LOOP
+def get_exp19_weight_list(ohlcv_pdf_in, frame_dict_in, candidate_str_in):
+    """
+    Args:
+        ohlcv_pdf_in (pd.DataFrame): Minute bars
+        frame_dict_in (dict): Rate frames
+        candidate_str_in (str): Candidate
+
+    Returns:
+        list: Target weight of each session but the last
+    """
+    # ONE RUNNER STREAM; THE LAST SESSION HAS NO FILL AFTER IT (ITS WEIGHT IS NaN)
+    ohlcv_array_dict = get_ohlcv_array_dict(ohlcv_pdf_in)
+    date1, date2 = ohlcv_array_dict["session_date_list"][0], ohlcv_array_dict["session_date_list"][-1]
+    declared_list = list(exp19_design.DATA_SOURCE_LIST)
+    limit_ts = get_minute_bar_available_ts(ohlcv_array_dict["timestamp_index"][-1])
+    context = get_runner_context(ohlcv_array_dict, {name: frame_dict_in[name] for name in declared_list if name in frame_dict_in}, limit_ts, declared_list)
+    result_dict = run_daily_dict(exp19_design.get_candidate_design(candidate_str_in), ohlcv_array_dict, date1, date2, data_context_in=context,
+                                 initial_weight_in=1.0, dead_band_in=0.0)
+    assert len(result_dict["decision_dict_list"]) == len(ohlcv_array_dict["session_date_list"])
+    weight_list = [float(decision_dict["target_weight"]) for decision_dict in result_dict["decision_dict_list"]]
+    assert np.isnan(weight_list[-1]) and not np.any(np.isnan(weight_list[:-1]))
+    return weight_list[:-1]
+
+
+# FUNCTION: THE PLAN'S RULE WRITTEN AGAIN AS A STATEFUL SCHEDULE (INDEPENDENT OF design.py)
+def get_exp19_reference_list(date_list_in, frame_dict_in, candidate_str_in):
+    """
+    A month-end session is the last session of a month in the date list. A value known at the decision on day d is one whose
+    first release came on a weekday before d (the release is at 16:30, the decision at 15:59) and counts when its observation
+    is at most 10 days old and has a value. Out when the two-decimal spread is at or below theta.
+
+    Args:
+        date_list_in (list): Session dates
+        frame_dict_in (dict): Rate frames (first releases only)
+        candidate_str_in (str): Candidate
+
+    Returns:
+        list: The weight set at each session but the last
+    """
+    # THE WEIGHT IN FORCE, UPDATED AT EACH MONTH END
+    theta_float = {"M3_P50": -0.83, "M3_P40": -0.17, "M3_P30": 0.55}[candidate_str_in]
+    weight_float = 1.0
+    out_list = []
+    for t, day in enumerate(date_list_in[:-1]):
+        if date_list_in[t + 1].month != day.month:
+            value_list = []
+            for source_str in ["TREASURY_10Y", "TBILL_3M"]:
+                frame_pdf = frame_dict_in[source_str]
+                known_list = [(row["observation_date"], row["value_pct"]) for _, row in frame_pdf.iterrows()
+                              if row["available_ts"].date() < day and not np.isnan(row["value_pct"]) and (day - row["observation_date"]).days <= 10]
+                value_list.append(max(known_list)[1] if known_list else None)
+            if value_list[0] is not None and value_list[1] is not None:
+                weight_float = 0.0 if round(value_list[0] - value_list[1], 2) <= theta_float else 1.0
+        out_list.append(weight_float)
+    return out_list
+
+
+# FUNCTION: A VIEW WRAPPER THAT RECORDS EVERY SOURCE THE DESIGN READS
+class Exp19RecordingView:
+    """Forwards everything to a real view and notes the source of each get, get_labels and get_new call."""
+
+    # FUNCTION: WRAP A VIEW
+    def __init__(self, view_in):
+        # THE VIEW AND AN EMPTY LOG
+        self.view = view_in
+        self.source_list = []
+
+    # FUNCTION: FORWARD AN ATTRIBUTE
+    def __getattr__(self, name_str_in):
+        # SOURCE READS ARE LOGGED; EVERYTHING ELSE IS THE VIEW'S
+        attribute = getattr(self.view, name_str_in)
+        if name_str_in in ("get", "get_labels", "get_new"):
+            def logged_call(source_str_in, *args, **kwargs):
+                self.source_list.append(source_str_in)
+                return attribute(source_str_in, *args, **kwargs)
+            return logged_call
+        return attribute
+
+
+# THE SPREAD FLAT AT ONE LEVEL (A TWO-DECIMAL SPREAD PER CALL)
+def get_exp19_flat_func(spread_float_in):
+    """
+    Args:
+        spread_float_in (float): Spread in percentage points
+
+    Returns:
+        callable: date -> that spread
+    """
+    # A CONSTANT
+    return lambda day: spread_float_in
+
+
+# FUNCTION: INTERFACE, SOURCES, IMPORTS, THETAS
+def test_exp19_interface():
+    """
+    Returns:
+        None
+    """
+    # THE PLAN'S CANDIDATES, THETAS AND ENGINE
+    check_design_file(exp19_design.__file__)
+    assert exp19_design.EXPERIMENT_NAME == "exp19_yield_curve_screen" and exp19_design.PROTOCOL_VERSION == "1.0"
+    assert exp19_design.CANDIDATE_LIST == ["M3_P50", "M3_P40", "M3_P30"]
+    assert exp19_config.CANDIDATE_THETA_DICT == {"M3_P50": -0.83, "M3_P40": -0.17, "M3_P30": 0.55}
+    assert exp19_design.ENGINE_NAME == "fractional" and exp19_design.DEAD_BAND == 0.0 and exp19_design.INITIAL_WEIGHT == 1.0
+    assert exp19_design.DATA_SOURCE_LIST == ["SPY_1MIN", "TREASURY_10Y", "TBILL_3M"]
+    assert exp19_design.PERIOD_RULE["train_years"] == [1] and exp19_config.FOLD_TRAIN_WINDOW_YEARS == 1
+    assert exp19_config.OUT_TOLERANCE_FLOAT == 1e-9 and exp19_config.FRESHNESS_MAX_CALENDAR_DAYS_INT == 10
+    with _expect_raises(ValueError):
+        exp19_design.get_candidate_design("nope")
+    # NO FORBIDDEN SOURCE IN THE FOLDER'S CODE; IMPORTS FROM THE OWN FOLDER ONLY
+    folder_str = os.path.dirname(exp19_design.__file__)
+    for file_str in ["design.py", "config.py", "calendar_rules.py"]:
+        text_str = open(os.path.join(folder_str, file_str), encoding="utf-8").read()
+        for word_str in ["TSSEG", "TSDAY", "VIX"]:
+            assert word_str not in text_str, (file_str, word_str)
+        for line_str in text_str.splitlines():
+            if line_str.startswith(("from experiments", "import experiments")):
+                assert "exp19_yield_curve_screen" in line_str, line_str
+    # THE DESIGN READS ONLY THE TWO RATE SOURCES (THE BARS COME THROUGH THE VIEW'S ARRAYS), AT A MONTH END AND AT ANOTHER SESSION
+    ohlcv_array_dict = get_exp19_bar_dict("2021-01-04", "2021-02-26")
+    frame_dict = get_exp19_frame_dict("2020-12-01", "2021-02-26", get_exp19_flat_func(1.0))
+    date_list = list(ohlcv_array_dict["session_date_list"])
+    for day_str in ["2021-01-29", "2021-02-10"]:
+        recording_view = Exp19RecordingView(get_exp19_view(ohlcv_array_dict, get_exp18_position_int(date_list, day_str), frame_dict))
+        exp19_design.get_candidate_design("M3_P50").decide(recording_view)
+        assert set(recording_view.source_list) == {"TREASURY_10Y", "TBILL_3M"}, recording_view.source_list
+    # A SOURCE THE DESIGN DID NOT DECLARE IS REFUSED BY THE VIEW, WHATEVER ITS NAME
+    view = get_exp19_view(ohlcv_array_dict, 8, frame_dict)
+    for source_str in ["TSDAY", "TSSEG", "VIX_DAILY", "VIX3M_DAILY"]:
+        with _expect_raises(Exception):
+            view.get(source_str)
+    passed("exp19 interface: three candidates in the plan's order with the plan's thetas, fractional 0/1, the two rate sources and the bars, no TSSEG/TSDAY/VIX/VIX3M in the code or the reads, own-folder imports only")
+
+
+# FUNCTION: THE FIRST SCORED QUARTER WITH A ONE-YEAR FOLD WINDOW
+def test_exp19_scored_span():
+    """
+    The quarter grid is anchored on the registered holdout start, which this suite does not have, so a stand-in start is
+    patched in (as for exp18). The exact first day follows the registered window and calendar: Nicolas checks it.
+
+    Returns:
+        None
+    """
+    # AN APPROXIMATE NYSE CALENDAR FROM 2005 (US FEDERAL HOLIDAYS; THE REAL SESSION LIST IS NOT READABLE HERE)
+    from unittest import mock
+    from pandas.tseries.holiday import USFederalHolidayCalendar
+    import so.core.holdout as holdout_module
+    day_arr = pd.bdate_range("2005-01-03", "2026-06-30", freq="C", holidays=USFederalHolidayCalendar().holidays("2005-01-01", "2026-12-31"))
+    day_list = [day.date() for day in day_arr]
+    with mock.patch.object(holdout_module, "get_active_holdout_window_dict", lambda *args, **kwargs: {"start": "2025-05-01"}):
+        fold_pdf = get_development_fold_pdf(day_list, exp19_design.PERIOD_RULE["embargo_sessions"], exp19_design.PERIOD_RULE["train_years"])
+    first_row = fold_pdf.iloc[0]
+    assert exp19_design.PERIOD_RULE["embargo_sessions"] == 20 and bool(first_row["fits_1y"])
+    assert pd.Timestamp(first_row["train_start_1y"]).date() >= day_list[0]
+    # THE FIRST VALIDATION QUARTER STARTS IN 2006 (PLAN: SCORED FROM ABOUT 2006), THE SAME GRID AS EXP18'S
+    assert pd.Timestamp("2006-04-01") <= pd.Timestamp(first_row["valid_start"]) < pd.Timestamp("2006-07-01"), first_row["valid_start"]
+    passed("exp19 scored span: a one-year window and the 20-session embargo give a first validation quarter in 2006 Q2 (stand-in holdout start; the exact first day follows the registered window)")
+
+
+# FUNCTION: THE MONTH-END CALENDAR AND THE DECISION BAR
+def test_exp19_calendar():
+    """
+    Returns:
+        None
+    """
+    # A FRIDAY, A MONTH WHOSE LAST WEEKDAY IS A HOLIDAY (2021-05-31 IS MEMORIAL DAY), A MONTH ENDING ON A WEEKEND, A HALF DAY
+    assert exp19_cal.is_month_end_session_bool(date_cls(2021, 4, 30)) and not exp19_cal.is_month_end_session_bool(date_cls(2021, 4, 29))
+    assert not exp19_cal.is_design_session_bool(date_cls(2021, 5, 31))
+    assert exp19_cal.is_month_end_session_bool(date_cls(2021, 5, 28)) and not exp19_cal.is_month_end_session_bool(date_cls(2021, 5, 27))
+    assert exp19_cal.is_month_end_session_bool(date_cls(2021, 2, 26)) and not exp19_cal.is_month_end_session_bool(date_cls(2021, 2, 25))
+    assert exp19_cal.is_month_end_session_bool(date_cls(2013, 11, 29)) and exp19_cal.is_month_end_session_bool(date_cls(2021, 12, 31))
+    # THE CALENDAR AND THE SYNTHETIC SCHEDULE AGREE ON THE LAST SESSION OF EVERY MONTH (2013 HAS A HALF DAY AT A MONTH END)
+    ohlcv_array_dict = get_exp19_bar_dict("2013-01-02", "2013-12-31")
+    date_list = list(ohlcv_array_dict["session_date_list"])
+    for t, day in enumerate(date_list[:-1]):
+        assert exp19_cal.is_month_end_session_bool(day) == (date_list[t + 1].month != day.month), day
+    # THE DECISION BAR OF THE HALF DAY 2013-11-29 IS THE 12:58 BAR (MOMENT 12:59); THE DESIGN FINDS THE SAME MOMENT FROM A LATER SESSION
+    half_idx = get_exp18_position_int(date_list, "2013-11-29")
+    decision_idx_arr = get_session_decision_idx_dict(ohlcv_array_dict)["decision_idx_arr"]
+    stamp_arr = ohlcv_array_dict["timestamp_index"].tz_convert("America/New_York").strftime("%H:%M")
+    assert stamp_arr[int(decision_idx_arr[half_idx])] == "12:58"
+    frame_dict = get_exp19_frame_dict("2013-10-01", "2013-12-10", get_exp19_flat_func(1.0))
+    half_view = get_exp19_view(ohlcv_array_dict, half_idx, frame_dict)
+    later_idx = get_exp18_position_int(date_list, "2013-12-03")
+    later_view = get_exp19_view(ohlcv_array_dict, later_idx, frame_dict)
+    design_obj = exp19_design.get_candidate_design("M3_P50")
+    moment_ts = design_obj.get_decision_moment_ts(later_view, later_view.get_bar_array_dict(), half_idx)
+    assert moment_ts == pd.Timestamp(half_view.decision_ts) == pd.Timestamp("2013-11-29 12:59", tz="America/New_York"), moment_ts
+    # A FULL DAY: 15:59
+    full_idx = get_exp18_position_int(date_list, "2013-11-27")
+    assert design_obj.get_decision_moment_ts(later_view, later_view.get_bar_array_dict(), full_idx) == pd.Timestamp("2013-11-27 15:59", tz="America/New_York")
+    # THE MONTH END A HOLIDAY AWAY: THE DECISION IS TAKEN AT THE FRIDAY BEFORE MEMORIAL DAY, NOT ON THE MONDAY
+    may_dict = get_exp19_bar_dict("2021-04-01", "2021-06-04")
+    may_date_list = list(may_dict["session_date_list"])
+    assert pd.Timestamp("2021-05-31").date() not in may_date_list and pd.Timestamp("2021-05-28").date() in may_date_list
+    drop_frame_dict = get_exp19_frame_dict("2021-03-01", "2021-06-04", lambda day: -2.0 if day <= pd.Timestamp("2021-05-28").date() else 2.0)
+    assert get_exp19_decision_float(may_dict, "2021-05-28", drop_frame_dict, "M3_P30") == 0.0
+    assert get_exp19_decision_float(may_dict, "2021-06-01", drop_frame_dict, "M3_P30") == 0.0
+    passed("exp19 calendar: month-end sessions with a holiday at the month end, a weekend and a half day; the half day's decision moment is 12:59, found alike on the day and from a later session")
+
+
+# FUNCTION: THE LATEST COUNTING OBSERVATION AND THE FRESHNESS EDGE
+def test_exp19_freshness_and_values():
+    """
+    Returns:
+        None
+    """
+    # THE LATEST OBSERVATION BY OBSERVATION DATE, WHATEVER THE ROW ORDER
+    day = date_cls(2021, 3, 31)
+    def get_pdf(row_list_in):
+        return pd.DataFrame(row_list_in, columns=["observation_date", "value_pct"])
+    pdf = get_pdf([(date_cls(2021, 3, 30), 1.5), (date_cls(2021, 3, 25), 9.0), (date_cls(2021, 3, 29), 7.0)])
+    assert exp19_design.get_counting_value_float(pdf, day) == 1.5
+    # EXACTLY 10 CALENDAR DAYS OLD COUNTS, 11 DOES NOT
+    assert exp19_design.get_counting_value_float(get_pdf([(date_cls(2021, 3, 21), 2.5)]), day) == 2.5
+    assert np.isnan(exp19_design.get_counting_value_float(get_pdf([(date_cls(2021, 3, 20), 2.5)]), day))
+    # THE LATEST OBSERVATION WITHOUT A PUBLISHED VALUE IS NOT AN OBSERVATION: THE EARLIER ONE WITH A VALUE COUNTS, IF FRESH
+    assert exp19_design.get_counting_value_float(get_pdf([(date_cls(2021, 3, 30), float("nan")), (date_cls(2021, 3, 29), 3.0)]), day) == 3.0
+    assert np.isnan(exp19_design.get_counting_value_float(get_pdf([(date_cls(2021, 3, 30), float("nan")), (date_cls(2021, 3, 18), 3.0)]), day))
+    assert np.isnan(exp19_design.get_counting_value_float(get_pdf([]), day)) and np.isnan(exp19_design.get_counting_value_float(None, day))
+    # THROUGH THE VIEW: THE WEIGHT IN FORCE IS KEPT WHEN EITHER SERIES IS TOO OLD AT THE MONTH-END DECISION, AND AN OBSERVATION 10 DAYS OLD COUNTS
+    ohlcv_array_dict = get_exp19_bar_dict("2021-01-04", "2021-03-05")
+    # JANUARY: S = -1.5 (ALL OUT). FEBRUARY: S = +3.0 (ALL IN) FOR WHAT EXISTS
+    def get_frame_dict(long_last_str_in, short_last_str_in):
+        base_dict = get_exp19_frame_dict("2020-12-15", "2021-02-26", lambda d: -1.5 if d <= pd.Timestamp("2021-01-29").date() else 3.0, lambda d: 2.0)
+        for source_str, last_str in (("TREASURY_10Y", long_last_str_in), ("TBILL_3M", short_last_str_in)):
+            base_dict[source_str] = base_dict[source_str][pd.to_datetime(base_dict[source_str]["observation_date"]) <= pd.Timestamp(last_str)]
+        return base_dict
+    for source_idx, other_idx in ((0, 1), (1, 0)):
+        for last_str, expected_float in (("2021-02-16", 1.0), ("2021-02-15", 0.0)):
+            last_pair = ["2021-02-26", "2021-02-26"]
+            last_pair[source_idx] = last_str
+            frame_dict = get_frame_dict(*last_pair)
+            for candidate_str in exp19_design.CANDIDATE_LIST:
+                weight_float = get_exp19_decision_float(ohlcv_array_dict, "2021-02-26", frame_dict, candidate_str)
+                assert weight_float == expected_float, (source_idx, last_str, candidate_str, weight_float)
+    # NO ROW YET AT THE FIRST MONTH END: THE INITIAL WEIGHT, THEN THE FIRST DECISION WITH BOTH SERIES COUNTING
+    late_dict = get_exp19_frame_dict("2021-02-03", "2021-02-26", get_exp19_flat_func(-1.5), lambda d: 2.0)
+    for candidate_str in exp19_design.CANDIDATE_LIST:
+        assert get_exp19_decision_float(ohlcv_array_dict, "2021-01-29", late_dict, candidate_str) == 1.0
+        assert get_exp19_decision_float(ohlcv_array_dict, "2021-02-10", late_dict, candidate_str) == 1.0
+        assert get_exp19_decision_float(ohlcv_array_dict, "2021-02-26", late_dict, candidate_str) == 0.0
+        assert get_exp19_decision_float(ohlcv_array_dict, "2021-03-04", late_dict, candidate_str) == 0.0
+    passed("exp19 freshness: the latest observation by date, exactly 10 days old counts and 11 does not, a day with no value is skipped, a stale series keeps the weight in force (either series), the initial weight before the first counting month end")
+
+
+# FUNCTION: THE SCREEN AT, ABOVE AND BELOW THETA, AND THE UNITS
+def test_exp19_threshold_and_units():
+    """
+    Returns:
+        None
+    """
+    # THE PURE TEST: AT THETA IS OUT, +0.01 IS IN, -0.01 IS OUT, WHATEVER THE BILL RATE (ROUNDING VARIES WITH IT)
+    ohlcv_array_dict = get_exp19_bar_dict("2021-01-04", "2021-01-29")
+    for candidate_str in exp19_design.CANDIDATE_LIST:
+        theta_float = exp19_config.CANDIDATE_THETA_DICT[candidate_str]
+        for b3_float in (0.05, 1.0, 2.37, 4.5, 5.0):
+            for shift_float, expected_float in ((0.0, 0.0), (0.01, 1.0), (-0.01, 0.0)):
+                long_float = round(b3_float + theta_float + shift_float, 2)
+                assert exp19_design.get_out_bool(long_float - b3_float, theta_float) == (expected_float == 0.0), (candidate_str, b3_float, shift_float)
+                # THROUGH THE VIEW AT THE MONTH END, WITH THE PUBLISHED VALUES AS THEY ARE
+                frame_dict = {"TREASURY_10Y": get_exp19_rate_pdf({day: long_float for day in get_exp19_weekday_list("2020-12-15", "2021-01-29")}),
+                              "TBILL_3M": get_exp19_rate_pdf({day: b3_float for day in get_exp19_weekday_list("2020-12-15", "2021-01-29")})}
+                assert get_exp19_decision_float(ohlcv_array_dict, "2021-01-29", frame_dict, candidate_str) == expected_float, (candidate_str, b3_float, shift_float)
+    assert not exp19_design.get_out_bool(float("nan"), 0.0)
+    # UNITS: THE SPREAD IS THE PLAIN DIFFERENCE OF THE PUBLISHED VALUES; A CONVERSION OF THE BILL RATE TO A BOND-EQUIVALENT YIELD (ABOUT +0.1 AT 5%) WOULD MOVE THE EDGE
+    frame_dict = {"TREASURY_10Y": get_exp19_rate_pdf({day: 4.17 for day in get_exp19_weekday_list("2020-12-15", "2021-01-29")}),
+                  "TBILL_3M": get_exp19_rate_pdf({day: 5.0 for day in get_exp19_weekday_list("2020-12-15", "2021-01-29")})}
+    assert get_exp19_decision_float(ohlcv_array_dict, "2021-01-29", frame_dict, "M3_P50") == 0.0
+    frame_dict["TREASURY_10Y"] = get_exp19_rate_pdf({day: 4.18 for day in get_exp19_weekday_list("2020-12-15", "2021-01-29")})
+    assert get_exp19_decision_float(ohlcv_array_dict, "2021-01-29", frame_dict, "M3_P50") == 1.0
+    passed("exp19 screen and units: at theta is out, theta + 0.01 is in, theta - 0.01 is out for each candidate and five bill rates; the spread is the plain difference of the published values")
+
+
+# FUNCTION: THE WEIGHT IS KEPT BETWEEN MONTH ENDS
+def test_exp19_mechanics():
+    """
+    Returns:
+        None
+    """
+    # SPREAD BELOW THETA AT A MONTH END GIVES 0 FOR THE WHOLE NEXT MONTH, ABOVE GIVES 1; A MID-MONTH CROSSING CHANGES NOTHING
+    ohlcv_array_dict = get_exp19_bar_dict("2021-01-04", "2021-04-09")
+    date_list = list(ohlcv_array_dict["session_date_list"])
+    def get_spread(day_in):
+        day_ts = pd.Timestamp(day_in)
+        # JAN END: -1.5 (OUT). FROM FEBRUARY +2, SO FEBRUARY CROSSES UP AT ITS START AND STAYS ABOVE. FEB END: +2. MARCH 10-24: -2 (CROSSES DOWN MID-MONTH). MARCH END: +2
+        if day_ts <= pd.Timestamp("2021-01-29"):
+            return -1.5
+        if pd.Timestamp("2021-03-10") <= day_ts <= pd.Timestamp("2021-03-24"):
+            return -2.0
+        return 2.0
+    frame_dict = get_exp19_frame_dict("2020-12-15", "2021-04-09", get_spread)
+    for candidate_str in exp19_design.CANDIDATE_LIST:
+        weight_dict = {}
+        for day_str in ["2021-01-28", "2021-01-29", "2021-02-01", "2021-02-10", "2021-02-25", "2021-02-26", "2021-03-01", "2021-03-12", "2021-03-26",
+                        "2021-03-31", "2021-04-01", "2021-04-08"]:
+            weight_dict[day_str] = get_exp19_decision_float(ohlcv_array_dict, day_str, frame_dict, candidate_str)
+        # BEFORE THE FIRST MONTH END WITH DATA: WEIGHT 1 (JANUARY'S OWN DECISION IS AT ITS LAST SESSION)
+        assert weight_dict["2021-01-28"] == 1.0, candidate_str
+        # JAN END (S = -1.5) -> OUT THROUGH FEBRUARY, WHATEVER FEBRUARY'S SPREAD DID
+        assert [weight_dict[d] for d in ["2021-01-29", "2021-02-01", "2021-02-10", "2021-02-25"]] == [0.0] * 4, candidate_str
+        # FEB END (S = +2) -> IN THROUGH MARCH, EVEN WHILE THE SPREAD IS BELOW THETA FROM 03-10 TO 03-24
+        assert [weight_dict[d] for d in ["2021-02-26", "2021-03-01", "2021-03-12", "2021-03-26"]] == [1.0] * 4, candidate_str
+        # MARCH END (S = +2) -> IN
+        assert [weight_dict[d] for d in ["2021-03-31", "2021-04-01", "2021-04-08"]] == [1.0] * 3, candidate_str
+    passed("exp19 mechanics: below theta at a month end gives 0 for the whole next month, above gives 1; a crossing in mid-month never moves the weight")
+
+
+# FUNCTION: NO LOOK-AHEAD: A RELEASE AFTER THE DECISION BAR, A LATER VINTAGE, A CHANGE AFTER THE DECISION
+def test_exp19_no_lookahead():
+    """
+    Returns:
+        None
+    """
+    # JANUARY'S MONTH END (FRIDAY 2021-01-29, DECISION MOMENT 15:59): S = +1.0, WELL ABOVE EVERY THETA (ALL IN)
+    ohlcv_array_dict = get_exp19_bar_dict("2021-01-04", "2021-03-05")
+    day_str = "2021-01-29"
+    base_dict = get_exp19_frame_dict("2020-12-15", "2021-02-10", get_exp19_flat_func(1.0), lambda d: 2.0)
+    base_weight = get_exp19_decision_float(ohlcv_array_dict, day_str, base_dict, "M3_P30")
+    assert base_weight == 1.0
+    def get_weight(frame_dict_in, candidate_str_in="M3_P30", day_in=day_str):
+        return get_exp19_decision_float(ohlcv_array_dict, day_in, frame_dict_in, candidate_str_in)
+    low_long_float = 0.5
+    # (A) A RELEASE ONE SECOND AFTER THE DECISION MOMENT AND ONE AT 16:00 ARE NOT IN THE DECISION
+    extra_dict = get_exp19_frame_dict("2020-12-15", "2021-02-10", get_exp19_flat_func(1.0), lambda d: 2.0,
+                                      long_revision_list_in=[(date_cls(2021, 1, 28), low_long_float, "2021-01-29 15:59:01"),
+                                                             (date_cls(2021, 1, 28), low_long_float, "2021-01-29 16:00")])
+    assert get_weight(extra_dict) == 1.0
+    # (B) A RELEASE AT EXACTLY THE DECISION MOMENT (15:59:00) IS KNOWN, ONE A SECOND LATER IS NOT
+    known_dict = get_exp19_frame_dict("2020-12-15", "2021-02-10", get_exp19_flat_func(1.0), lambda d: 2.0,
+                                      long_revision_list_in=[(date_cls(2021, 1, 28), low_long_float, "2021-01-29 15:59:00")])
+    assert get_weight(known_dict) == 0.0
+    # (C) A LATER VINTAGE OF AN OBSERVATION THE DECISION USED IS NOT IN IT: THE LATEST OBSERVATION KNOWN IS 01-27 (RELEASED 01-28 16:30)
+    later_dict = get_exp19_frame_dict("2020-12-15", "2021-02-10", get_exp19_flat_func(1.0), lambda d: 2.0,
+                                      long_revision_list_in=[(date_cls(2021, 1, 27), low_long_float, "2021-02-02 10:00")])
+    assert get_weight(later_dict) == 1.0
+    # (D) THE SAME REVISION RELEASED BEFORE THE DECISION IS IN IT
+    early_dict = get_exp19_frame_dict("2020-12-15", "2021-02-10", get_exp19_flat_func(1.0), lambda d: 2.0,
+                                      long_revision_list_in=[(date_cls(2021, 1, 27), low_long_float, "2021-01-28 17:00")])
+    assert get_weight(early_dict) == 0.0
+    # (E) THE KEPT WEIGHT IN FEBRUARY IS THE ONE SET AT JANUARY'S DECISION WITH THE VINTAGE KNOWN THEN: THE REVISION OF (C) NEVER MOVES IT
+    for day_in in ["2021-02-03", "2021-02-10"]:
+        assert get_weight(later_dict, "M3_P30", day_in) == 1.0
+        assert get_weight(early_dict, "M3_P30", day_in) == 0.0
+    # (F) A CHANGE TO ANY VALUE AFTER THE DECISION (OBSERVATIONS FROM 01-29 ON, REVISIONS OF EARLIER ONES) LEAVES THE DECISION UNCHANGED
+    changed_dict = get_exp19_frame_dict("2020-12-15", "2021-02-10", lambda d: 1.0 if d < date_cls(2021, 1, 29) else -3.0, lambda d: 2.0 if d < date_cls(2021, 1, 29) else 9.0,
+                                        long_revision_list_in=[(date_cls(2021, 1, 20), -3.0, "2021-01-29 18:00"), (date_cls(2021, 1, 27), -3.0, "2021-02-01 09:00")],
+                                        short_revision_list_in=[(date_cls(2021, 1, 27), 9.0, "2021-02-01 09:00")])
+    for candidate_str in exp19_design.CANDIDATE_LIST:
+        assert get_weight(changed_dict, candidate_str) == 1.0, candidate_str
+    # (G) ON THE HALF DAY 2013-11-29 A RELEASE AT 13:30 IS AFTER THE 12:59 DECISION MOMENT, SO IT IS NOT IN IT (A FULL DAY WOULD KNOW IT); AT 12:59 IT IS
+    half_dict = get_exp19_bar_dict("2013-11-01", "2013-12-05")
+    for release_str, expected_float in (("2013-11-29 13:30", 1.0), ("2013-11-29 12:59:00", 0.0)):
+        half_frame_dict = get_exp19_frame_dict("2013-10-15", "2013-12-05", get_exp19_flat_func(1.0), lambda d: 2.0,
+                                               long_revision_list_in=[(date_cls(2013, 11, 27), low_long_float, release_str)])
+        assert get_exp19_decision_float(half_dict, "2013-11-29", half_frame_dict, "M3_P30") == expected_float, release_str
+        # AND FROM A LATER SESSION THE KEPT WEIGHT STILL HAS THE VINTAGE OF 12:59
+        assert get_exp19_decision_float(half_dict, "2013-12-03", half_frame_dict, "M3_P30") == expected_float, release_str
+    passed("exp19 no look-ahead: a release after the decision bar, a later vintage and a change after the decision do not move a decision or the weight kept after it; a release at the moment itself does; the half day's moment is 12:59")
+
+
+# FUNCTION: EIGHTEEN MONTHS THROUGH THE RUNNER WITH THREE CANDIDATES THAT DISAGREE
+def test_exp19_runner_loop():
+    """
+    Returns:
+        None
+    """
+    # THE SPREAD AT THE END OF EACH MONTH FROM DECEMBER 2020 (THE PLAN'S SHORT LOOP: OUT, BACK IN, AND MONTHS WHERE THE CANDIDATES DISAGREE)
+    level_list = [1.0, 1.0, 0.3, -0.5, -1.0, -0.5, 0.3, 1.0, 1.0, 0.3, 1.0, -1.0, 1.0, 0.7, 0.2, 1.0, 1.0, 1.0]
+    def get_month_int(day_in):
+        return (day_in.year - 2020) * 12 + day_in.month - 12
+    def get_spread(day_in):
+        month_int = max(get_month_int(pd.Timestamp(day_in)), 0)
+        # MID-MONTH CROSSINGS THAT MUST NOT MATTER: MONTH 8 (LEVEL 1.0) DIPS TO -2.0, MONTH 4 (LEVEL -1.0) RISES TO +2.0, ON THE 10TH-20TH
+        if month_int == 8 and 10 <= pd.Timestamp(day_in).day <= 20:
+            return -2.0
+        if month_int == 4 and 10 <= pd.Timestamp(day_in).day <= 20:
+            return 2.0
+        return level_list[month_int]
+    ohlcv_pdf = get_synthetic_ohlcv_pdf("2020-12-01", "2022-05-31", start_price_in=100.0, minute_vol_in=0.0, seed_in=3)
+    date_list = get_exp18_date_list(ohlcv_pdf)
+    frame_dict = get_exp19_frame_dict("2020-11-15", "2022-05-31", get_spread)
+    weight_dict = {name_str: get_exp19_weight_list(ohlcv_pdf, frame_dict, name_str) for name_str in exp19_design.CANDIDATE_LIST}
+    # THE PLAN'S SCHEDULE FROM THE TABLE: THE MONTH-END DECISION OF MONTH m SETS THE WEIGHT FROM THAT SESSION TO THE NEXT MONTH END
+    theta_dict = exp19_config.CANDIDATE_THETA_DICT
+    for name_str in exp19_design.CANDIDATE_LIST:
+        expected_list = []
+        for t, day in enumerate(date_list[:-1]):
+            month_int = get_month_int(pd.Timestamp(day))
+            month_end_bool = date_list[t + 1].month != day.month
+            decided_month_int = month_int if month_end_bool else month_int - 1
+            if decided_month_int < 0:
+                expected_list.append(1.0)
+            else:
+                expected_list.append(0.0 if round(level_list[decided_month_int], 2) <= theta_dict[name_str] else 1.0)
+        assert weight_dict[name_str] == expected_list, name_str
+        assert weight_dict[name_str] == get_exp19_reference_list(date_list, frame_dict, name_str), name_str
+        # AT LEAST ONE MONTH OUT AND ONE RETURN TO WEIGHT 1
+        assert 0.0 in weight_dict[name_str] and 1.0 in weight_dict[name_str]
+        change_count = sum(1 for a, b in zip(weight_dict[name_str][:-1], weight_dict[name_str][1:]) if a != b)
+        assert change_count >= 2, (name_str, change_count)
+        first_out = weight_dict[name_str].index(0.0)
+        assert 1.0 in weight_dict[name_str][first_out:], name_str
+    # A MONTH WHERE THE CANDIDATES DISAGREE
+    assert any(len({weight_dict[name_str][t] for name_str in exp19_design.CANDIDATE_LIST}) > 1 for t in range(len(date_list) - 1))
+    assert weight_dict["M3_P50"] != weight_dict["M3_P40"] != weight_dict["M3_P30"]
+    passed("exp19 runner loop: eighteen months through the runner, three candidates, months out, a return to weight 1, months where they disagree; each equals the plan's schedule from the table and the stateful reference")
+
+
+# FUNCTION: THE DESIGN AGAINST THE STATEFUL REFERENCE ON RANDOM RATES WITH GAPS AND DAYS WITHOUT A VALUE
+def test_exp19_reference_on_random_paths():
+    """
+    Returns:
+        None
+    """
+    # A RANDOM SPREAD ON TWO DECIMALS, A WANDERING BILL RATE, STRETCHES WITH NO ROW (STALE AT A MONTH END) AND DAYS WITH NO VALUE
+    rng = np.random.default_rng(19)
+    day_list = get_exp19_weekday_list("2020-11-15", "2022-06-30")
+    spread_dict = {day: round(float(v), 2) for day, v in zip(day_list, np.clip(np.cumsum(rng.normal(0.0, 0.25, len(day_list))), -2.2, 2.2))}
+    b3_dict = {day: round(float(v), 2) for day, v in zip(day_list, np.clip(2.0 + np.cumsum(rng.normal(0.0, 0.03, len(day_list))), 0.05, 5.0))}
+    def get_skip_set(count_int):
+        skip_set = set()
+        for start_idx in rng.choice(len(day_list) - 20, count_int, replace=False):
+            skip_set.update(day_list[int(start_idx):int(start_idx) + int(rng.integers(3, 16))])
+        return skip_set
+    long_skip_set, short_skip_set = get_skip_set(12), get_skip_set(8)
+    long_nan_set = {day_list[int(i)] for i in rng.choice(len(day_list), 25, replace=False)}
+    frame_dict = get_exp19_frame_dict("2020-11-15", "2022-06-30", lambda d: spread_dict[d], lambda d: b3_dict[d], long_skip_set, short_skip_set, long_nan_set)
+    ohlcv_pdf = get_synthetic_ohlcv_pdf("2021-01-04", "2022-06-30", start_price_in=100.0, minute_vol_in=0.0, seed_in=3)
+    date_list = get_exp18_date_list(ohlcv_pdf)
+    for name_str in exp19_design.CANDIDATE_LIST:
+        weight_list = get_exp19_weight_list(ohlcv_pdf, frame_dict, name_str)
+        assert weight_list == get_exp19_reference_list(date_list, frame_dict, name_str), name_str
+        assert 0.0 in weight_list and 1.0 in weight_list, name_str
+    passed("exp19 reference: the stateless design equals the plan's stateful schedule on eighteen months of random rates with gaps, stale stretches and days with no value (3 candidates)")
+
+
 # RUN THE SUITE
 if __name__ == "__main__":
     try:
@@ -2283,6 +2888,15 @@ if __name__ == "__main__":
         test_exp18_reference_on_random_paths()
         test_exp18_warmup()
         test_exp18_no_lookahead()
+        test_exp19_interface()
+        test_exp19_scored_span()
+        test_exp19_calendar()
+        test_exp19_freshness_and_values()
+        test_exp19_threshold_and_units()
+        test_exp19_mechanics()
+        test_exp19_no_lookahead()
+        test_exp19_runner_loop()
+        test_exp19_reference_on_random_paths()
         print("Generating synthetic data...", flush=True)
         synthetic_ohlcv_array_dict = get_ohlcv_array_dict(get_synthetic_ohlcv_pdf("2021-01-04", "2023-12-29", minute_vol_in=0.0007, seed_in=23))
         synthetic_daily_pdf = get_daily_feature_pdf(synthetic_ohlcv_array_dict)
