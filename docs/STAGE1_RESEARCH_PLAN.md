@@ -1,5 +1,7 @@
 # Stock Overflow: stage-1 research plan (ideas, budget ledger, data)
 
+**Closed on 2026-12-16: section 9.** The rest of this document is kept as the record of how stage 1 was run.
+
 *Written 2026-10-29 by Claude with Nicolas's decisions of the same day. It replaces the draft idea list of
 2026-10-29 (`claude/IDEA_LIST_DRAFT_2026-10-29.md`, kept for history). **Nothing in the idea list has been tested on
 our data**; "evidence" means what the cited authors report. Use this document when the roadmap reaches step R5
@@ -355,6 +357,45 @@ hand-designed experiment is **I1** (exp14, family I, idea I1); run 2026-11-16, f
 - Move T3 to family M or leave it parked.
 - Whether a parked idea may replace a used idea's slot (proposed: no; a family closes for good).
 - The agent setup decisions in `claude/PROPOSAL_2026-10-29_models_and_setups.md`.
+
+---
+
+## 9. Stage 1 closed (2026-12-16)
+
+*Decided by Nicolas on 2026-12-16, after an independent strategic review (claude.ai project document
+`claude/STRATEGY_REVIEW_2026-12-16.md`). This is the closing paragraph that section 1.1 points 7 and 10 ask for. It
+changes no recorded result or verdict.*
+
+**What was tested.** Long-only, unlevered timing of SPY against SPY buy-and-hold, on total returns after costs, through
+one point-in-time judge: 15 experiments. The nine baseline experiments (exp01-exp07, exp12, exp13, protocol 1.0) and six
+stage-1 experiments (exp14 and exp15 hand-designed; exp16 to exp19 in agent cycles 1 to 4), across eight families:
+trend (T), volatility and risk state (V), learned models (L), anchors and highs (X), calendar (C), intraday (I),
+short-term reversal (R) and macro (M, the yield curve).
+
+**The result.** All 15 fail the verdict, and none reached the lower tier (point 4). exp13 is above buy-and-hold on
+return only because its rule was chosen after exp12's results were seen (section 7). The closest independent attempt,
+exp14, had a small gain before costs and ended just below buy-and-hold after them. The sealed holdout window was never
+evaluated.
+
+**The size of edge this setup could have found.** The full verdict needs a quarterly excess Sharpe ratio over
+buy-and-hold of about 1.2 a year, while published long-only index-timing effects are about 0.3 to 0.5 a year (point 2).
+With one asset and a handful of independent decisions a year, the random-timing condition alone passes a true edge of
+0.5 a year only about half the time over 10.5 scored years (point 10). So the stage could find a large timing edge, not
+the kind the literature reports. The negative result is therefore: **no tested SPY timing rule beat buy-and-hold, and an
+edge of the published size would most likely have gone undetected**. It is not evidence that no such edge exists.
+
+**Why it closes early.** Six of the 25 planned supervised experiments ran (exp14 to exp19), before the exp20 review
+point. By 2026-12-10 no eligible idea in `docs/IDEA_LIST.md` passed the planner's own lessons (the time out of the market
+must earn less than cash), and the review found the question itself near the limit of what one index can answer:
+being out of the market only pays on days that lose more than the T-bill rate, and those days are rare and hard to
+predict.
+
+**What comes next (outside this repository).** A new repository (v2) widens the question from "when to hold SPY" to
+"which long-only portfolio of stocks or ETFs beats SPY's total return", with a fast research lane, a validation lane on a
+reserved period and paper trading before any money. v2 reuses this repository's ideas: point-in-time reads, the
+look-ahead check, the cost model and the count of every design tried. The registered holdout window
+(2025-08-14 to 2026-08-13) stays sealed and is reserved as v2's untouched check period. This repository is archived
+read-only after this note.
 
 ---
 

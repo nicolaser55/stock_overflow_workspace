@@ -94,12 +94,8 @@ the point-in-time layer (`so.core.point_in_time`, `docs/DATA_SOURCES.md`).
 
 ## Status
 
-The nine experiments (exp01-exp07, exp12, exp13) were rerun as the final stage-1 baseline on 2026-11-13/14 (judge
-`12142ab`, frozen V reference over 80 designs, N = 260 with the pilot): all nine fail the verdict (`docs/RESULTS_LOG.md`,
-`docs/STAGE1_RESEARCH_PLAN.md` section 2), and were rerun unchanged under R4e/R4f on 2026-11-15 as the reference
-baseline. The first hand-designed experiment, exp14 (idea I1), ran on 2026-11-16 and failed. Next: the fixes the
-2026-11-17 review listed before the second experiment and the lower-tier rule (roadmap), then the remaining
-hand-designed experiments, then the agents. Stage 1's stop rule: `docs/STAGE1_RESEARCH_PLAN.md` section 1.1 point 7 (amended
-2026-12-08). The verdict's label is `pass` or `fail` since 2026-11-14 (earlier rows say "email-worthy" /
-"not email-worthy"). The holdout window is registered and has not been evaluated; the development view stays frozen
-while new data are downloaded.
+**Closed on 2026-12-16 and archived read-only.** Fifteen SPY timing experiments (exp01-exp07, exp12-exp19) ran under the
+point-in-time judge and all fail; none reached the lower tier; the holdout window was never evaluated and stays sealed.
+The closing paragraph, with the size of edge this setup could have found, is `docs/STAGE1_RESEARCH_PLAN.md` section 9.
+The work continues in a new repository. The Setup, Commands and Data folders sections above describe the last working
+state (partly the Windows setup of November; `docs/START_HERE.md` and `vm/README.md` describe the so-vm setup).

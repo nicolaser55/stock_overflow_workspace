@@ -50,13 +50,13 @@ after the next merge.*
 
 | | |
 |---|---|
-| As of | 2026-12-15 |
-| Phase | stage 1, supervised; agents phase since 2026-12-06 |
-| Cycles closed | 4 (exp16, exp17, exp18, exp19) |
-| Next review point | after exp20 (stage-1 plan, section 1.1 point 7) |
-| Work in hand | the recommendations of audit AUD-20261207: R-1 to R-4 built; of R-5 the specification pages are left, of R-7 the README and the queue part of `docs/RUNNER_DESIGN.md`; R-6 before stage 2 |
-| Next | decide on cycle 5: the 10-year-yield track is closed (one experiment agreed, exp19); the text track was decided next (2026-12-12) |
-| Open decisions | cycle 5; where the off-site copy of the records goes; what STOP means in stage 2 |
+| As of | 2026-12-16 |
+| Phase | **closed**: stage 1 ended on 2026-12-16 (`docs/STAGE1_RESEARCH_PLAN.md` section 9); the repository is archived read-only on GitHub after the closing pull request |
+| Cycles closed | 4 (exp16, exp17, exp18, exp19); no cycle 5 |
+| Next review point | none |
+| Work in hand | none. Left undone on purpose: the closing note at the top of `docs/AGENTIC_ROADMAP.md` lists it |
+| Next | none here: the work continues in a new repository (v2); so-vm and its accounts are reused there |
+| Open decisions | none. The judge on so-vm is stopped (STOP set, `so-queue-runner.service` disabled); the holdout window stays sealed for v2 |
 
 ## Which documents are current
 
