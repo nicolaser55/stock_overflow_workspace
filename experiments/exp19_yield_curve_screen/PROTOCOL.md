@@ -16,8 +16,6 @@ Purpose: research
 
 Plan: P-20261214-01_M3.md sha256 1df57e58e3e46e177314cc99c4f06ba794a215907c1a4e58391904e2502846a1
 
-DRAFT: this protocol is a draft until the `preregister` commit.
-
 This folder is a runner design (`docs/RUNNER_DESIGN.md`). Replay, selection, baselines and the report live in
 `so.runner`. Development is `scripts/run_development.py <this folder>`. Holdout evaluation is
 `scripts/holdout_evaluate.py` (Nicolas only). Detail and citations: `RESEARCH_BRIEF.md` (copied unchanged from
