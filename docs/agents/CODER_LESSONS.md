@@ -80,3 +80,21 @@ Status: started 2026-12-02; first entries 2026-12-06 (from the R5 bake-off revie
 - Cause and fix: nothing wrong: use `run_in_background` and wait for the notice (L-20261206-02), do not start a second copy.
 - Applies to: experiment tests with long synthetic streams; Revisit when: the synthetic generator or the loop gets faster
 
+### L-20261215-01: recompute a kept weight on a vintage source with `view.get(source, moment)` at the earlier decision's own moment
+- Situation: exp19 keeps a weight set at a month-end decision from two vintage sources until the next month end, in a design without state.
+- Evidence: `tests/test_experiments.py::test_exp19_no_lookahead` (a revision released after the month-end decision, before a later
+  session of the next month, must not move the kept weight).
+- Cause and fix: `view.get(source)` at the later session returns the latest release known at that session, which can include
+  a revision made after the month-end decision. The design asks for each earlier decision at that decision's own moment
+  (`view.get(source, moment, columns)`; the moment is the decision bar's label plus one minute, 12:59 on a half day). Test with a
+  revision released between the two sessions, and one released exactly at the moment (known) and one second later (not known).
+- Applies to: designs that keep a decision made on a vintage source; Revisit when: the runner passes state to a design or `DecisionView.get` changes
+
+### L-20261215-02: the shared test harness supplies only TSDAY and VIX frames; a design with another source needs frames in `get_context`
+- Situation: registering exp19 (sources `TREASURY_10Y`, `TBILL_3M`) in `DESIGN_LIST`.
+- Evidence: `get_context` in `tests/test_experiments.py` builds the context from `{TSDAY, TSDAY_FWD, VIX_DAILY, VIX3M_DAILY}` only; a declared source
+  with no frame is "not loaded" in the runner.
+- Cause and fix: `get_context` now adds synthetic rate frames (`get_exp19_rate_frame_dict`) when a design declares one of the two
+  rate sources. A later design with yet another source adds its own frames the same way.
+- Applies to: `tests/test_experiments.py` (`get_context`); Revisit when: the harness builds frames from the registry
+
